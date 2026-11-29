@@ -79,14 +79,16 @@ import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage"
 import { getAssignmentsWithSharedCrossTrackSubjects } from "@/utils/crossTrackSchedules";
 import {
   buildScheduleCopyTree,
+  getFullySelectedScheduleCopyCategories,
   getCopySelectionState,
   getScheduleCopySubjectKey,
   toggleScheduleCopySelection,
   type ScheduleCopyProgramNode,
 } from "@/utils/scheduleCopySelection";
+import { getFriendlyScheduleGenerationError } from "@/utils/scheduleGenerationErrors";
 
 // For Debugging Only (Developer-controlled code flag)
-const testMode = false;
+const testMode = true;
 
 // --- Types matching database statement schema --- //
 export interface ScheduleRecord {
@@ -149,6 +151,8 @@ export default function ScheduleManagement() {
     TimetableEntryRecord[]
   >([]);
   const [copySelection, setCopySelection] = useState<Set<string>>(new Set());
+  const [copyFullySelectedCategories, setCopyFullySelectedCategories] =
+    useState<Array<"SHS" | "TERTIARY">>([]);
   const [copyEntriesToCarry, setCopyEntriesToCarry] = useState<
     TimetableEntryRecord[]
   >([]);
@@ -329,6 +333,7 @@ export default function ScheduleManagement() {
     setOpenCopySelectionModal(false);
     setOpenAqWarningModal(false);
     setIsCopyFlow(false);
+    setCopyFullySelectedCategories([]);
     setCopyEntriesToCarry([]);
     setAddStep("selection");
     setCreationMode("auto");
@@ -429,6 +434,40 @@ export default function ScheduleManagement() {
     }
   };
 
+  function showScheduleGenerationError(error: unknown) {
+    setToastMessage(getFriendlyScheduleGenerationError(error));
+    setToastType("error");
+    setShowToast(true);
+  }
+
+  async function executeAutoGenerationSafely(
+    scheduleName: string,
+    curriculumIds: string[],
+    tertiaryTerm: string,
+    teachersForGeneration?: GenerationTeacherRecord[],
+    curriculumSelections: CurriculumGenerationSelection[] =
+      getCurriculumGenerationSelections(),
+    shsTerm: string = selectedShsTerm,
+  ) {
+    try {
+      await executeAutoGenerationPipeline(
+        scheduleName,
+        curriculumIds,
+        tertiaryTerm,
+        teachersForGeneration,
+        curriculumSelections,
+        shsTerm,
+      );
+    } catch (error) {
+      console.error("Unexpected schedule generation failure:", error);
+      setGenerationProgress(100);
+      setGenerationStatusText("Schedule generation couldn't finish.");
+      setIsSubmittingAutoGeneration(false);
+      setOpenLoadingModal(false);
+      showScheduleGenerationError(error);
+    }
+  }
+
   // --- Step 1: Trigger Auto Generation & Run Subject Check First --- //
   async function handleAutoGenerationSubmit() {
     const canCopyWithoutNewCurricula =
@@ -447,7 +486,7 @@ export default function ScheduleManagement() {
 
     if (curriculumIds.length === 0 && canCopyWithoutNewCurricula) {
       setOpenAddModal(false);
-      await executeAutoGenerationPipeline(
+      await executeAutoGenerationSafely(
         scheduleNameTrimmed,
         [],
         selectedTertiaryTerm,
@@ -466,28 +505,35 @@ export default function ScheduleManagement() {
     setGenerationStatusText("Fetching and checking subject requirements...");
 
     // 1. Fetch subjects first as requested
-    const subjectRes = await fetchSubjectsForGeneration(
-      curriculumIds,
-      selectedTertiaryTerm,
-      selectedShsTerm,
-      curriculumSelections,
-    );
+    let subjectRes: Awaited<ReturnType<typeof fetchSubjectsForGeneration>>;
+    try {
+      subjectRes = await fetchSubjectsForGeneration(
+        curriculumIds,
+        selectedTertiaryTerm,
+        selectedShsTerm,
+        curriculumSelections,
+      );
+    } catch (error) {
+      console.error("Failed to load subjects before schedule generation:", error);
+      setIsSubmittingAutoGeneration(false);
+      setOpenLoadingModal(false);
+      showScheduleGenerationError(error);
+      return;
+    }
     if (testMode) {console.log("=== SUBJECTS FOR GENERATION RESPONSE ===", subjectRes);}
     if (!subjectRes.success || !subjectRes.data) {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
-      setToastMessage(
+      showScheduleGenerationError(
         subjectRes.error || "Failed to fetch subject requirements.",
       );
-      setToastType("error");
-      setShowToast(true);
       return;
     }
 
     const allSubjects = subjectRes.data;
     if (allSubjects.length === 0) {
       if (canCopyWithoutNewCurricula) {
-        await executeAutoGenerationPipeline(
+        await executeAutoGenerationSafely(
           scheduleNameTrimmed,
           [],
           selectedTertiaryTerm,
@@ -499,11 +545,9 @@ export default function ScheduleManagement() {
       }
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
-      setToastMessage(
+      showScheduleGenerationError(
         "No subjects match the selected curricula, grade/year levels, and terms.",
       );
-      setToastType("error");
-      setShowToast(true);
       return;
     }
 
@@ -537,7 +581,7 @@ export default function ScheduleManagement() {
       loadTeachers();
     } else {
       // Semi-Auto mode: proceed directly to generation
-      await executeAutoGenerationPipeline(
+      await executeAutoGenerationSafely(
         scheduleNameTrimmed,
         curriculumIds,
         selectedTertiaryTerm,
@@ -584,9 +628,9 @@ export default function ScheduleManagement() {
         toastTimer();
         void getScheduleRecords();
       } else {
-        setToastMessage(saveRes.error || "Failed to save copied schedule entries.");
-        setToastType("error");
-        setShowToast(true);
+        showScheduleGenerationError(
+          saveRes.error || "Failed to save copied schedule entries.",
+        );
       }
       return;
     }
@@ -601,22 +645,18 @@ export default function ScheduleManagement() {
     if (!subjectRes.success || !subjectRes.data) {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
-      setToastMessage(
+      showScheduleGenerationError(
         subjectRes.error || "Failed to fetch subject requirements.",
       );
-      setToastType("error");
-      setShowToast(true);
       return;
     }
     const allSubjects = subjectRes.data;
     if (allSubjects.length === 0) {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
-      setToastMessage(
+      showScheduleGenerationError(
         "No subjects match the selected curricula, grade/year levels, and terms.",
       );
-      setToastType("error");
-      setShowToast(true);
       return;
     }
 
@@ -640,11 +680,9 @@ export default function ScheduleManagement() {
     ) {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
-      setToastMessage(
+      showScheduleGenerationError(
         sectionRes.error || "Failed to generate program sections.",
       );
-      setToastType("error");
-      setShowToast(true);
       return;
     }
 
@@ -1060,11 +1098,9 @@ export default function ScheduleManagement() {
       toastTimer();
       void getScheduleRecords();
     } else {
-      setToastMessage(
+      showScheduleGenerationError(
         errorMessage || "Failed to complete schedule generation.",
       );
-      setToastType("error");
-      setShowToast(true);
     }
   }
 
@@ -1310,6 +1346,13 @@ export default function ScheduleManagement() {
       assignedCurricula.map(getSelectedCurriculumYears),
     );
   };
+
+  const programsForCurriculumSelection = programs.filter((program) => {
+    if (!isCopyFlow) return true;
+    const category =
+      program.year_level?.toLowerCase() === "tertiary" ? "TERTIARY" : "SHS";
+    return !copyFullySelectedCategories.includes(category);
+  });
 
   // --- Teacher Preferences Helpers --- //
 
@@ -1612,7 +1655,7 @@ export default function ScheduleManagement() {
       curriculumAdd.map((item) => item.curriculum_id);
 
     setOpenAddModal(false);
-    await executeAutoGenerationPipeline(
+    await executeAutoGenerationSafely(
       pendingAutoPayload?.scheduleName ?? scheduleNameTrimmed,
       curriculumIds,
       pendingAutoPayload?.tertiaryTerm ?? selectedTertiaryTerm,
@@ -1641,7 +1684,7 @@ export default function ScheduleManagement() {
 
     return (
       <label
-        className="inline-flex cursor-pointer items-center gap-2"
+        className="inline-flex cursor-pointer items-center gap-2 dark:text-white"
         onClick={(event) => event.stopPropagation()}
       >
         <input
@@ -1667,6 +1710,7 @@ export default function ScheduleManagement() {
     setCopySourceSchedule(schedule);
     setCopySourceEntries([]);
     setCopySelection(new Set());
+    setCopyFullySelectedCategories([]);
     setIsLoadingCopyEntries(true);
     setOpenCopySelectionModal(true);
 
@@ -1718,6 +1762,9 @@ export default function ScheduleManagement() {
     );
     if (selectedEntries.length === 0) return;
 
+    setCopyFullySelectedCategories(
+      getFullySelectedScheduleCopyCategories(scheduleCopyTree, copySelection),
+    );
     setCopyEntriesToCarry(selectedEntries);
     setIsCopyFlow(true);
     setCopySourceSchedule(null);
@@ -1808,6 +1855,7 @@ export default function ScheduleManagement() {
             className="w-full whitespace-nowrap sm:w-auto"
             onClick={() => {
               setIsCopyFlow(false);
+              setCopyFullySelectedCategories([]);
               setCopyEntriesToCarry([]);
               setAddStep("selection");
               setOpenAddModal(true);
@@ -2102,12 +2150,12 @@ export default function ScheduleManagement() {
                   ? "Semi-Auto Setup"
                   : "Use Template Setup"}
         </ModalHeader>
-        <ModalBody className={"scrollbar-thumb-gray-400 scrollbar-track-transparent dark:scrollbar-thumb-gray-600"}>
+        <ModalBody className="min-h-0 overflow-y-auto overscroll-contain scrollbar-thumb-gray-400 scrollbar-track-transparent dark:scrollbar-thumb-gray-600">
           {isCopyFlow && addStep === "form" && (
             <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
-              Add only the subjects that still need to be generated to the
-              selected curricula. The copied subjects will carry over into this
-              schedule and will not be rescheduled.
+              Add only the curricula that still need to be generated. The
+              copied subjects will carry over into this schedule and will not
+              be rescheduled.
             </div>
           )}
           {addStep === "selection" ? (
@@ -2425,7 +2473,7 @@ export default function ScheduleManagement() {
 
                 <div className="flex items-stretch">
                   {/* Left side - Main content area */}
-                  <div className="flex-1 rounded-l-lg border-t border-l border-b border-gray-500 dark:border-gray-300 p-4">
+                  <div className="flex-1 rounded-l-lg border-t border-b border-l border-gray-500 p-4 dark:border-gray-300">
                     {/* Total count */}
                     <div className="flex items-center gap-2 pb-2">
                       <span className="text-xs font-bold dark:text-white">
@@ -2495,7 +2543,7 @@ export default function ScheduleManagement() {
                             </span>
                           )}
                         </div>
-                        <div className="min-h-[100px] rounded p-2">
+                        <div className="h-40 overflow-y-auto overscroll-contain rounded p-2">
                           {(() => {
                             const filteredCurricula = getCurriculaForProgram(
                               selectedCurriculumFilter,
@@ -2623,7 +2671,7 @@ export default function ScheduleManagement() {
                   </div>
 
                   {/* Right side - Program/Strand filter tabs */}
-                  <div className="shrink-0 w-[15%] min-w-[120px] flex flex-col gap-1.5">
+                  <div className="flex w-[15%] min-w-[120px] shrink-0 flex-col gap-1.5">
                     <div className="flex-1 max-h-96 overflow-y-auto scrollbar-thumb-gray-400 scrollbar-track-transparent">
                       {/* ALL tab */}
                       <button
@@ -2637,7 +2685,7 @@ export default function ScheduleManagement() {
                         <div className="flex items-center justify-between">
                           <span>ALL</span>
                           {(() => {
-                            const allStatuses = programs.map(
+                            const allStatuses = programsForCurriculumSelection.map(
                               getProgramCurriculumStatus,
                             );
                             const allComplete =
@@ -2668,7 +2716,7 @@ export default function ScheduleManagement() {
                       </button>
 
                       {/* Program/Strand tabs */}
-                      {programs.map((item: ProgramRecord) => {
+                      {programsForCurriculumSelection.map((item: ProgramRecord) => {
                         const curriculumCount = programCurriculumCount(
                           item.program_code,
                         );
@@ -2921,7 +2969,7 @@ export default function ScheduleManagement() {
                   loadTeachers();
                 } else {
                   // Semi-Auto mode: proceed directly to generation
-                  void executeAutoGenerationPipeline(
+                  void executeAutoGenerationSafely(
                     pendingAutoPayload.scheduleName,
                     pendingAutoPayload.curriculumIds,
                     pendingAutoPayload.tertiaryTerm,
@@ -3155,7 +3203,24 @@ export default function ScheduleManagement() {
                 <span>Progress</span>
                 <span>{generationProgress}%</span>
               </div>
-              <Progress progress={generationProgress} size="md" color="blue" />
+              <div
+                role="progressbar"
+                aria-label="Schedule generation progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={generationProgress}
+                className="h-2.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+              >
+                <div
+                  className="relative h-full overflow-hidden rounded-full bg-blue-600 transition-[width] duration-300"
+                  style={{ width: `${generationProgress}%` }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="progress-glare absolute inset-y-0 left-[-25%] w-1/4 bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </ModalBody>

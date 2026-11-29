@@ -8,3 +8,16 @@
 .fixed.right-5.bottom-5.z-50 {
   z-index: 9999;
 }
+
+.progress-glare {
+  animation: progress-glare 1.5s linear infinite;
+}
+
+@keyframes progress-glare {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(500%);
+  }
+}

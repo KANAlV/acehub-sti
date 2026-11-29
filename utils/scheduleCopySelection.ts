@@ -145,6 +145,20 @@ export function getCopySelectionState(
   return selectedCount === descendantKeys.length ? "checked" : "partial";
 }
 
+export function getFullySelectedScheduleCopyCategories(
+  tree: ScheduleCopyTree,
+  selectedKeys: Set<string>,
+): (keyof ScheduleCopyTree)[] {
+  return (["SHS", "TERTIARY"] as const).filter((category) => {
+    const categoryKeys = tree[category].flatMap((program) =>
+      program.sections.flatMap((section) =>
+        section.subjects.map((subject) => subject.key),
+      ),
+    );
+    return getCopySelectionState(categoryKeys, selectedKeys) === "checked";
+  });
+}
+
 export function toggleScheduleCopySelection(
   descendantKeys: string[],
   selectedKeys: Set<string>,

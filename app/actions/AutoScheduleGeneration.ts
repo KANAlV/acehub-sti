@@ -28,10 +28,12 @@ import {
   getFatigueRiskEntries,
   hasFatigueRiskForEntry,
   hasSameSubjectConflict,
-  repairGeneratedSchedule,
+  retryMissingEntriesWithoutTeachers,
   trySwapSectionScheduleDays,
   type RepairScheduleOptions,
+  type RepairScheduleResult,
 } from "@/utils/autoScheduleRepair";
+import { repairGeneratedScheduleInWorker } from "@/utils/autoScheduleRepairInWorker";
 import {
   getCrossTrackAssignmentsToInherit,
   getAssignmentsWithSharedCrossTrackSubjects,
@@ -46,6 +48,11 @@ import {
 } from "@/utils/autoScheduleSlotKeys";
 import { parseSubjectYearTerm } from "@/utils/subjectYearTerm";
 import { isTeacherTimeWithinAvailability } from "@/utils/teacherAvailability";
+import {
+  getSectionSubjectOfferingKey,
+  getSectionSubjectOfferings,
+  rankTeachersByScheduleConflicts,
+} from "@/utils/autoScheduleTeacherAssignments";
 
 /** --- INTERFACES --- **/
 
@@ -891,6 +898,14 @@ export async function generateRoomAndClassSchedules(
       return candidateDays;
     }
 
+    let placementsSinceYield = 0;
+    const yieldDuringPlacement = async () => {
+      placementsSinceYield++;
+      if (placementsSinceYield % 4 === 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+    };
+
     // Helper to schedule a single subject, preserving all existing logic
     function scheduleSubject(
       subject: AssignedSubjectDetail,
@@ -1565,6 +1580,7 @@ export async function generateRoomAndClassSchedules(
             preferredVacantDay,
             false,
           );
+          await yieldDuringPlacement();
         }
       }
     }
@@ -1592,6 +1608,7 @@ export async function generateRoomAndClassSchedules(
             preferredVacantDay,
             true,
           );
+          await yieldDuringPlacement();
         }
       }
     }
@@ -1620,6 +1637,7 @@ export async function generateRoomAndClassSchedules(
             preferredVacantDay,
             false,
           );
+          await yieldDuringPlacement();
         }
       }
     }
@@ -1648,6 +1666,7 @@ export async function generateRoomAndClassSchedules(
             preferredVacantDay,
             true,
           );
+          await yieldDuringPlacement();
         }
       }
     }
@@ -1740,7 +1759,7 @@ export async function generateRoomAndClassSchedules(
         .filter(isShsScheduleSection)
         .map((assignment) => assignment.sectionCode),
     );
-    const baseRepair = repairGeneratedSchedule(
+    const baseRepair = await repairGeneratedScheduleInWorker(
       scheduleEntries,
       requiredEntries,
       {
@@ -1790,6 +1809,7 @@ export async function generateRoomAndClassSchedules(
           }));
         },
       },
+      { additionalConflictMode: "same-subject" },
     );
     const repairedValidation = validateGeneratedSchedule(
       baseRepair.entries,
@@ -1972,7 +1992,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
     const subjectTeacherMap = new Map<string, string>();
     const subjectTeacherNameMap = new Map<string, string>();
     const teacherLoad = new Map<string, number>();
-    const teacherSubjects = new Map<string, Set<string>>();
 
     // Fetch subjects for mapping
     let subjectsForMapping = precomputedSubjects;
@@ -2058,6 +2077,27 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       );
     }
 
+    const baseResult = await generateRoomAndClassSchedules(
+      _name,
+      _curricula,
+      tertiaryTerm,
+      precomputedSections,
+      precomputedSubjects,
+      shsTerm,
+    );
+    const seedScheduleEntriesByOfferingKey = new Map<string, ScheduleEntry[]>();
+    for (const entry of baseResult.scheduleEntries) {
+      const offeringKey = getSectionSubjectOfferingKey(
+        entry.sectionCode,
+        entry.subjectId,
+      );
+      const offeringEntries =
+        seedScheduleEntriesByOfferingKey.get(offeringKey) ?? [];
+      offeringEntries.push(entry);
+      seedScheduleEntriesByOfferingKey.set(offeringKey, offeringEntries);
+    }
+    const teacherAssignedScheduleEntries: ScheduleEntry[] = [];
+
     if (subjectsForMapping) {
       // Helper functions for teacher matching
       function getFacultyLoadLimit(employmentType?: string): number {
@@ -2134,12 +2174,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         });
       }
 
-      // Assign teachers to subjects
-      for (const subject of subjectsForMapping) {
-        if ((subject.program_code || "").trim().toUpperCase().endsWith("-CT")) {
-          continue;
-        }
-
+      // Assign teachers per section offering so parallel sections can use different instructors.
+      for (const {
+        key: offeringKey,
+        sectionCode,
+        subject,
+      } of getSectionSubjectOfferings(sectionAssignments)) {
         const lectureUnits = subject.lecture_units || 0;
         const labUnits = subject.lab_units || 0;
         const totalUnits = lectureUnits + labUnits;
@@ -2161,11 +2201,16 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               subject.year_term,
             ),
         );
+        const scheduleRankedTeachers = rankTeachersByScheduleConflicts(
+          preferenceRankedTeachers,
+          seedScheduleEntriesByOfferingKey.get(offeringKey) ?? [],
+          teacherAssignedScheduleEntries,
+        );
 
         let bestTeacher: TeacherRecord | null = null;
 
         // First pass: AQ + FCCE + preference match
-        for (const teacher of preferenceRankedTeachers) {
+        for (const teacher of scheduleRankedTeachers) {
           const loadLimit = getFacultyLoadLimit(teacher.employment_type);
           const absoluteMax = loadLimit + overloadMax;
           const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
@@ -2173,15 +2218,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           if (!teacherPrefersSubject(teacher, courseName, courseCode)) continue;
           if (!teacherAqMatches(teacher, requiredAqs)) continue;
           if (!teacherFcceMatches(teacher, courseName)) continue;
-          if (teacherSubjects.get(teacher.teacher_id)?.has(subject.subject_id))
-            continue;
           bestTeacher = teacher;
           break;
         }
 
         // Second pass: AQ + preference match only
         if (!bestTeacher) {
-          for (const teacher of preferenceRankedTeachers) {
+          for (const teacher of scheduleRankedTeachers) {
             const loadLimit = getFacultyLoadLimit(teacher.employment_type);
             const absoluteMax = loadLimit + overloadMax;
             const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
@@ -2189,10 +2232,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             if (!teacherPrefersSubject(teacher, courseName, courseCode))
               continue;
             if (!teacherAqMatches(teacher, requiredAqs)) continue;
-            if (
-              teacherSubjects.get(teacher.teacher_id)?.has(subject.subject_id)
-            )
-              continue;
             bestTeacher = teacher;
             break;
           }
@@ -2200,16 +2239,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
         // Third pass: preference match only
         if (!bestTeacher) {
-          for (const teacher of preferenceRankedTeachers) {
+          for (const teacher of scheduleRankedTeachers) {
             const loadLimit = getFacultyLoadLimit(teacher.employment_type);
             const absoluteMax = loadLimit + overloadMax;
             const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
             if (currentLoad + totalUnits > absoluteMax) continue;
             if (!teacherPrefersSubject(teacher, courseName, courseCode))
-              continue;
-            if (
-              teacherSubjects.get(teacher.teacher_id)?.has(subject.subject_id)
-            )
               continue;
             bestTeacher = teacher;
             break;
@@ -2217,35 +2252,28 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         }
 
         if (bestTeacher) {
-          subjectTeacherMap.set(subject.subject_id, bestTeacher.teacher_id);
-          subjectTeacherNameMap.set(subject.subject_id, bestTeacher.full_name);
+          subjectTeacherMap.set(offeringKey, bestTeacher.teacher_id);
+          subjectTeacherNameMap.set(offeringKey, bestTeacher.full_name);
           teacherLoad.set(
             bestTeacher.teacher_id,
             (teacherLoad.get(bestTeacher.teacher_id) || 0) + totalUnits,
           );
-          if (!teacherSubjects.has(bestTeacher.teacher_id)) {
-            teacherSubjects.set(bestTeacher.teacher_id, new Set());
-          }
-          teacherSubjects.get(bestTeacher.teacher_id)!.add(subject.subject_id);
+          teacherAssignedScheduleEntries.push(
+            ...(seedScheduleEntriesByOfferingKey.get(offeringKey) ?? []).map(
+              (entry) => ({ ...entry, teacherId: bestTeacher!.teacher_id }),
+            ),
+          );
         }
       }
     }
 
     // 4. Now call the original generateRoomAndClassSchedules but with teacher-aware time constraints
     // We'll use the original function and then filter/adjust based on teacher constraints
-    const baseResult = await generateRoomAndClassSchedules(
-      _name,
-      _curricula,
-      tertiaryTerm,
-      precomputedSections,
-      precomputedSubjects,
-      shsTerm,
-    );
     console.info("[AutoScheduleGeneration] Full-auto greedy seed returned", {
       success: baseResult.success,
       entryCount: baseResult.scheduleEntries.length,
       error: baseResult.error || null,
-      matchedSubjectCount: subjectTeacherMap.size,
+      matchedOfferingCount: subjectTeacherMap.size,
     });
 
     if (!baseResult.scheduleEntries.length) {
@@ -2342,10 +2370,14 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
     // Re-process entries: if assigned teacher's constraints are violated, mark for re-scheduling
     const finalEntries: ScheduleEntry[] = [];
-    const needsReschedule = new Set<string>(); // subjectIds that need re-scheduling
+    const needsReschedule = new Set<string>(); // section-subject offerings to reschedule
 
     for (const entry of baseResult.scheduleEntries) {
-      const assignedTeacherId = subjectTeacherMap.get(entry.subjectId);
+      const offeringKey = getSectionSubjectOfferingKey(
+        entry.sectionCode,
+        entry.subjectId,
+      );
+      const assignedTeacherId = subjectTeacherMap.get(offeringKey);
       if (!assignedTeacherId) {
         // No teacher assigned, keep original entry
         finalEntries.push({ ...entry, teacherId: null, teacherName: null });
@@ -2357,7 +2389,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         finalEntries.push({
           ...entry,
           teacherId: assignedTeacherId,
-          teacherName: subjectTeacherNameMap.get(entry.subjectId) || null,
+          teacherName: subjectTeacherNameMap.get(offeringKey) || null,
         });
         continue;
       }
@@ -2432,13 +2464,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       const startsLate = timeToMinutes(entry.startTime) >= 19 * 60 + 30;
       if (!valid || (isPartTimeCategory(category) && startsLate)) {
-        needsReschedule.add(entry.subjectId);
+        needsReschedule.add(offeringKey);
       }
 
       finalEntries.push({
         ...entry,
         teacherId: assignedTeacherId,
-        teacherName: subjectTeacherNameMap.get(entry.subjectId) || null,
+        teacherName: subjectTeacherNameMap.get(offeringKey) || null,
       });
     }
 
@@ -2467,7 +2499,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             getEmploymentCategory(teacher) === "full_time" &&
             (teacher.preferences?.preferred_rooms?.length ?? 0) > 0
           ) {
-            needsReschedule.add(entry.subjectId);
+            needsReschedule.add(
+              getSectionSubjectOfferingKey(entry.sectionCode, entry.subjectId),
+            );
           }
         });
         return entries;
@@ -2538,7 +2572,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             roomName: preferredRoom.room_name || entry.roomName,
           };
         } else if (teacher && getEmploymentCategory(teacher) === "full_time") {
-          needsReschedule.add(entry.subjectId);
+          needsReschedule.add(
+            getSectionSubjectOfferingKey(entry.sectionCode, entry.subjectId),
+          );
         }
       }
 
@@ -2561,6 +2597,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       const initialValidation = validateGeneratedSchedule(
         preferredRoomEntries,
         sectionAssignments,
+        { requireTeachers: false },
       );
       const hasInitialIssues = Object.values(initialValidation).some(
         (issues) => issues.length > 0,
@@ -2665,7 +2702,11 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ? subject.lecture_units
             : subject.lab_units;
         const startMinutes = 7 * 60;
-        const teacherId = subjectTeacherMap.get(subject.subject_id) || null;
+        const offeringKey = getSectionSubjectOfferingKey(
+          sectionCode,
+          subject.subject_id,
+        );
+        const teacherId = subjectTeacherMap.get(offeringKey) || null;
         const meetingUnits = splitScheduleMeetingUnits(totalUnits);
         return meetingUnits.map((units, meetingIndex) => {
           const durationMinutes = Math.ceil((units * 60) / 30) * 30;
@@ -2689,7 +2730,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             type: componentType.toLowerCase(),
             teacherId,
             teacherName: teacherId
-              ? subjectTeacherNameMap.get(subject.subject_id) || null
+              ? subjectTeacherNameMap.get(offeringKey) || null
               : null,
           };
         });
@@ -2773,10 +2814,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         days,
         dayStartMinutes: 7 * 60,
         dayEndMinutes: 22 * 60,
-        forceMoveSubjectIds: needsReschedule,
+        forceMoveOfferingKeys: needsReschedule,
         isTimeAllowed: isRepairTimeAllowed,
-        hasAdditionalConflict: (first, second) =>
-          !!first.courseCode && first.courseCode === second.courseCode,
         hasAdditionalEntryConflict: ignoreFatigue
           ? undefined
           : (candidate, occupied) =>
@@ -2895,30 +2934,42 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       const repairStages = [
         {
-          description: "while preserving configured breaks and fatigue limits",
+          description: "while preferring break-free times and preserving fatigue limits",
           ignoreConfiguredBreaks: false,
           ignoreFatigue: false,
         },
       ];
-      let lastRepair: {
-        entries: ScheduleEntry[];
-        complete: boolean;
-        movedEntries: number;
-      } | null = null;
+      let lastRepair: RepairScheduleResult<ScheduleEntry> | null = null;
       let lastValidation = initialValidation;
+      const repairWorkerPreferenceRules = {
+        teachers: [...teacherInfoMap.values()].map((teacher) => ({
+          teacherId: teacher.teacher_id,
+          employmentCategory: getEmploymentCategory(teacher),
+          preferredRooms: teacher.preferences?.preferred_rooms ?? [],
+          preferredTimes: teacher.preferences?.preferred_times ?? [],
+        })),
+        ojtLabSubjectIds: [...subjectsById.values()]
+          .filter((subject) => isOjtLabType(subject.lab_type, ojtRoomTypeIds))
+          .map((subject) => subject.subject_id),
+      };
 
       for (const stage of repairStages) {
-        const repair = repairGeneratedSchedule(
+        const repair = await repairGeneratedScheduleInWorker(
           preferredRoomEntries,
           requiredEntries,
           createRepairOptions(
             stage.ignoreConfiguredBreaks,
             stage.ignoreFatigue,
           ),
+          {
+            additionalConflictMode: "none",
+            preferenceRules: repairWorkerPreferenceRules,
+          },
         );
         const validation = validateGeneratedSchedule(
           repair.entries,
           sectionAssignments,
+          { requireTeachers: false },
         );
         const hasValidationIssues = Object.values(validation).some(
           (issues) => issues.length > 0,
@@ -2964,6 +3015,69 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         }
       }
 
+      if (lastRepair && !lastRepair.complete) {
+        const teacherlessRetry = await retryMissingEntriesWithoutTeachers(
+          lastRepair,
+          requiredEntries,
+          (retryEntries, retryRequiredEntries) =>
+            repairGeneratedScheduleInWorker(
+              retryEntries,
+              retryRequiredEntries,
+              createRepairOptions(false, false),
+              {
+                additionalConflictMode: "none",
+                preferenceRules: repairWorkerPreferenceRules,
+              },
+            ),
+        );
+
+        if (teacherlessRetry.teacherlessOfferingKeys.length > 0) {
+          const retryValidation = validateGeneratedSchedule(
+            teacherlessRetry.repair.entries,
+            sectionAssignments,
+            { requireTeachers: false },
+          );
+          logScheduleComponentDiagnostics(
+            "Full-auto repair retry for missing teacher-constrained offerings",
+            sectionAssignments,
+            teacherlessRetry.repair.entries,
+            {
+              teacherlessOfferingKeys:
+                teacherlessRetry.teacherlessOfferingKeys,
+              complete: teacherlessRetry.repair.complete,
+              movedEntries: teacherlessRetry.repair.movedEntries,
+              validationIssues: Object.fromEntries(
+                Object.entries(retryValidation).map(([category, issues]) => [
+                  category,
+                  issues.length,
+                ]),
+              ),
+            },
+          );
+
+          if (
+            teacherlessRetry.repair.unplacedDiagnostics.length <
+              lastRepair.unplacedDiagnostics.length ||
+            teacherlessRetry.repair.complete
+          ) {
+            lastRepair = teacherlessRetry.repair;
+            lastValidation = retryValidation;
+          }
+
+          if (
+            teacherlessRetry.repair.complete &&
+            Object.values(retryValidation).every((issues) => issues.length === 0)
+          ) {
+            return {
+              success: true,
+              scheduleEntries: withSharedCrossTrackEntries(
+                teacherlessRetry.repair.entries,
+              ),
+            };
+          }
+        }
+      }
+
       const swappedEntries = trySwapSectionScheduleDays(
         lastRepair?.entries || preferredRoomEntries,
         days,
@@ -2972,32 +3086,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           const validation = validateGeneratedSchedule(
             candidate,
             sectionAssignments,
+            { requireTeachers: false },
           );
-          const hasConfiguredBreak = candidate.some((entry) => {
-            const start = timeToMinutes(entry.startTime);
-            const end = timeToMinutes(entry.endTime);
-            for (let slotStart = start; slotStart < end; slotStart += 30) {
-              const slotEnd = Math.min(slotStart + 30, end);
-              if (
-                isBreakTime(
-                  entry.day,
-                  `${formatRepairTime(slotStart)} - ${formatRepairTime(slotEnd)}`,
-                  breakPeriods,
-                )
-              ) {
-                return true;
-              }
-            }
-            return false;
-          });
           return (
             Object.values(validation).every((issues) => issues.length === 0) &&
-            !hasConfiguredBreak &&
             getFatigueRiskEntries(candidate).length === 0
           );
         },
-        (first, second) =>
-          !!first.courseCode && first.courseCode === second.courseCode,
       );
 
       if (swappedEntries) {
@@ -3028,6 +3123,10 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           ]),
         ),
       });
+      if (lastRepair?.unplacedDiagnostics.length) {
+        console.warn("Placement diagnostics for remaining required components:");
+        console.table(lastRepair.unplacedDiagnostics);
+      }
       return {
         success: false,
         scheduleEntries: withSharedCrossTrackEntries(

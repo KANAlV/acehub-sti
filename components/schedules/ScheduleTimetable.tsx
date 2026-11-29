@@ -491,6 +491,8 @@ interface DragPayload {
   teacherId?: string | null;
   entryType?: string;
   duration?: number;
+  lectureUnits?: number;
+  labUnits?: number;
   originalDay?: string;
   originalStartTime?: number;
   originalEndTime?: number;
@@ -1080,6 +1082,14 @@ export default function ScheduleTimetableClient({
       return sortAlphanumeric(a.section, b.section);
     });
 
+  const timetableSectionsByProgram = availableTimetableSections.reduce<
+    Record<string, typeof availableTimetableSections>
+  >((groups, section) => {
+    const programCode = section.section.match(/^([A-Za-z]+)/)?.[1].toUpperCase() ?? section.section;
+    (groups[programCode] ??= []).push(section);
+    return groups;
+  }, {});
+
   const unassignedBlocksCount = changedSchedules.filter(
     (e) => !e.day || e.start_time === undefined || e.start_time <= 0,
   ).length;
@@ -1209,6 +1219,9 @@ export default function ScheduleTimetableClient({
         return;
       }
 
+      const draggedEntry = changedSchedules.find(
+        (e) => e.schedule_entry_id === targetEntryId,
+      );
       const teacherEntries = changedSchedules.filter(
         (e) =>
           e.teacher_id === assignedTeacherId &&
@@ -1227,9 +1240,9 @@ export default function ScheduleTimetableClient({
           start_time: targetStartMins,
           end_time: targetEndMins,
           lecture_units: Number(
-            droppedData.duration ? droppedData.duration / 60 : 1,
+            draggedEntry?.lecture_units ?? droppedData.lectureUnits ?? 0,
           ),
-          lab_units: 0,
+          lab_units: Number(draggedEntry?.lab_units ?? droppedData.labUnits ?? 0),
         } as unknown as LocalTimetableEntry,
       ];
 
@@ -1260,7 +1273,7 @@ export default function ScheduleTimetableClient({
         );
       }, 0);
 
-      if (totalTeacherLoad > absoluteMaxLoad) {
+      if (totalTeacherLoad > absoluteMaxLoad && droppedData.type === "new") {
         setConflictModalData({
           show: true,
           title: `Hard Limit Violation`,
@@ -2068,6 +2081,8 @@ export default function ScheduleTimetableClient({
                       teacherId: entry.teacher_id,
                       entryType: entry.type,
                       duration: durationMins,
+                      lectureUnits: entry.lecture_units,
+                      labUnits: entry.lab_units,
                       originalDay: entry.day,
                       originalStartTime: entry.start_time,
                       originalEndTime: entry.end_time,
@@ -2310,245 +2325,267 @@ export default function ScheduleTimetableClient({
           )}
 
           <Accordion collapseAll className="space-y-2 border-none">
-            {availableTimetableSections.map((secItem, sIdx) => {
-              const secCode = secItem.section;
-              const sectionEntries = changedSchedules.filter(
-                (e) => e.section === secCode,
-              );
-
-              const unassignedCount = sectionEntries.filter(
-                (e) =>
-                  !e.day || e.start_time === undefined || e.start_time <= 0,
-              ).length;
-
-              const conflictEntries = sectionEntries.filter((e) => hasEntryConflict(e));
-              const conflictCount = conflictEntries.length;
-
-              const fatigueEntries = sectionEntries.filter((e) => checkFatigueRisk(e));
-              const fatigueCount = fatigueEntries.length;
-
-              return (
-                <AccordionPanel key={sIdx}>
+            {Object.entries(timetableSectionsByProgram)
+              .sort(([programA], [programB]) => programA.localeCompare(programB))
+              .map(([programCode, programSections]) => (
+                <AccordionPanel key={programCode}>
                   <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
                     <div className="flex w-full items-center justify-between pr-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-cyan-700 dark:text-cyan-400">
-                          {secCode}
-                        </span>
-                        {unassignedCount > 0 && (
-                          <Badge color="warning" size="xs">
-                            {unassignedCount} Needs Room
-                          </Badge>
-                        )}
-                        {conflictCount > 0 && (
-                          <Badge color="failure" size="xs">
-                            {conflictCount} Conflict{conflictCount > 1 ? "s" : ""}
-                          </Badge>
-                        )}
-                        {fatigueCount > 0 && (
-                          <span className="inline-flex items-center rounded px-2 py-0.5 text-[10px] font-medium border border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
-                            {fatigueCount} Fatigue Risk{fatigueCount > 1 ? "s" : ""}
-                          </span>
-                        )}
-                      </div>
+                      <span className="font-mono text-cyan-700 dark:text-cyan-400">
+                        {programCode}
+                      </span>
+                      <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                        {programSections.length} section{programSections.length === 1 ? "" : "s"}
+                      </span>
                     </div>
                   </AccordionTitle>
                   <AccordionContent className="bg-white p-2 dark:bg-gray-900">
-                    <div className="space-y-1.5">
-                      {sectionEntries.length > 0 ? (
-                        sectionEntries.map((subj, subIdx) => {
-                          const scheduleEntryId = subj.schedule_entry_id;
-                          const isPlaced = changedSchedules.some((e) => {
-                            return (
-                              e.schedule_entry_id === scheduleEntryId &&
-                              e.day !== null &&
-                              e.day !== "" &&
-                              e.start_time !== undefined &&
-                              e.start_time > 0
-                            );
-                          });
+                    <Accordion collapseAll className="space-y-2 border-none">
+                      {programSections.map((secItem) => {
+                        const secCode = secItem.section;
+                        const sectionEntries = changedSchedules.filter(
+                          (e) => e.section === secCode,
+                        );
 
-                          const itemDuration = subj.originalDuration || 60;
-                          const isLabType =
-                            subj.type?.toLowerCase() === "laboratory";
-                          const isMenuOpen =
-                            activeMenuEntryId === scheduleEntryId;
-                          const hasConflict = hasEntryConflict(subj);
-                          const hasFatigue = checkFatigueRisk(subj);
+                        const unassignedCount = sectionEntries.filter(
+                          (e) =>
+                            !e.day || e.start_time === undefined || e.start_time <= 0,
+                        ).length;
 
-                          return (
-                            <div
-                              key={subIdx}
-                              draggable={
-                                selectedTimetableRoom !== "ALL" && !isPlaced
-                              }
-                              onDragStart={(e) => {
-                                if (selectedTimetableRoom === "ALL" || isPlaced) {
-                                  e.preventDefault();
-                                  return;
-                                }
-                                draggedDurationRef.current = itemDuration;
-                                setDraggedEntryId(scheduleEntryId);
-                                e.dataTransfer.setData(
-                                  "text/plain",
-                                  JSON.stringify({
-                                    type: "existing",
-                                    scheduleEntryId: scheduleEntryId,
-                                    courseCode: subj.course_code,
-                                    courseName: subj.course_name,
-                                    section: secCode,
-                                    roomName: subj.room_name,
-                                    subjectId: subj.subject_id,
-                                    roomId: subj.room_id,
-                                    teacherId: subj.teacher_id,
-                                    entryType: subj.type,
-                                    duration: itemDuration,
-                                  } as DragPayload),
-                                );
-                              }}
-                              onDragEnd={() => {
-                                setDraggedEntryId(null);
-                                setDragSourceInfo(null);
-                                setDragOverCell(null);
-                              }}
-                              onClick={() => {
-                                setSelectedTimetableSection(secCode);
-                                if (subj.room_name) {
-                                  setSelectedTimetableRoom(subj.room_name);
-                                }
-                                const blockElement = document.querySelector(`[data-entry-id="${scheduleEntryId}"]`);
-                                if (blockElement) {
-                                  blockElement.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-                                }
-                                // Trigger flash animation on grid block
-                                setFlashingEntryId(scheduleEntryId);
-                                setTimeout(() => setFlashingEntryId(null), 1500);
-                              }}
-                              className={`relative rounded border-2 p-2 text-xs ${
-                                hasConflict
-                                    ? "cursor-pointer border-red-500 bg-red-50/50 hover:bg-red-100/50 dark:border-red-400 dark:bg-red-950/20 text-gray-800 dark:text-gray-200"
-                                    : hasFatigue
-                                      ? "cursor-pointer border-amber-500 bg-amber-50/50 hover:bg-amber-100/50 dark:border-amber-400 dark:bg-amber-950/20 text-gray-800 dark:text-gray-200"
-                                      : selectedTimetableRoom === "ALL" || isPlaced
-                                        ? "cursor-pointer border-gray-200 bg-gray-100/60 text-gray-400 hover:bg-gray-200/60 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-700/60"
-                                        : `cursor-grab ${isLabType ? "border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/20" : "border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 dark:border-blue-800 dark:bg-blue-950/20"} text-gray-800 dark:text-gray-200`
-                              }`}
-                            >
-                              <div className="flex items-center justify-between">
-                                <div
-                                  className={`font-bold`}
-                                >
-                                  {generateSubjectAbv(subj.course_name)}
-                                </div>
-                                <div className="relative flex items-center gap-1">
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${isLabType ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" : "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"}`}
-                                  >
-                                    {subj.type || "Lecture"}
+                        const conflictEntries = sectionEntries.filter((e) => hasEntryConflict(e));
+                        const conflictCount = conflictEntries.length;
+
+                        const fatigueEntries = sectionEntries.filter((e) => checkFatigueRisk(e));
+                        const fatigueCount = fatigueEntries.length;
+
+                        return (
+                          <AccordionPanel key={secCode}>
+                            <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                              <div className="flex w-full items-center justify-between pr-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-cyan-700 dark:text-cyan-400">
+                                    {secCode}
                                   </span>
-
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveMenuEntryId(
-                                        isMenuOpen ? null : scheduleEntryId,
-                                      );
-                                    }}
-                                    className="rounded p-1 text-gray-700 hover:bg-gray-200 dark:text-white dark:hover:bg-gray-500"
-                                  >
-                                    <HiDotsVertical className="h-3.5 w-3.5" />
-                                  </button>
-
-                                  {isMenuOpen && (
-                                    <>
-                                      <div
-                                        className="fixed inset-0 z-30"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setActiveMenuEntryId(null);
-                                        }}
-                                      ></div>
-                                      <div className="absolute top-6 right-0 z-40 w-36 rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-800">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleOpenSplitModal(subj);
-                                          }}
-                                          className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
-                                        >
-                                          <HiScissors className="mr-2 h-3.5 w-3.5 text-cyan-600" />{" "}
-                                          Split Block
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setActiveMenuEntryId(null);
-                                            // Fetch all entries for the clicked subject regardless of section
-                                            const subjectEntries = changedSchedules.filter(
-                                              (entry) =>
-                                                entry.subject_id === subj.subject_id ||
-                                                entry.course_code === subj.course_code,
-                                            );
-                                            setTeacherAssignModalData({
-                                              show: true,
-                                              entry: subj,
-                                              subjectEntries,
-                                            });
-                                          }}
-                                          className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
-                                        >
-                                          <HiUserAdd className="mr-2 h-3.5 w-3.5 text-purple-600" />{" "}
-                                          Assign Teacher
-                                        </button>
-                                      </div>
-                                    </>
+                                  {unassignedCount > 0 && (
+                                    <Badge color="warning" size="xs">
+                                      {unassignedCount} Needs Room
+                                    </Badge>
+                                  )}
+                                  {conflictCount > 0 && (
+                                    <Badge color="failure" size="xs">
+                                      {conflictCount} Conflict{conflictCount > 1 ? "s" : ""}
+                                    </Badge>
+                                  )}
+                                  {fatigueCount > 0 && (
+                                    <span className="inline-flex items-center rounded px-2 py-0.5 text-[10px] font-medium border border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                                      {fatigueCount} Fatigue Risk{fatigueCount > 1 ? "s" : ""}
+                                    </span>
                                   )}
                                 </div>
                               </div>
-                              <div
-                                className={`truncate text-[10px]`}
-                              >
-                                {subj.course_name}
-                              </div>
-                              <div
-                                className={`mt-0.5 text-[9px] font-medium text-gray-600 dark:text-gray-400`}
-                              >
-                                Teacher: {subj.teacher_code || "Unassigned"}
-                              </div>
-                              <div className="mt-1 flex items-center justify-between text-[9px]">
-                                <span
-                                  className={`font-mono text-gray-500`}
-                                >
-                                  {itemDuration / 60} hr
-                                  {itemDuration > 60 ? "s" : ""}{" "}
-                                  {subj.room_name ? `• ${subj.room_name}` : ""}
-                                </span>
-                                {isPlaced ? (
-                                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                                    ✓ Placed
-                                  </span>
+                            </AccordionTitle>
+                            <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                              <div className="space-y-1.5">
+                                {sectionEntries.length > 0 ? (
+                                  sectionEntries.map((subj, subIdx) => {
+                                    const scheduleEntryId = subj.schedule_entry_id;
+                                    const isPlaced = changedSchedules.some((e) => {
+                                      return (
+                                        e.schedule_entry_id === scheduleEntryId &&
+                                        e.day !== null &&
+                                        e.day !== "" &&
+                                        e.start_time !== undefined &&
+                                        e.start_time > 0
+                                      );
+                                    });
+
+                                    const itemDuration = subj.originalDuration || 60;
+                                    const isLabType =
+                                      subj.type?.toLowerCase() === "laboratory";
+                                    const isMenuOpen =
+                                      activeMenuEntryId === scheduleEntryId;
+                                    const hasConflict = hasEntryConflict(subj);
+                                    const hasFatigue = checkFatigueRisk(subj);
+
+                                    return (
+                                      <div
+                                        key={subIdx}
+                                        draggable={
+                                          selectedTimetableRoom !== "ALL" && !isPlaced
+                                        }
+                                        onDragStart={(e) => {
+                                          if (selectedTimetableRoom === "ALL" || isPlaced) {
+                                            e.preventDefault();
+                                            return;
+                                          }
+                                          draggedDurationRef.current = itemDuration;
+                                          setDraggedEntryId(scheduleEntryId);
+                                          e.dataTransfer.setData(
+                                            "text/plain",
+                                            JSON.stringify({
+                                              type: "existing",
+                                              scheduleEntryId: scheduleEntryId,
+                                              courseCode: subj.course_code,
+                                              courseName: subj.course_name,
+                                              section: secCode,
+                                              roomName: subj.room_name,
+                                              subjectId: subj.subject_id,
+                                              roomId: subj.room_id,
+                                              teacherId: subj.teacher_id,
+                                              entryType: subj.type,
+                                              duration: itemDuration,
+                                              lectureUnits: subj.lecture_units,
+                                              labUnits: subj.lab_units,
+                                            } as DragPayload),
+                                          );
+                                        }}
+                                        onDragEnd={() => {
+                                          setDraggedEntryId(null);
+                                          setDragSourceInfo(null);
+                                          setDragOverCell(null);
+                                        }}
+                                        onClick={() => {
+                                          setSelectedTimetableSection(secCode);
+                                          if (subj.room_name) {
+                                            setSelectedTimetableRoom(subj.room_name);
+                                          }
+                                          const blockElement = document.querySelector(`[data-entry-id="${scheduleEntryId}"]`);
+                                          if (blockElement) {
+                                            blockElement.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                                          }
+                                          // Trigger flash animation on grid block
+                                          setFlashingEntryId(scheduleEntryId);
+                                          setTimeout(() => setFlashingEntryId(null), 1500);
+                                        }}
+                                        className={`relative rounded border-2 p-2 text-xs ${
+                                          hasConflict
+                                              ? "cursor-pointer border-red-500 bg-red-50/50 hover:bg-red-100/50 dark:border-red-400 dark:bg-red-950/20 text-gray-800 dark:text-gray-200"
+                                              : hasFatigue
+                                                ? "cursor-pointer border-amber-500 bg-amber-50/50 hover:bg-amber-100/50 dark:border-amber-400 dark:bg-amber-950/20 text-gray-800 dark:text-gray-200"
+                                                : selectedTimetableRoom === "ALL" || isPlaced
+                                                  ? "cursor-pointer border-gray-200 bg-gray-100/60 text-gray-400 hover:bg-gray-200/60 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-700/60"
+                                                  : `cursor-grab ${isLabType ? "border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/20" : "border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 dark:border-blue-800 dark:bg-blue-950/20"} text-gray-800 dark:text-gray-200`
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between">
+                                          <div
+                                            className={`font-bold`}
+                                          >
+                                            {generateSubjectAbv(subj.course_name)}
+                                          </div>
+                                          <div className="relative flex items-center gap-1">
+                                            <span
+                                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${isLabType ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" : "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"}`}
+                                            >
+                                              {subj.type || "Lecture"}
+                                            </span>
+
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setActiveMenuEntryId(
+                                                  isMenuOpen ? null : scheduleEntryId,
+                                                );
+                                              }}
+                                              className="rounded p-1 text-gray-700 hover:bg-gray-200 dark:text-white dark:hover:bg-gray-500"
+                                            >
+                                              <HiDotsVertical className="h-3.5 w-3.5" />
+                                            </button>
+
+                                            {isMenuOpen && (
+                                              <>
+                                                <div
+                                                  className="fixed inset-0 z-30"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setActiveMenuEntryId(null);
+                                                  }}
+                                                ></div>
+                                                <div className="absolute top-6 right-0 z-40 w-36 rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      handleOpenSplitModal(subj);
+                                                    }}
+                                                    className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                                                  >
+                                                    <HiScissors className="mr-2 h-3.5 w-3.5 text-cyan-600" />{" "}
+                                                    Split Block
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setActiveMenuEntryId(null);
+                                                      // Fetch all entries for the clicked subject regardless of section
+                                                      const subjectEntries = changedSchedules.filter(
+                                                        (entry) =>
+                                                          entry.subject_id === subj.subject_id ||
+                                                          entry.course_code === subj.course_code,
+                                                      );
+                                                      setTeacherAssignModalData({
+                                                        show: true,
+                                                        entry: subj,
+                                                        subjectEntries,
+                                                      });
+                                                    }}
+                                                    className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                                                  >
+                                                    <HiUserAdd className="mr-2 h-3.5 w-3.5 text-purple-600" />{" "}
+                                                    Assign Teacher
+                                                  </button>
+                                                </div>
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <div
+                                          className={`truncate text-[10px]`}
+                                        >
+                                          {subj.course_name}
+                                        </div>
+                                        <div
+                                          className={`mt-0.5 text-[9px] font-medium text-gray-600 dark:text-gray-400`}
+                                        >
+                                          Teacher: {subj.teacher_code || "Unassigned"}
+                                        </div>
+                                        <div className="mt-1 flex items-center justify-between text-[9px]">
+                                          <span
+                                            className={`font-mono text-gray-500`}
+                                          >
+                                            {itemDuration / 60} hr
+                                            {itemDuration > 60 ? "s" : ""}{" "}
+                                            {subj.room_name ? `• ${subj.room_name}` : ""}
+                                          </span>
+                                          {isPlaced ? (
+                                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                              ✓ Placed
+                                            </span>
+                                          ) : (
+                                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                              ⚠️ Unassigned
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })
                                 ) : (
-                                  <span className="font-semibold text-amber-600 dark:text-amber-400">
-                                    ⚠️ Unassigned
-                                  </span>
+                                  <p className="py-2 text-center text-[10px] text-gray-400 italic">
+                                    No subjects listed under this section.
+                                  </p>
                                 )}
                               </div>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <p className="py-2 text-center text-[10px] text-gray-400 italic">
-                          No subjects listed under this section.
-                        </p>
-                      )}
-                    </div>
+                            </AccordionContent>
+                          </AccordionPanel>
+                        );
+                      })}
+                    </Accordion>
                   </AccordionContent>
                 </AccordionPanel>
-              );
-            })}
+              ))}
           </Accordion>
         </aside>
       )}

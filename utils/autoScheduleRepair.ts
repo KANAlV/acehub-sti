@@ -21,15 +21,24 @@ export interface RepairScheduleOptions<T extends GeneratedScheduleEntry> {
   hasAdditionalEntryConflict?: (candidate: T, occupied: T[]) => boolean;
   getAdditionalConflictEntries?: (entries: T[]) => T[];
   forceMoveSubjectIds?: Set<string>;
+  forceMoveOfferingKeys?: Set<string>;
   getPreferencePenalty?: (entry: T) => number;
   localSearchIterations?: number;
 }
+
+const BREAK_PLACEMENT_PENALTY = 100_000;
+const BREAK_STATE_PENALTY = 1_000;
 
 export interface RepairScheduleResult<T> {
   entries: T[];
   complete: boolean;
   movedEntries: number;
   unplacedDiagnostics: UnplacedPlacementDiagnostic[];
+}
+
+export interface TeacherlessRepairRetryResult<T> {
+  repair: RepairScheduleResult<T>;
+  teacherlessOfferingKeys: string[];
 }
 
 export interface UnplacedPlacementDiagnostic {
@@ -51,6 +60,63 @@ export interface UnplacedPlacementDiagnostic {
   roomConflictPlacementCount: number;
   additionalEntryConflictPlacementCount: number;
   availablePlacementCount: number;
+}
+
+export async function retryMissingEntriesWithoutTeachers<
+  T extends GeneratedScheduleEntry,
+>(
+  repair: RepairScheduleResult<T>,
+  requiredEntries: readonly T[],
+  runRepair: (
+    entries: T[],
+    requiredEntries: T[],
+  ) => Promise<RepairScheduleResult<T>>,
+): Promise<TeacherlessRepairRetryResult<T>> {
+  if (repair.complete || repair.unplacedDiagnostics.length === 0) {
+    return { repair, teacherlessOfferingKeys: [] };
+  }
+
+  const missingOfferings = new Set(
+    repair.unplacedDiagnostics.map(
+      ({ sectionCode, subjectId }) => `${sectionCode}|${subjectId}`,
+    ),
+  );
+  const teacherlessOfferingKeys = [
+    ...new Set(
+      requiredEntries
+        .filter(
+          (entry) =>
+            !!entry.teacherId &&
+            missingOfferings.has(`${entry.sectionCode}|${entry.subjectId}`),
+        )
+        .map((entry) => `${entry.sectionCode}|${entry.subjectId}`),
+    ),
+  ].sort();
+
+  if (teacherlessOfferingKeys.length === 0) {
+    return { repair, teacherlessOfferingKeys };
+  }
+
+  const teacherlessOfferingSet = new Set(teacherlessOfferingKeys);
+  const clearTeachersForMissingOfferings = (entries: readonly T[]): T[] =>
+    entries.map((entry) =>
+      teacherlessOfferingSet.has(`${entry.sectionCode}|${entry.subjectId}`)
+        ? { ...entry, teacherId: null, teacherName: null }
+        : { ...entry },
+    );
+  const retry = await runRepair(
+    clearTeachersForMissingOfferings(repair.entries),
+    clearTeachersForMissingOfferings(requiredEntries),
+  );
+
+  if (
+    retry.complete ||
+    retry.unplacedDiagnostics.length < repair.unplacedDiagnostics.length
+  ) {
+    return { repair: retry, teacherlessOfferingKeys };
+  }
+
+  return { repair, teacherlessOfferingKeys };
 }
 
 interface TimedEntry<T> {
@@ -480,6 +546,13 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       targets.add(index);
     }
     if (options.forceMoveSubjectIds?.has(entry.subjectId)) targets.add(index);
+    if (
+      options.forceMoveOfferingKeys?.has(
+        `${entry.sectionCode}|${entry.subjectId}`,
+      )
+    ) {
+      targets.add(index);
+    }
   });
   options.getAdditionalConflictEntries?.(entries).forEach((entry) => {
     const index = entries.indexOf(entry);
@@ -556,12 +629,10 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
         const end = start + duration;
         const startTime = formatTime(start);
         const endTime = formatTime(end);
-        if (
-          options.isBreakTime(day, startTime, endTime) ||
-          !options.isTimeAllowed(entry, day, startTime, endTime)
-        ) {
-          continue;
-        }
+        if (!options.isTimeAllowed(entry, day, startTime, endTime)) continue;
+        const breakPenalty = options.isBreakTime(day, startTime, endTime)
+          ? BREAK_PLACEMENT_PENALTY
+          : 0;
 
         const overlappingEntries = dayEntries.filter(
           (other) => start < other.end && other.start < end,
@@ -602,6 +673,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
           candidates.push({
             entry: candidate,
             score:
+              breakPenalty +
               (Number.isFinite(preferencePenalty)
                 ? Math.max(0, preferencePenalty || 0) * 2000
                 : 0) +
@@ -675,7 +747,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
         );
         if (breakBlocked) diagnostics.breakBlockedTimeSlotCount++;
         if (timeRuleBlocked) diagnostics.timeRuleBlockedTimeSlotCount++;
-        if (breakBlocked || timeRuleBlocked) continue;
+        if (timeRuleBlocked) continue;
 
         diagnostics.allowedTimeSlotCount++;
         const overlappingEntries = dayEntries.filter(
@@ -765,7 +837,6 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       end <= start ||
       end > options.dayEndMinutes ||
       !roomStillExists ||
-      options.isBreakTime(entry.day, entry.startTime, entry.endTime) ||
       !options.isTimeAllowed(entry, entry.day, entry.startTime, entry.endTime) ||
       options.hasAdditionalEntryConflict?.(entry, occupied)
     ) {
@@ -878,8 +949,18 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       const penalty = options.getPreferencePenalty?.(entry) ?? 0;
       return total + (Number.isFinite(penalty) ? Math.max(0, penalty) : 0);
     }, 0);
+    const breakPenalty = candidate.reduce(
+      (total, entry) =>
+        total +
+        Number(
+          options.isBreakTime(entry.day, entry.startTime, entry.endTime),
+        ) *
+          BREAK_STATE_PENALTY,
+      0,
+    );
     return (
-      getMissingEntries(candidate).length * 100_000 +
+      getMissingEntries(candidate).length * 1_000_000 +
+      breakPenalty +
       preferencePenalty * 100 +
       countMovedEntries(entries, candidate) * 0.1
     );
@@ -971,12 +1052,10 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
         const end = start + duration;
         const startTime = formatTime(start);
         const endTime = formatTime(end);
-        if (
-          options.isBreakTime(day, startTime, endTime) ||
-          !options.isTimeAllowed(entry, day, startTime, endTime)
-        ) {
-          continue;
-        }
+        if (!options.isTimeAllowed(entry, day, startTime, endTime)) continue;
+        const breakPenalty = options.isBreakTime(day, startTime, endTime)
+          ? BREAK_PLACEMENT_PENALTY
+          : 0;
 
         const placements = roomOptions
           .map((room) => {
@@ -996,6 +1075,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
             return {
               entry: candidate,
               score:
+                breakPenalty +
                 (Number.isFinite(preferencePenalty)
                   ? Math.max(0, preferencePenalty || 0) * 2000
                   : 0) +
@@ -1082,12 +1162,10 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
         const end = start + duration;
         const startTime = formatTime(start);
         const endTime = formatTime(end);
-        if (
-          options.isBreakTime(day, startTime, endTime) ||
-          !options.isTimeAllowed(entry, day, startTime, endTime)
-        ) {
-          continue;
-        }
+        if (!options.isTimeAllowed(entry, day, startTime, endTime)) continue;
+        const breakPenalty = options.isBreakTime(day, startTime, endTime)
+          ? BREAK_PLACEMENT_PENALTY
+          : 0;
 
         for (const room of roomOptions) {
           const placement = {
@@ -1116,6 +1194,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
             placement,
             blockers,
             score:
+              breakPenalty +
               blockers.length * 100_000 +
               (Number.isFinite(preferencePenalty)
                 ? Math.max(0, preferencePenalty || 0) * 2000
