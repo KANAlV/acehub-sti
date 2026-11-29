@@ -6,6 +6,7 @@ export interface CrossTrackSubject {
 export interface CrossTrackAssignment<TSubject extends CrossTrackSubject> {
   sectionCode: string;
   subjects: TSubject[];
+  scheduleIndependently?: boolean;
 }
 
 export function getParentSectionCode(sectionCode: string): string | null {
@@ -21,14 +22,28 @@ export function getPrimarySectionAssignments<T extends CrossTrackAssignment<Cros
   assignments: T[],
 ): T[] {
   return assignments.filter(
-    (assignment) => !isCrossTrackSectionCode(assignment.sectionCode),
+    (assignment) =>
+      !isCrossTrackSectionCode(assignment.sectionCode) ||
+      assignment.scheduleIndependently === true,
+  );
+}
+
+export function getCrossTrackAssignmentsToInherit<
+  T extends CrossTrackAssignment<CrossTrackSubject>,
+>(assignments: T[]): T[] {
+  return assignments.filter(
+    (assignment) =>
+      isCrossTrackSectionCode(assignment.sectionCode) &&
+      assignment.scheduleIndependently !== true,
   );
 }
 
 export function getAssignmentsWithSharedCrossTrackSubjects<
   T extends CrossTrackAssignment<CrossTrackSubject>,
 >(assignments: T[]): T[] {
-  const primaryAssignments = getPrimarySectionAssignments(assignments);
+  const primaryAssignments = assignments.filter(
+    (assignment) => !isCrossTrackSectionCode(assignment.sectionCode),
+  );
   const primaryAssignmentsBySection = new Map(
     primaryAssignments.map((assignment) => [assignment.sectionCode, assignment]),
   );
@@ -44,12 +59,16 @@ export function getAssignmentsWithSharedCrossTrackSubjects<
           subject.course_code.trim().toUpperCase(),
         ),
       );
+      const sharedSubjects = assignment.subjects.filter((subject) =>
+        parentCourseCodes.has(subject.course_code.trim().toUpperCase()),
+      );
+      const hasSharedParentSubjects =
+        parentAssignment !== undefined && sharedSubjects.length > 0;
 
       return {
         ...assignment,
-        subjects: assignment.subjects.filter((subject) =>
-          parentCourseCodes.has(subject.course_code.trim().toUpperCase()),
-        ),
+        subjects: hasSharedParentSubjects ? sharedSubjects : assignment.subjects,
+        scheduleIndependently: !hasSharedParentSubjects,
       };
     });
 
@@ -77,6 +96,7 @@ export function inheritCrossTrackScheduleEntries<
 
   const inheritedEntries: TEntry[] = [];
   for (const assignment of assignments) {
+    if (assignment.scheduleIndependently === true) continue;
     const parentSectionCode = getParentSectionCode(assignment.sectionCode);
     if (!parentSectionCode) continue;
 

@@ -1,5 +1,6 @@
 export interface RequiredScheduleAssignment {
   sectionCode: string;
+  scheduleIndependently?: boolean;
   subjects: Array<{
     subject_id: string;
     lecture_units: number;
@@ -12,6 +13,7 @@ export interface GeneratedScheduleEntry {
   subjectId: string;
   courseCode?: string;
   componentType: "LECTURE" | "LABORATORY";
+  meetingIndex?: number;
   day: string;
   startTime: string;
   endTime: string;
@@ -31,6 +33,27 @@ export interface GeneratedScheduleValidation {
 
 export interface GeneratedScheduleValidationOptions {
   requireTeachers?: boolean;
+}
+
+export function splitScheduleMeetingUnits(totalUnits: number): number[] {
+  if (!Number.isFinite(totalUnits) || totalUnits <= 0) return [];
+
+  const slotMinutes = 30;
+  const totalSlots = Math.ceil((totalUnits * 60) / slotMinutes);
+  const maximumMeetingSlots = (4 * 60) / slotMinutes;
+  if (totalSlots <= maximumMeetingSlots) return [totalUnits];
+
+  const meetingCount = Math.ceil(totalSlots / maximumMeetingSlots);
+  const baseSlots = Math.floor(totalSlots / meetingCount);
+  const additionalSlots = totalSlots % meetingCount;
+  const meetingUnits = Array.from({ length: meetingCount }, (_, index) =>
+    ((baseSlots + (index < additionalSlots ? 1 : 0)) * slotMinutes) / 60,
+  );
+
+  const roundingAdjustment =
+    totalUnits - meetingUnits.reduce((sum, units) => sum + units, 0);
+  meetingUnits[meetingUnits.length - 1] += roundingAdjustment;
+  return meetingUnits;
 }
 
 function getTimeInMinutes(value: string): number | null {
@@ -66,39 +89,64 @@ export function validateGeneratedSchedule(
   assignments: RequiredScheduleAssignment[],
   options: GeneratedScheduleValidationOptions = {},
 ): GeneratedScheduleValidation {
-  const requiredComponents = new Set<string>();
+  const independentlyScheduledCrossTrackSections = new Set(
+    assignments
+      .filter(
+        (assignment) =>
+          isCrossTrackSection(assignment.sectionCode) &&
+          assignment.scheduleIndependently === true,
+      )
+      .map((assignment) => assignment.sectionCode),
+  );
+  const requiredComponents = new Map<string, number>();
   for (const assignment of assignments) {
-    if (isCrossTrackSection(assignment.sectionCode)) continue;
+    if (
+      isCrossTrackSection(assignment.sectionCode) &&
+      !independentlyScheduledCrossTrackSections.has(assignment.sectionCode)
+    ) {
+      continue;
+    }
 
     for (const subject of assignment.subjects) {
       if (subject.lecture_units > 0) {
-        requiredComponents.add(
+        requiredComponents.set(
           `${assignment.sectionCode}|${subject.subject_id}|LECTURE`,
+          splitScheduleMeetingUnits(subject.lecture_units).length,
         );
       }
       if (subject.lab_units > 0) {
-        requiredComponents.add(
+        requiredComponents.set(
           `${assignment.sectionCode}|${subject.subject_id}|LABORATORY`,
+          splitScheduleMeetingUnits(subject.lab_units).length,
         );
       }
     }
   }
 
   const primaryEntries = entries.filter(
-    (entry) => !isCrossTrackSection(entry.sectionCode),
+    (entry) =>
+      !isCrossTrackSection(entry.sectionCode) ||
+      independentlyScheduledCrossTrackSections.has(entry.sectionCode),
   );
-  const scheduledComponents = new Set(
-    primaryEntries.map(
-      (entry) =>
-        `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`,
-    ),
-  );
-  const missingComponents = [...requiredComponents]
-    .filter((component) => !scheduledComponents.has(component))
-    .map((component) => {
+  const scheduledMeetingIndexes = new Map<string, Set<number>>();
+  for (const entry of primaryEntries) {
+    const key = `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`;
+    const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+    meetingIndexes.add(entry.meetingIndex ?? 0);
+    scheduledMeetingIndexes.set(key, meetingIndexes);
+  }
+  const missingComponents = [...requiredComponents].flatMap(
+    ([component, meetingCount]) => {
       const [sectionCode, subjectId, componentType] = component.split("|");
-      return `${sectionCode} ${subjectId} ${componentType.toLowerCase()}`;
-    });
+      const scheduledIndexes = scheduledMeetingIndexes.get(component) || new Set();
+      return Array.from({ length: meetingCount }, (_, meetingIndex) => {
+        if (scheduledIndexes.has(meetingIndex)) return null;
+        const meetingLabel =
+          meetingCount > 1 ? ` meeting ${meetingIndex + 1}/${meetingCount}` : "";
+        return `${sectionCode} ${subjectId} ${componentType.toLowerCase()}${meetingLabel}`;
+      }).filter((missing): missing is string => missing !== null);
+    },
+  );
 
   const unassignedTeachers: string[] = [];
   const invalidEntries: string[] = [];

@@ -29,6 +29,28 @@ export interface RepairScheduleResult<T> {
   entries: T[];
   complete: boolean;
   movedEntries: number;
+  unplacedDiagnostics: UnplacedPlacementDiagnostic[];
+}
+
+export interface UnplacedPlacementDiagnostic {
+  sectionCode: string;
+  subjectId: string;
+  courseCode?: string;
+  componentType: "LECTURE" | "LABORATORY";
+  meetingIndex: number;
+  units?: number;
+  compatibleRoomCount: number;
+  potentialTimeSlotCount: number;
+  breakBlockedTimeSlotCount: number;
+  timeRuleBlockedTimeSlotCount: number;
+  allowedTimeSlotCount: number;
+  sectionConflictTimeSlotCount: number;
+  teacherConflictTimeSlotCount: number;
+  sameSubjectConflictTimeSlotCount: number;
+  additionalConflictTimeSlotCount: number;
+  roomConflictPlacementCount: number;
+  additionalEntryConflictPlacementCount: number;
+  availablePlacementCount: number;
 }
 
 interface TimedEntry<T> {
@@ -53,7 +75,134 @@ function formatTime(minutes: number): string {
 }
 
 function componentKey(entry: GeneratedScheduleEntry): string {
-  return `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`;
+  return `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`;
+}
+
+export function hasSameSubjectConflict(
+  first: GeneratedScheduleEntry,
+  second: GeneratedScheduleEntry,
+): boolean {
+  return first.subjectId === second.subjectId;
+}
+
+export interface ConflictChainOptions<T> {
+  getPotentialPlacements: (entry: T) => T[];
+  getBlockingEntries: (candidate: T, occupied: T[]) => T[];
+  getAvailablePlacements: (entry: T, occupied: T[]) => T[];
+  isPlacementAllowed: (entry: T, occupied: T[]) => boolean;
+  getEntryKey: (entry: T) => string;
+  tryPlaceWithEjectionChain?: (
+    entry: T,
+    occupied: T[],
+    protectedEntryKeys: Set<string>,
+  ) => T[] | null;
+}
+
+export function tryPlaceWithConflictChain<T>(
+  entry: T,
+  occupied: T[],
+  options: ConflictChainOptions<T>,
+): T[] | null {
+  const searchBudget = { remaining: 32 };
+  const maxBlockers = 4;
+  const maxCandidatePlacements = 16;
+  const maxBlockerPlacements = 4;
+
+  function reinsertBlockers(
+    blockers: T[],
+    blockerIndex: number,
+    placedEntries: T[],
+    protectedEntryKeys: Set<string>,
+  ): T[] | null {
+    if (blockerIndex >= blockers.length) return placedEntries;
+
+    const blocker = blockers[blockerIndex];
+    const placements = options
+      .getAvailablePlacements(blocker, placedEntries)
+      .slice(0, maxBlockerPlacements);
+    for (const placement of placements) {
+      if (searchBudget.remaining <= 0) return null;
+      searchBudget.remaining--;
+      if (!options.isPlacementAllowed(placement, placedEntries)) continue;
+
+      const result = reinsertBlockers(blockers, blockerIndex + 1, [
+        ...placedEntries,
+        placement,
+      ], protectedEntryKeys);
+      if (result) return result;
+    }
+
+    if (options.tryPlaceWithEjectionChain && searchBudget.remaining > 0) {
+      searchBudget.remaining--;
+      const ejectedPlacements = options.tryPlaceWithEjectionChain(
+        blocker,
+        placedEntries,
+        protectedEntryKeys,
+      );
+      if (ejectedPlacements) {
+        const ejectedKeys = new Set(
+          ejectedPlacements.map(options.getEntryKey),
+        );
+        const replacementEntries = placedEntries.filter(
+          (other) => !ejectedKeys.has(options.getEntryKey(other)),
+        );
+        let validReplacement = true;
+        for (const placement of ejectedPlacements) {
+          if (!options.isPlacementAllowed(placement, replacementEntries)) {
+            validReplacement = false;
+            break;
+          }
+          replacementEntries.push(placement);
+        }
+        if (validReplacement) {
+          const result = reinsertBlockers(
+            blockers,
+            blockerIndex + 1,
+            replacementEntries,
+            protectedEntryKeys,
+          );
+          if (result) return result;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  for (const candidate of options
+    .getPotentialPlacements(entry)
+    .slice(0, maxCandidatePlacements)) {
+    if (searchBudget.remaining <= 0) return null;
+    searchBudget.remaining--;
+
+    const blockersByKey = new Map(
+      options
+        .getBlockingEntries(candidate, occupied)
+        .map((blocker) => [options.getEntryKey(blocker), blocker]),
+    );
+    const blockers = [...blockersByKey.values()];
+    if (blockers.length < 2 || blockers.length > maxBlockers) continue;
+
+    const blockerKeys = new Set(blockersByKey.keys());
+    const remainingEntries = occupied.filter(
+      (other) => !blockerKeys.has(options.getEntryKey(other)),
+    );
+    if (!options.isPlacementAllowed(candidate, remainingEntries)) continue;
+
+    const protectedEntryKeys = new Set([
+      options.getEntryKey(entry),
+      ...blockerKeys,
+    ]);
+    const repaired = reinsertBlockers(
+      blockers,
+      0,
+      [...remainingEntries, candidate],
+      protectedEntryKeys,
+    );
+    if (repaired) return repaired;
+  }
+
+  return null;
 }
 
 export function getFatigueRiskEntries<T extends GeneratedScheduleEntry>(
@@ -304,6 +453,16 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
   requiredEntries: T[],
   options: RepairScheduleOptions<T>,
 ): RepairScheduleResult<T> {
+  const roomOptionsByComponentKey = new Map<string, RepairRoom[]>();
+  const getRoomsForEntry = (entry: T): RepairRoom[] => {
+    const key = componentKey(entry);
+    let roomOptions = roomOptionsByComponentKey.get(key);
+    if (!roomOptions) {
+      roomOptions = options.getRooms(entry);
+      roomOptionsByComponentKey.set(key, roomOptions);
+    }
+    return roomOptions;
+  };
   const requiredByKey = new Map(
     requiredEntries.map((entry) => [componentKey(entry), entry]),
   );
@@ -370,7 +529,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     const originalDay = options.days.includes(entry.day)
       ? entry.day
       : options.days[0];
-    const roomOptions = options.getRooms(entry);
+    const roomOptions = getRoomsForEntry(entry);
     if (roomOptions.length === 0) return [];
 
     const occupiedByDay = new Map<string, TimedEntry<T>[]>();
@@ -458,6 +617,136 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     return candidates.map(({ entry: candidate }) => candidate);
   }
 
+  function getPlacementDiagnostics(
+    entry: T,
+    occupied: T[],
+  ): UnplacedPlacementDiagnostic {
+    const duration = durationFor(entry);
+    const roomOptions = getRoomsForEntry(entry);
+    const diagnostics: UnplacedPlacementDiagnostic = {
+      sectionCode: entry.sectionCode,
+      subjectId: entry.subjectId,
+      courseCode: entry.courseCode,
+      componentType: entry.componentType,
+      meetingIndex: entry.meetingIndex ?? 0,
+      units: (entry as T & { units?: number }).units,
+      compatibleRoomCount: roomOptions.length,
+      potentialTimeSlotCount: 0,
+      breakBlockedTimeSlotCount: 0,
+      timeRuleBlockedTimeSlotCount: 0,
+      allowedTimeSlotCount: 0,
+      sectionConflictTimeSlotCount: 0,
+      teacherConflictTimeSlotCount: 0,
+      sameSubjectConflictTimeSlotCount: 0,
+      additionalConflictTimeSlotCount: 0,
+      roomConflictPlacementCount: 0,
+      additionalEntryConflictPlacementCount: 0,
+      availablePlacementCount: 0,
+    };
+
+    const timedOccupied = occupied.flatMap((other) => {
+      const start = parseTime(other.startTime);
+      const end = parseTime(other.endTime);
+      return start === null || end === null
+        ? []
+        : [{ entry: other, start, end }];
+    });
+
+    for (const day of options.days) {
+      const dayEntries = timedOccupied.filter(
+        ({ entry: other }) =>
+          other.day.trim().toLowerCase() === day.trim().toLowerCase(),
+      );
+      for (
+        let start = options.dayStartMinutes;
+        start + duration <= options.dayEndMinutes;
+        start += 30
+      ) {
+        diagnostics.potentialTimeSlotCount++;
+        const end = start + duration;
+        const startTime = formatTime(start);
+        const endTime = formatTime(end);
+        const breakBlocked = options.isBreakTime(day, startTime, endTime);
+        const timeRuleBlocked = !options.isTimeAllowed(
+          entry,
+          day,
+          startTime,
+          endTime,
+        );
+        if (breakBlocked) diagnostics.breakBlockedTimeSlotCount++;
+        if (timeRuleBlocked) diagnostics.timeRuleBlockedTimeSlotCount++;
+        if (breakBlocked || timeRuleBlocked) continue;
+
+        diagnostics.allowedTimeSlotCount++;
+        const overlappingEntries = dayEntries.filter(
+          (other) => start < other.end && other.start < end,
+        );
+        const sectionConflict = overlappingEntries.some(
+          ({ entry: other }) => entry.sectionCode === other.sectionCode,
+        );
+        const teacherConflict =
+          !!entry.teacherId &&
+          overlappingEntries.some(
+            ({ entry: other }) => entry.teacherId === other.teacherId,
+          );
+        const sameSubjectConflict = overlappingEntries.some(
+          ({ entry: other }) =>
+            entry.subjectId === other.subjectId &&
+            !!options.hasAdditionalConflict?.(entry, other),
+        );
+        const additionalConflict = overlappingEntries.some(
+          ({ entry: other }) =>
+            entry.subjectId !== other.subjectId &&
+            !!options.hasAdditionalConflict?.(entry, other),
+        );
+        if (sectionConflict) diagnostics.sectionConflictTimeSlotCount++;
+        if (teacherConflict) diagnostics.teacherConflictTimeSlotCount++;
+        if (sameSubjectConflict) {
+          diagnostics.sameSubjectConflictTimeSlotCount++;
+        }
+        if (additionalConflict) {
+          diagnostics.additionalConflictTimeSlotCount++;
+        }
+        if (
+          sectionConflict ||
+          teacherConflict ||
+          sameSubjectConflict ||
+          additionalConflict
+        ) {
+          continue;
+        }
+
+        for (const room of roomOptions) {
+          if (
+            !!room.roomId &&
+            overlappingEntries.some(
+              (other) => other.entry.roomId === room.roomId,
+            )
+          ) {
+            diagnostics.roomConflictPlacementCount++;
+            continue;
+          }
+
+          const candidate = {
+            ...entry,
+            day,
+            startTime,
+            endTime,
+            roomId: room.roomId,
+            roomName: room.roomName,
+          } as T;
+          if (options.hasAdditionalEntryConflict?.(candidate, occupied)) {
+            diagnostics.additionalEntryConflictPlacementCount++;
+            continue;
+          }
+          diagnostics.availablePlacementCount++;
+        }
+      }
+    }
+
+    return diagnostics;
+  }
+
   function placeEntry(entry: T, occupied: T[]): T | null {
     return getPlacements(entry, occupied)[0] || null;
   }
@@ -465,9 +754,9 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
   function isPlacementAllowed(entry: T, occupied: T[]): boolean {
     const start = parseTime(entry.startTime);
     const end = parseTime(entry.endTime);
-    const roomStillExists = options
-      .getRooms(entry)
-      .some((room) => room.roomId === entry.roomId);
+    const roomStillExists = getRoomsForEntry(entry).some(
+      (room) => room.roomId === entry.roomId,
+    );
     if (
       start === null ||
       end === null ||
@@ -511,48 +800,30 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     );
   }
 
+  function deduplicateComponents(candidate: T[]): T[] {
+    const seen = new Set<string>();
+    return candidate.filter((entry) => {
+      const key = componentKey(entry);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
   function runAttempt(
     orderedEntries: T[],
     preserveOriginals: boolean,
   ): T[] | null {
     const placed: T[] = [];
+    const placedKeys = new Set<string>();
     for (const entry of orderedEntries) {
+      const key = componentKey(entry);
+      if (placedKeys.has(key)) continue;
+
       if (preserveOriginals && !targets.has(entries.indexOf(entry))) {
-        const start = parseTime(entry.startTime);
-        const end = parseTime(entry.endTime);
-        const roomStillExists = options
-          .getRooms(entry)
-          .some((room) => room.roomId === entry.roomId);
-        const originalIsAllowed =
-          start !== null &&
-          end !== null &&
-          end > start &&
-          roomStillExists &&
-          !options.isBreakTime(entry.day, entry.startTime, entry.endTime) &&
-          !options.hasAdditionalEntryConflict?.(entry, placed) &&
-          options.isTimeAllowed(
-            entry,
-            entry.day,
-            entry.startTime,
-            entry.endTime,
-          );
-        if (
-          originalIsAllowed &&
-          !placed.some((other) => {
-            const otherStart = parseTime(other.startTime);
-            const otherEnd = parseTime(other.endTime);
-            return (
-              otherStart !== null &&
-              otherEnd !== null &&
-              entriesConflict(
-                { entry, start, end },
-                { entry: other, start: otherStart, end: otherEnd },
-                options.hasAdditionalConflict,
-              )
-            );
-          })
-        ) {
+        if (isPlacementAllowed(entry, placed)) {
           placed.push({ ...entry });
+          placedKeys.add(key);
           continue;
         }
       }
@@ -560,6 +831,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       const placement = placeEntry(entry, placed);
       if (!placement) return null;
       placed.push(placement);
+      placedKeys.add(key);
     }
 
     return placed;
@@ -626,10 +898,11 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
   let bestState: T[] = [];
   let bestScore = Number.POSITIVE_INFINITY;
   const considerState = (candidate: T[]) => {
-    if (!isValidState(candidate)) return;
-    const score = getStateScore(candidate);
+    const normalized = deduplicateComponents(candidate);
+    if (!isValidState(normalized)) return;
+    const score = getStateScore(normalized);
     if (score < bestScore) {
-      bestState = candidate.map((entry) => ({ ...entry }));
+      bestState = normalized.map((entry) => ({ ...entry }));
       bestScore = score;
     }
   };
@@ -679,6 +952,186 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     return candidates[Math.floor(random() * candidates.length)];
   };
 
+  function getConflictChainCandidates(entry: T): T[] {
+    const duration = durationFor(entry);
+    const originalStart = parseTime(entry.startTime) ?? options.dayStartMinutes;
+    const originalDay = options.days.includes(entry.day)
+      ? entry.day
+      : options.days[0];
+    const roomOptions = getRoomsForEntry(entry);
+    if (roomOptions.length === 0) return [];
+
+    const candidatesByDay = options.days.map((day, dayIndex) => {
+      const slots: Array<{ entries: T[]; score: number }> = [];
+      for (
+        let start = options.dayStartMinutes;
+        start + duration <= options.dayEndMinutes;
+        start += 30
+      ) {
+        const end = start + duration;
+        const startTime = formatTime(start);
+        const endTime = formatTime(end);
+        if (
+          options.isBreakTime(day, startTime, endTime) ||
+          !options.isTimeAllowed(entry, day, startTime, endTime)
+        ) {
+          continue;
+        }
+
+        const placements = roomOptions
+          .map((room) => {
+            const candidate = {
+              ...entry,
+              day,
+              startTime,
+              endTime,
+              roomId: room.roomId,
+              roomName: room.roomName,
+            } as T;
+            if (options.hasAdditionalEntryConflict?.(candidate, [])) {
+              return null;
+            }
+
+            const preferencePenalty = options.getPreferencePenalty?.(candidate);
+            return {
+              entry: candidate,
+              score:
+                (Number.isFinite(preferencePenalty)
+                  ? Math.max(0, preferencePenalty || 0) * 2000
+                  : 0) +
+                (day === originalDay ? 0 : 1440 + dayIndex * 5) +
+                Math.abs(start - originalStart) +
+                (room.roomId === entry.roomId ? 0 : 5),
+            };
+          })
+          .filter(
+            (placement): placement is { entry: T; score: number } =>
+              placement !== null,
+          )
+          .sort((first, second) => first.score - second.score)
+          .slice(0, 2);
+
+        if (placements.length > 0) {
+          slots.push({
+            entries: placements.map(({ entry: placement }) => placement),
+            score: placements[0].score,
+          });
+        }
+      }
+
+      return slots.sort((first, second) => first.score - second.score).slice(0, 3);
+    });
+
+    const selected: T[] = [];
+    for (let slotIndex = 0; selected.length < 16; slotIndex++) {
+      let foundSlot = false;
+      for (const daySlots of candidatesByDay) {
+        const slot = daySlots[slotIndex];
+        if (!slot) continue;
+        foundSlot = true;
+        selected.push(...slot.entries);
+        if (selected.length >= 16) break;
+      }
+      if (!foundSlot) break;
+    }
+
+    return selected.slice(0, 16);
+  }
+
+  function getConflictBlockers(candidate: T, occupied: T[]): T[] {
+    const start = parseTime(candidate.startTime);
+    const end = parseTime(candidate.endTime);
+    if (start === null || end === null) return [];
+
+    return occupied.filter((other) => {
+      const otherStart = parseTime(other.startTime);
+      const otherEnd = parseTime(other.endTime);
+      return (
+        otherStart !== null &&
+        otherEnd !== null &&
+        entriesConflict(
+          { entry: candidate, start, end },
+          { entry: other, start: otherStart, end: otherEnd },
+          options.hasAdditionalConflict,
+        )
+      );
+    });
+  }
+
+  function getPlacementsWithBlockers(
+    entry: T,
+    occupied: T[],
+  ): Array<{ placement: T; blockers: T[]; score: number }> {
+    const duration = durationFor(entry);
+    const originalStart = parseTime(entry.startTime) ?? options.dayStartMinutes;
+    const originalDay = options.days.includes(entry.day)
+      ? entry.day
+      : options.days[0];
+    const roomOptions = getRoomsForEntry(entry);
+    const candidates: Array<{ placement: T; blockers: T[]; score: number }> =
+      [];
+
+    if (roomOptions.length === 0) return candidates;
+
+    options.days.forEach((day, dayIndex) => {
+      for (
+        let start = options.dayStartMinutes;
+        start + duration <= options.dayEndMinutes;
+        start += 30
+      ) {
+        const end = start + duration;
+        const startTime = formatTime(start);
+        const endTime = formatTime(end);
+        if (
+          options.isBreakTime(day, startTime, endTime) ||
+          !options.isTimeAllowed(entry, day, startTime, endTime)
+        ) {
+          continue;
+        }
+
+        for (const room of roomOptions) {
+          const placement = {
+            ...entry,
+            day,
+            startTime,
+            endTime,
+            roomId: room.roomId,
+            roomName: room.roomName,
+          } as T;
+          const blockersByKey = new Map(
+            getConflictBlockers(placement, occupied).map((blocker) => [
+              componentKey(blocker),
+              blocker,
+            ]),
+          );
+          const blockers = [...blockersByKey.values()];
+          const blockerKeys = new Set(blockersByKey.keys());
+          const remaining = occupied.filter(
+            (other) => !blockerKeys.has(componentKey(other)),
+          );
+          if (!isPlacementAllowed(placement, remaining)) continue;
+
+          const preferencePenalty = options.getPreferencePenalty?.(placement);
+          candidates.push({
+            placement,
+            blockers,
+            score:
+              blockers.length * 100_000 +
+              (Number.isFinite(preferencePenalty)
+                ? Math.max(0, preferencePenalty || 0) * 2000
+                : 0) +
+              (day === originalDay ? 0 : 1440 + dayIndex * 5) +
+              Math.abs(start - originalStart) +
+              (room.roomId === entry.roomId ? 0 : 5),
+          });
+        }
+      }
+    });
+
+    candidates.sort((first, second) => first.score - second.score);
+    return candidates;
+  }
+
   function proposeRelocation(candidate: T[]): T[] | null {
     const missing = getMissingEntries(candidate);
     const shouldInsert = missing.length > 0 && random() < 0.65;
@@ -710,8 +1163,8 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     );
     const firstDuration = durationFor(first);
     const secondDuration = durationFor(second);
-    const firstRooms = options.getRooms(first);
-    const secondRooms = options.getRooms(second);
+    const firstRooms = getRoomsForEntry(first);
+    const secondRooms = getRoomsForEntry(second);
     const firstRoomOptions = shuffle(firstRooms);
     const secondRoomOptions = shuffle(secondRooms);
 
@@ -761,28 +1214,57 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     if (directPlacement) return [directPlacement];
     if (remainingDepth === 0) return null;
 
-    for (const blocker of shuffle(occupied).slice(0, 8)) {
-      const blockerKey = componentKey(blocker);
-      if (movingKeys.has(blockerKey)) continue;
-
-      const rest = occupied.filter(
-        (other) => componentKey(other) !== blockerKey,
-      );
+    const candidatePlacements = getPlacementsWithBlockers(entry, occupied);
+    for (const { placement, blockers } of candidatePlacements.slice(0, 16)) {
       if (searchBudget.remaining <= 0) return null;
       searchBudget.remaining--;
-      const placements = getPlacements(entry, rest);
-      for (const placement of placements.slice(0, 3)) {
+
+      const blockerKeys = new Set(blockers.map(componentKey));
+      if ([...blockerKeys].some((key) => movingKeys.has(key))) continue;
+
+      const remaining = occupied.filter(
+        (other) => !blockerKeys.has(componentKey(other)),
+      );
+      if (!isPlacementAllowed(placement, remaining)) continue;
+
+      const working = [...remaining, placement];
+      const replacements = new Map<string, T>([
+        [componentKey(placement), placement],
+      ]);
+      let chainSucceeded = true;
+
+      for (const blocker of blockers) {
+        const blockerKey = componentKey(blocker);
+        if (searchBudget.remaining <= 0) return null;
+
         const nextMovingKeys = new Set(movingKeys);
         nextMovingKeys.add(blockerKey);
         const blockerChain = placeWithEjectionChain(
           blocker,
-          [...rest, placement],
+          working,
           remainingDepth - 1,
           nextMovingKeys,
           searchBudget,
         );
-        if (blockerChain) return [placement, ...blockerChain];
-        if (searchBudget.remaining <= 0) return null;
+        if (!blockerChain) {
+          chainSucceeded = false;
+          break;
+        }
+
+        const movedKeys = new Set(blockerChain.map(componentKey));
+        for (let index = working.length - 1; index >= 0; index--) {
+          if (movedKeys.has(componentKey(working[index]))) {
+            working.splice(index, 1);
+          }
+        }
+        for (const replacement of blockerChain) {
+          working.push(replacement);
+          replacements.set(componentKey(replacement), replacement);
+        }
+      }
+
+      if (chainSucceeded && isValidState(working)) {
+        return [...replacements.values()];
       }
     }
 
@@ -810,6 +1292,67 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     ];
   }
 
+  function proposeConflictChain(candidate: T[]): T[] | null {
+    const missing = getMissingEntries(candidate);
+    if (missing.length === 0) return null;
+
+    const unplaced = shuffle(missing)[0];
+    return tryPlaceWithConflictChain(unplaced, candidate, {
+      getPotentialPlacements: getConflictChainCandidates,
+      getBlockingEntries: getConflictBlockers,
+      getAvailablePlacements: (entry, occupied) =>
+        getPlacements(entry, occupied).slice(0, 4),
+      isPlacementAllowed,
+      getEntryKey: componentKey,
+      tryPlaceWithEjectionChain: (entry, occupied, protectedEntryKeys) =>
+        placeWithEjectionChain(
+          entry,
+          occupied,
+          2,
+          protectedEntryKeys,
+          { remaining: 8 },
+        ),
+    });
+  }
+
+  function proposeMissingPlacement(candidate: T[], unplaced: T): T[] | null {
+    const directPlacement = placeEntry(unplaced, candidate);
+    if (directPlacement) return [...candidate, directPlacement];
+
+    const ejectedPlacements = placeWithEjectionChain(
+      unplaced,
+      candidate,
+      5,
+      new Set([componentKey(unplaced)]),
+      { remaining: 64 },
+    );
+    if (ejectedPlacements) {
+      const ejectedKeys = new Set(ejectedPlacements.map(componentKey));
+      const ejectionProposal = [
+        ...candidate.filter((entry) => !ejectedKeys.has(componentKey(entry))),
+        ...ejectedPlacements,
+      ];
+      if (isValidState(ejectionProposal)) return ejectionProposal;
+    }
+
+    return tryPlaceWithConflictChain(unplaced, candidate, {
+      getPotentialPlacements: getConflictChainCandidates,
+      getBlockingEntries: getConflictBlockers,
+      getAvailablePlacements: (entry, occupied) =>
+        getPlacements(entry, occupied).slice(0, 4),
+      isPlacementAllowed,
+      getEntryKey: componentKey,
+      tryPlaceWithEjectionChain: (entry, occupied, protectedEntryKeys) =>
+        placeWithEjectionChain(
+          entry,
+          occupied,
+          2,
+          protectedEntryKeys,
+          { remaining: 8 },
+        ),
+    });
+  }
+
   let current = bestState;
   let currentScore = bestScore;
   const iterations =
@@ -820,9 +1363,11 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     const proposal =
       moveType < 0.65
         ? proposeRelocation(current)
-        : moveType < 0.9
+        : moveType < 0.85
           ? proposeSwap(current)
-          : proposeEjection(current);
+          : moveType < 0.925
+            ? proposeEjection(current)
+            : proposeConflictChain(current);
     if (!proposal) continue;
     if (!isValidState(proposal)) continue;
 
@@ -841,11 +1386,43 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     }
   }
 
+  let completionState = bestState;
+  const completionTargets = getMissingEntries(completionState)
+    .sort(
+      (first, second) =>
+        getRoomsForEntry(first).length - getRoomsForEntry(second).length ||
+        durationFor(second) - durationFor(first),
+    )
+    .slice(0, 64);
+  for (const unplaced of completionTargets) {
+    if (!getMissingEntries(completionState).some(
+      (entry) => componentKey(entry) === componentKey(unplaced),
+    )) {
+      continue;
+    }
+
+    const proposal = proposeMissingPlacement(completionState, unplaced);
+    if (!proposal) continue;
+
+    const normalizedProposal = deduplicateComponents(proposal);
+    if (
+      getMissingEntries(normalizedProposal).length <
+        getMissingEntries(completionState).length &&
+      isValidState(normalizedProposal)
+    ) {
+      completionState = normalizedProposal;
+      considerState(completionState);
+    }
+  }
+
   const completed = getMissingEntries(bestState).length === 0;
   return {
     entries: bestState,
     complete: completed && isValidState(bestState),
     movedEntries: countMovedEntries(entries, bestState),
+    unplacedDiagnostics: getMissingEntries(bestState).map((entry) =>
+      getPlacementDiagnostics(entry, bestState),
+    ),
   };
 }
 

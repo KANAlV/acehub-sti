@@ -21,21 +21,29 @@ import {
 } from "@/utils/autoSchedulePreferences";
 import {
   formatGeneratedScheduleValidationError,
+  splitScheduleMeetingUnits,
   validateGeneratedSchedule,
 } from "@/utils/autoScheduleValidation";
 import {
   getFatigueRiskEntries,
   hasFatigueRiskForEntry,
+  hasSameSubjectConflict,
   repairGeneratedSchedule,
   trySwapSectionScheduleDays,
   type RepairScheduleOptions,
 } from "@/utils/autoScheduleRepair";
 import {
+  getCrossTrackAssignmentsToInherit,
   getAssignmentsWithSharedCrossTrackSubjects,
   getPrimarySectionAssignments,
   inheritCrossTrackScheduleEntries,
   isCrossTrackSectionCode,
 } from "@/utils/crossTrackSchedules";
+import { isShsScheduleSection } from "@/utils/sectionScheduleClassification";
+import {
+  getSubjectComponentSlotKey,
+  getSubjectTimeSlotKey,
+} from "@/utils/autoScheduleSlotKeys";
 import { parseSubjectYearTerm } from "@/utils/subjectYearTerm";
 import { isTeacherTimeWithinAvailability } from "@/utils/teacherAvailability";
 
@@ -67,6 +75,7 @@ export interface ProgramRecord {
 export interface SectionSubjectAssignment {
   sectionCode: string;
   subjects: AssignedSubjectDetail[];
+  scheduleIndependently?: boolean;
 }
 export interface RoomForGeneration {
   room_id: string;
@@ -80,6 +89,7 @@ export interface ScheduleEntry {
   courseCode: string;
   courseName: string;
   componentType: "LECTURE" | "LABORATORY";
+  meetingIndex?: number;
   units: number;
   roomId: string | null;
   roomName: string;
@@ -95,6 +105,158 @@ export interface ScheduleAssignmentResult {
   scheduleEntries: ScheduleEntry[];
   error?: string;
 }
+
+function getScheduleComponentDiagnostics(
+  assignments: SectionSubjectAssignment[],
+  entries: ScheduleEntry[],
+) {
+  const requiredComponents = new Map<
+    string,
+    {
+      sectionCode: string;
+      subjectId: string;
+      courseCode: string;
+      componentType: "LECTURE" | "LABORATORY";
+      units: number;
+      meetingCount: number;
+    }
+  >();
+
+  for (const { sectionCode, subjects } of assignments) {
+    for (const subject of subjects) {
+      if (subject.lecture_units > 0) {
+        const key = `${sectionCode}|${subject.subject_id}|LECTURE`;
+        requiredComponents.set(key, {
+          sectionCode,
+          subjectId: subject.subject_id,
+          courseCode: subject.course_code,
+          componentType: "LECTURE",
+          units: subject.lecture_units,
+          meetingCount: splitScheduleMeetingUnits(subject.lecture_units).length,
+        });
+      }
+      if (subject.lab_units > 0) {
+        const key = `${sectionCode}|${subject.subject_id}|LABORATORY`;
+        requiredComponents.set(key, {
+          sectionCode,
+          subjectId: subject.subject_id,
+          courseCode: subject.course_code,
+          componentType: "LABORATORY",
+          units: subject.lab_units,
+          meetingCount: splitScheduleMeetingUnits(subject.lab_units).length,
+        });
+      }
+    }
+  }
+
+  const scheduledCounts = new Map<string, number>();
+  const scheduledMeetingIndexes = new Map<string, Set<number>>();
+  const independentlyScheduledCrossTrackSections = new Set(
+    assignments
+      .filter(
+        (assignment) =>
+          isCrossTrackSectionCode(assignment.sectionCode) &&
+          assignment.scheduleIndependently === true,
+      )
+      .map((assignment) => assignment.sectionCode),
+  );
+  for (const entry of entries) {
+    if (
+      isCrossTrackSectionCode(entry.sectionCode) &&
+      !independentlyScheduledCrossTrackSections.has(entry.sectionCode)
+    ) {
+      continue;
+    }
+    const key = `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`;
+    scheduledCounts.set(key, (scheduledCounts.get(key) || 0) + 1);
+    const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+    meetingIndexes.add(entry.meetingIndex ?? 0);
+    scheduledMeetingIndexes.set(key, meetingIndexes);
+  }
+
+  const missingComponents = [...requiredComponents].flatMap(
+    ([key, component]) => {
+      const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+      return Array.from(
+        { length: component.meetingCount },
+        (_, meetingIndex) =>
+          meetingIndexes.has(meetingIndex)
+            ? null
+            : {
+                ...component,
+                meetingIndex,
+                requiredMeetings: component.meetingCount,
+                generatedEntries: scheduledCounts.get(key) || 0,
+              },
+      );
+    },
+  ).filter(
+    (component): component is NonNullable<typeof component> => component !== null,
+  );
+  const duplicateComponents = [...scheduledCounts]
+    .filter(([key, count]) => count > (requiredComponents.get(key)?.meetingCount ?? 0))
+    .map(([key, count]) => ({
+      component: key,
+      generatedEntries: count,
+      requiredMeetings: requiredComponents.get(key)?.meetingCount ?? 0,
+    }));
+  const unexpectedComponents = [...scheduledCounts]
+    .filter(([key]) => !requiredComponents.has(key))
+    .map(([component, generatedEntries]) => ({ component, generatedEntries }));
+
+  return {
+    requiredCount: [...requiredComponents.values()].reduce(
+      (count, component) => count + component.meetingCount,
+      0,
+    ),
+    scheduledRequiredCount: [...requiredComponents].reduce(
+      (count, [key, component]) => {
+        const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+        return (
+          count +
+          Array.from({ length: component.meetingCount }).filter((_, index) =>
+            meetingIndexes.has(index),
+          ).length
+        );
+      },
+      0,
+    ),
+    missingComponents,
+    duplicateComponents,
+    unexpectedComponents,
+  };
+}
+
+function logScheduleComponentDiagnostics(
+  label: string,
+  assignments: SectionSubjectAssignment[],
+  entries: ScheduleEntry[],
+  context: Record<string, unknown> = {},
+) {
+  const diagnostics = getScheduleComponentDiagnostics(assignments, entries);
+  console.groupCollapsed(`[AutoScheduleGeneration] ${label}`);
+  console.info("Context", context);
+  console.info("Required component coverage", {
+    required: diagnostics.requiredCount,
+    scheduled: diagnostics.scheduledRequiredCount,
+    missing: diagnostics.missingComponents.length,
+    generatedEntries: entries.length,
+  });
+  if (diagnostics.missingComponents.length > 0) {
+    console.warn("Required components not present in the generated entries:");
+    console.table(diagnostics.missingComponents);
+  }
+  if (diagnostics.duplicateComponents.length > 0) {
+    console.warn("Components generated more than once:");
+    console.table(diagnostics.duplicateComponents);
+  }
+  if (diagnostics.unexpectedComponents.length > 0) {
+    console.warn("Generated components not present in the requirements:");
+    console.table(diagnostics.unexpectedComponents);
+  }
+  console.groupEnd();
+}
+
 export interface BreakPeriodRecord {
   break_id: string;
   break_description: string | null;
@@ -546,9 +708,8 @@ export async function generateRoomAndClassSchedules(
       assignmentResult.assignments,
     );
     const sectionAssignments = getPrimarySectionAssignments(sharedAssignments);
-    const crossTrackAssignments = sharedAssignments.filter((assignment) =>
-      isCrossTrackSectionCode(assignment.sectionCode),
-    );
+    const crossTrackAssignments =
+      getCrossTrackAssignmentsToInherit(sharedAssignments);
 
     const days: string[] = [
       "Monday",
@@ -581,10 +742,7 @@ export async function generateRoomAndClassSchedules(
     // so their active days are the least crowded ones.
     const sectionSubjectCount = new Map<string, number>();
     for (const assignment of sectionAssignments) {
-      const isShsSection = /^(.+?)([12])(\d{2})$/.test(
-        assignment.sectionCode,
-      );
-      if (!isShsSection) {
+      if (!isShsScheduleSection(assignment)) {
         sectionSubjectCount.set(
           assignment.sectionCode,
           assignment.subjects.length,
@@ -598,7 +756,7 @@ export async function generateRoomAndClassSchedules(
 
     for (const assignment of sectionAssignments) {
       const sectionCode = assignment.sectionCode;
-      const isShsSection = /^(.+?)([12])(\d{2})$/.test(sectionCode);
+      const isShsSection = isShsScheduleSection(assignment);
 
       if (isShsSection) {
         // SHS sections always use Mon-Fri; Saturday is the fixed vacant day
@@ -789,70 +947,54 @@ export async function generateRoomAndClassSchedules(
       }
 
       // Fallback: independent scheduling if pairing failed or not applicable
+      const scheduledComponentDays = new Set<string>();
+
+      const scheduleComponentMeetings = (
+        componentType: "LECTURE" | "LABORATORY",
+        durationUnits: number,
+        roomTypeId: string | null,
+      ) => {
+        const meetings = splitScheduleMeetingUnits(durationUnits);
+        meetings.forEach((meetingUnits, meetingIndex) => {
+          const result = scheduleSession(
+            subject,
+            sectionCode,
+            componentType,
+            meetingUnits,
+            rooms,
+            days,
+            sectionTimeSlots,
+            occupiedRoomSlots,
+            occupiedSectionSlots,
+            occupiedCourseSlots,
+            occupiedSubjectTimeSlots,
+            sectionActiveDays,
+            scheduleEntries,
+            preferredVacantDay,
+            breakPeriods,
+            subject.lab_type,
+            roomTypeId,
+            preferBefore6PM,
+            sectionDaySubjectCount,
+            ojtRoomTypeIds,
+            meetingUnits,
+            meetings.length > 1 ? meetingIndex : undefined,
+          );
+          if (result) scheduledComponentDays.add(result.day);
+        });
+      };
+
       if (hasLecture) {
-        const result = scheduleSession(
-          subject,
-          sectionCode,
-          "LECTURE",
-          lecHours,
-          rooms,
-          days,
-          sectionTimeSlots,
-          occupiedRoomSlots,
-          occupiedSectionSlots,
-          occupiedCourseSlots,
-          occupiedSubjectTimeSlots,
-          sectionActiveDays,
-          scheduleEntries,
-          preferredVacantDay,
-          breakPeriods,
-          subject.lab_type,
-          lectureRoomTypeId,
-          preferBefore6PM,
-          sectionDaySubjectCount,
-          ojtRoomTypeIds,
-        );
-        if (result) {
-          scheduledDay = result.day;
-        }
+        scheduleComponentMeetings("LECTURE", lecHours, lectureRoomTypeId);
       }
 
       if (hasLab) {
-        const result = scheduleSession(
-          subject,
-          sectionCode,
-          "LABORATORY",
-          labHours,
-          rooms,
-          days,
-          sectionTimeSlots,
-          occupiedRoomSlots,
-          occupiedSectionSlots,
-          occupiedCourseSlots,
-          occupiedSubjectTimeSlots,
-          sectionActiveDays,
-          scheduleEntries,
-          preferredVacantDay,
-          breakPeriods,
-          subject.lab_type,
-          lectureRoomTypeId,
-          preferBefore6PM,
-          sectionDaySubjectCount,
-          ojtRoomTypeIds,
-        );
-        if (result) {
-          // If lecture and lab were scheduled independently, count the lab's day too
-          if (!scheduledDay || result.day !== scheduledDay) {
-            const dayCounts = sectionDaySubjectCount.get(sectionCode)!;
-            dayCounts.set(result.day, (dayCounts.get(result.day) || 0) + 1);
-          }
-        }
+        scheduleComponentMeetings("LABORATORY", labHours, lectureRoomTypeId);
       }
 
-      // If lecture-only or if paired scheduling fell back to independent, count the lecture day
-      if (hasLecture && !hasLab && scheduledDay) {
+      for (const day of scheduledComponentDays) {
         const dayCounts = sectionDaySubjectCount.get(sectionCode)!;
-        dayCounts.set(scheduledDay, (dayCounts.get(scheduledDay) || 0) + 1);
+        dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
       }
     }
 
@@ -924,7 +1066,7 @@ export async function generateRoomAndClassSchedules(
             if (
               occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
               occupiedSubjectTimeSlots.has(
-                `${subject.course_code}_${day}_${slot}`,
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
               )
             ) {
               occupied = true;
@@ -938,7 +1080,12 @@ export async function generateRoomAndClassSchedules(
           const labFree = labSlots.every(
             (slot) =>
               !occupiedCourseSlots.has(
-                `${subject.course_code}_LABORATORY_${day}_${slot}`,
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  "LABORATORY",
+                  day,
+                  slot,
+                ),
               ),
           );
           if (!labFree) {
@@ -1004,7 +1151,7 @@ export async function generateRoomAndClassSchedules(
           if (
             occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
             occupiedSubjectTimeSlots.has(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             )
           ) {
             lecOccupied = true;
@@ -1017,7 +1164,12 @@ export async function generateRoomAndClassSchedules(
         const lecFree = lecSlots.every(
           (slot) =>
             !occupiedCourseSlots.has(
-              `${subject.course_code}_LECTURE_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                "LECTURE",
+                day,
+                slot,
+              ),
             ),
         );
         if (!lecFree) continue;
@@ -1055,10 +1207,15 @@ export async function generateRoomAndClassSchedules(
             occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
             occupiedRoomSlots.add(`${labRoom.room_id}_${day}_${slot}`);
             occupiedCourseSlots.add(
-              `${subject.course_code}_LABORATORY_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                "LABORATORY",
+                day,
+                slot,
+              ),
             );
             occupiedSubjectTimeSlots.add(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             );
           });
           activeDays.add(day);
@@ -1095,10 +1252,15 @@ export async function generateRoomAndClassSchedules(
             occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
             occupiedRoomSlots.add(`${lecRoom.room_id}_${day}_${slot}`);
             occupiedCourseSlots.add(
-              `${subject.course_code}_LECTURE_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                "LECTURE",
+                day,
+                slot,
+              ),
             );
             occupiedSubjectTimeSlots.add(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             );
           });
 
@@ -1167,7 +1329,7 @@ export async function generateRoomAndClassSchedules(
               if (
                 occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
                 occupiedSubjectTimeSlots.has(
-                  `${subject.course_code}_${day}_${slot}`,
+                  getSubjectTimeSlotKey(subject.subject_id, day, slot),
                 )
               ) {
                 occupied = true;
@@ -1180,7 +1342,12 @@ export async function generateRoomAndClassSchedules(
             const labFree = labSlots.every(
               (slot) =>
                 !occupiedCourseSlots.has(
-                  `${subject.course_code}_LABORATORY_${day}_${slot}`,
+                  getSubjectComponentSlotKey(
+                    subject.subject_id,
+                    "LABORATORY",
+                    day,
+                    slot,
+                  ),
                 ),
             );
             if (!labFree) {
@@ -1221,7 +1388,7 @@ export async function generateRoomAndClassSchedules(
             if (
               occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
               occupiedSubjectTimeSlots.has(
-                `${subject.course_code}_${day}_${slot}`,
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
               )
             ) {
               lecOccupied = true;
@@ -1233,7 +1400,12 @@ export async function generateRoomAndClassSchedules(
           const lecFree = lecSlots.every(
             (slot) =>
               !occupiedCourseSlots.has(
-                `${subject.course_code}_LECTURE_${day}_${slot}`,
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  "LECTURE",
+                  day,
+                  slot,
+                ),
               ),
           );
           if (!lecFree) continue;
@@ -1269,10 +1441,15 @@ export async function generateRoomAndClassSchedules(
               occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
               occupiedRoomSlots.add(`${labRoom.room_id}_${day}_${slot}`);
               occupiedCourseSlots.add(
-                `${subject.course_code}_LABORATORY_${day}_${slot}`,
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  "LABORATORY",
+                  day,
+                  slot,
+                ),
               );
               occupiedSubjectTimeSlots.add(
-                `${subject.course_code}_${day}_${slot}`,
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
               );
             });
             activeDays.add(day);
@@ -1306,10 +1483,15 @@ export async function generateRoomAndClassSchedules(
               occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
               occupiedRoomSlots.add(`${lecRoom.room_id}_${day}_${slot}`);
               occupiedCourseSlots.add(
-                `${subject.course_code}_LECTURE_${day}_${slot}`,
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  "LECTURE",
+                  day,
+                  slot,
+                ),
               );
               occupiedSubjectTimeSlots.add(
-                `${subject.course_code}_${day}_${slot}`,
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
               );
             });
 
@@ -1351,15 +1533,20 @@ export async function generateRoomAndClassSchedules(
     const tertiaryAssignments: SectionSubjectAssignment[] = [];
 
     for (const assignment of sectionAssignments) {
-      const isShsSection = /^(.+?)([12])(\d{2})$/.test(
-        assignment.sectionCode,
-      );
+      const isShsSection = isShsScheduleSection(assignment);
       if (isShsSection) {
         shsAssignments.push(assignment);
       } else {
         tertiaryAssignments.push(assignment);
       }
     }
+
+    const placementPhaseStats: Array<{
+      phase: string;
+      entriesAdded: number;
+      totalEntries: number;
+    }> = [];
+    let phaseEntryStart = scheduleEntries.length;
 
     // Phase 1: SHS Lab schedules (subjects with lab units, including combined lec+lab)
     for (const assignment of shsAssignments) {
@@ -1381,6 +1568,12 @@ export async function generateRoomAndClassSchedules(
         }
       }
     }
+    placementPhaseStats.push({
+      phase: "SHS lab-bearing subjects",
+      entriesAdded: scheduleEntries.length - phaseEntryStart,
+      totalEntries: scheduleEntries.length,
+    });
+    phaseEntryStart = scheduleEntries.length;
 
     // Phase 2: Tertiary Lab schedules (subjects with lab units, including combined lec+lab)
     for (const assignment of tertiaryAssignments) {
@@ -1402,6 +1595,12 @@ export async function generateRoomAndClassSchedules(
         }
       }
     }
+    placementPhaseStats.push({
+      phase: "Tertiary lab-bearing subjects",
+      entriesAdded: scheduleEntries.length - phaseEntryStart,
+      totalEntries: scheduleEntries.length,
+    });
+    phaseEntryStart = scheduleEntries.length;
 
     // Phase 3: SHS Discussion/Lecture schedules (subjects without lab units)
     for (const assignment of shsAssignments) {
@@ -1424,6 +1623,12 @@ export async function generateRoomAndClassSchedules(
         }
       }
     }
+    placementPhaseStats.push({
+      phase: "SHS lecture-only subjects",
+      entriesAdded: scheduleEntries.length - phaseEntryStart,
+      totalEntries: scheduleEntries.length,
+    });
+    phaseEntryStart = scheduleEntries.length;
 
     // Phase 4: Tertiary Discussion/Lecture schedules (subjects without lab units)
     for (const assignment of tertiaryAssignments) {
@@ -1446,6 +1651,11 @@ export async function generateRoomAndClassSchedules(
         }
       }
     }
+    placementPhaseStats.push({
+      phase: "Tertiary lecture-only subjects",
+      entriesAdded: scheduleEntries.length - phaseEntryStart,
+      totalEntries: scheduleEntries.length,
+    });
 
     const subjectsById = new Map(
       sectionAssignments.flatMap((assignment) =>
@@ -1460,30 +1670,75 @@ export async function generateRoomAndClassSchedules(
             ["LABORATORY", subject.lab_units],
           ] as const)
             .filter(([, units]) => units > 0)
-            .map(([componentType, units]) => {
-              const duration = Math.ceil((units * 60) / 30) * 30;
-              return {
-                sectionCode,
-                subjectId: subject.subject_id,
-                courseCode: subject.course_code,
-                courseName: subject.course_name,
-                componentType,
-                units,
-                roomId: null,
-                roomName:
-                  componentType === "LABORATORY" &&
-                  isOjtLabType(subject.lab_type, ojtRoomTypeIds)
-                    ? "No Room Required"
-                    : "Unassigned Room",
-                day: "Monday",
-                startTime: "07:00",
-                endTime: `${String(Math.floor((7 * 60 + duration) / 60)).padStart(2, "0")}:${String((7 * 60 + duration) % 60).padStart(2, "0")}`,
-                type: componentType.toLowerCase(),
-                teacherId: null,
-                teacherName: null,
-              };
+            .flatMap(([componentType, units]) => {
+              const meetingUnits = splitScheduleMeetingUnits(units);
+              return meetingUnits.map((meetingDuration, meetingIndex) => {
+                const duration = Math.ceil((meetingDuration * 60) / 30) * 30;
+                return {
+                  sectionCode,
+                  subjectId: subject.subject_id,
+                  courseCode: subject.course_code,
+                  courseName: subject.course_name,
+                  componentType,
+                  meetingIndex:
+                    meetingUnits.length > 1 ? meetingIndex : undefined,
+                  units: meetingDuration,
+                  roomId: null,
+                  roomName:
+                    componentType === "LABORATORY" &&
+                    isOjtLabType(subject.lab_type, ojtRoomTypeIds)
+                      ? "No Room Required"
+                      : "Unassigned Room",
+                  day: "Monday",
+                  startTime: "07:00",
+                  endTime: `${String(Math.floor((7 * 60 + duration) / 60)).padStart(2, "0")}:${String((7 * 60 + duration) % 60).padStart(2, "0")}`,
+                  type: componentType.toLowerCase(),
+                  teacherId: null,
+                  teacherName: null,
+                };
+              });
             }),
         ),
+    );
+    const assignedSectionCodes = new Set(
+      sharedAssignments.map((assignment) => assignment.sectionCode),
+    );
+    console.info("[AutoScheduleGeneration] Semi-auto assignment resolution", {
+      requestedSectionCount: precomputedSections?.length ?? null,
+      assignedPrimarySectionCount: sectionAssignments.length,
+      crossTrackSectionCount: crossTrackAssignments.length,
+      assignedSubjectCount: sectionAssignments.reduce(
+        (count, assignment) => count + assignment.subjects.length,
+        0,
+      ),
+      sectionsWithoutAssignments: (precomputedSections || []).filter(
+        (sectionCode) => !assignedSectionCodes.has(sectionCode),
+      ),
+      availableRoomCount: rooms.length,
+      breakPeriodCount: breakPeriods.length,
+    });
+    console.table(
+      sectionAssignments.map(({ sectionCode, subjects }) => ({
+        sectionCode,
+        subjectCount: subjects.length,
+        requiredLectures: subjects.filter((subject) => subject.lecture_units > 0)
+          .length,
+        requiredLaboratories: subjects.filter((subject) => subject.lab_units > 0)
+          .length,
+      })),
+    );
+    console.info("[AutoScheduleGeneration] Semi-auto greedy placement passes");
+    console.table(placementPhaseStats);
+    logScheduleComponentDiagnostics(
+      "Semi-auto greedy seed before repair",
+      sectionAssignments,
+      scheduleEntries,
+      { requiredEntryPrototypes: requiredEntries.length },
+    );
+    const shsSectionCodes = new Set(
+      sectionAssignments
+        .filter(isShsScheduleSection)
+        .map((assignment) => assignment.sectionCode),
     );
     const baseRepair = repairGeneratedSchedule(
       scheduleEntries,
@@ -1493,9 +1748,7 @@ export async function generateRoomAndClassSchedules(
         dayStartMinutes: 7 * 60,
         dayEndMinutes: 22 * 60,
         isTimeAllowed: (entry, day, _startTime, endTime) => {
-          if (!/^(.+?)([12])(\d{2})$/.test(entry.sectionCode)) {
-            return true;
-          }
+          if (!shsSectionCodes.has(entry.sectionCode)) return true;
           return (
             shsDays.includes(day) && timeToMinutes(endTime) <= 18 * 60
           );
@@ -1517,8 +1770,7 @@ export async function generateRoomAndClassSchedules(
           }
           return false;
         },
-        hasAdditionalConflict: (first, second) =>
-          !!first.courseCode && first.courseCode === second.courseCode,
+        hasAdditionalConflict: hasSameSubjectConflict,
         getRooms: (entry) => {
           const subject = subjectsById.get(entry.subjectId);
           if (
@@ -1544,15 +1796,45 @@ export async function generateRoomAndClassSchedules(
       sectionAssignments,
       { requireTeachers: false },
     );
+    const inheritedEntries = inheritCrossTrackScheduleEntries(
+      baseRepair.entries,
+      crossTrackAssignments,
+    );
+    const finalScheduleEntries = [...baseRepair.entries, ...inheritedEntries];
+    logScheduleComponentDiagnostics(
+      "Semi-auto schedule after local-search repair",
+      sectionAssignments,
+      baseRepair.entries,
+      {
+        repairComplete: baseRepair.complete,
+        movedEntries: baseRepair.movedEntries,
+        entriesBeforeRepair: scheduleEntries.length,
+        entriesAfterRepair: baseRepair.entries.length,
+        crossTrackEntriesInherited: inheritedEntries.length,
+        validationIssues: Object.fromEntries(
+          Object.entries(repairedValidation).map(([category, issues]) => [
+            category,
+            issues.length,
+          ]),
+        ),
+      },
+    );
+    if (baseRepair.unplacedDiagnostics.length > 0) {
+      console.warn("Placement diagnostics for remaining required components:");
+      console.table(baseRepair.unplacedDiagnostics);
+    }
+    if (Object.values(repairedValidation).some((issues) => issues.length > 0)) {
+      console.table(
+        Object.entries(repairedValidation).map(([category, issues]) => ({
+          category,
+          count: issues.length,
+          examples: issues.slice(0, 5).join(" | "),
+        })),
+      );
+    }
     return {
       success: baseRepair.complete,
-      scheduleEntries: [
-        ...baseRepair.entries,
-        ...inheritCrossTrackScheduleEntries(
-          baseRepair.entries,
-          crossTrackAssignments,
-        ),
-      ],
+      scheduleEntries: finalScheduleEntries,
       error: baseRepair.complete
         ? undefined
         : formatGeneratedScheduleValidationError(repairedValidation),
@@ -1722,9 +2004,24 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       requirementsResult.assignments,
     );
     const sectionAssignments = getPrimarySectionAssignments(sharedAssignments);
-    const crossTrackAssignments = sharedAssignments.filter((assignment) =>
-      isCrossTrackSectionCode(assignment.sectionCode),
-    );
+    const crossTrackAssignments =
+      getCrossTrackAssignmentsToInherit(sharedAssignments);
+
+    console.info("[AutoScheduleGeneration] Full-auto teacher matching", {
+      activeTeacherCount: activeTeachers.length,
+      fullTimeTeacherCount: fullTimeTeachers.length,
+      partTimeFullLoadTeacherCount: partTimeFullLoadTeachers.length,
+      partTimeTeacherCount: partTimeTeachers.length,
+      facultyLoad,
+      overloadMax,
+      primarySectionCount: sectionAssignments.length,
+      crossTrackSectionCount: crossTrackAssignments.length,
+      requiredSubjectCount: new Set(
+        sectionAssignments.flatMap((assignment) =>
+          assignment.subjects.map((subject) => subject.subject_id),
+        ),
+      ).size,
+    });
 
     const roomTypesResult = await fetchRoomTypeList(null, "ASC", -1, 1);
     const ojtRoomTypeIds = new Set(
@@ -1944,6 +2241,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       precomputedSubjects,
       shsTerm,
     );
+    console.info("[AutoScheduleGeneration] Full-auto greedy seed returned", {
+      success: baseResult.success,
+      entryCount: baseResult.scheduleEntries.length,
+      error: baseResult.error || null,
+      matchedSubjectCount: subjectTeacherMap.size,
+    });
 
     if (!baseResult.scheduleEntries.length) {
       return baseResult;
@@ -2265,6 +2568,36 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       const hasInitialFatigueRisk =
         getFatigueRiskEntries(preferredRoomEntries).length > 0;
 
+      logScheduleComponentDiagnostics(
+        "Full-auto teacher-aware schedule before repair",
+        sectionAssignments,
+        preferredRoomEntries,
+        {
+          needsRescheduleSubjectCount: needsReschedule.size,
+          needsRescheduleSubjectIds: [...needsReschedule].slice(0, 100),
+          teacherlessEntryCount: preferredRoomEntries.filter(
+            (entry) => !entry.teacherId,
+          ).length,
+          fatigueRiskEntryCount:
+            getFatigueRiskEntries(preferredRoomEntries).length,
+          validationIssues: Object.fromEntries(
+            Object.entries(initialValidation).map(([category, issues]) => [
+              category,
+              issues.length,
+            ]),
+          ),
+        },
+      );
+      if (hasInitialIssues) {
+        console.table(
+          Object.entries(initialValidation).map(([category, issues]) => ({
+            category,
+            count: issues.length,
+            examples: issues.slice(0, 5).join(" | "),
+          })),
+        );
+      }
+
       if (
         !hasInitialIssues &&
         needsReschedule.size === 0 &&
@@ -2322,50 +2655,54 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       }
 
-      function makeRequiredEntry(
+      function makeRequiredEntries(
         sectionCode: string,
         subject: AssignedSubjectDetail,
         componentType: "LECTURE" | "LABORATORY",
-      ): ScheduleEntry {
-        const units =
+      ): ScheduleEntry[] {
+        const totalUnits =
           componentType === "LECTURE"
             ? subject.lecture_units
             : subject.lab_units;
-        const durationMinutes = Math.ceil((units * 60) / 30) * 30;
         const startMinutes = 7 * 60;
         const teacherId = subjectTeacherMap.get(subject.subject_id) || null;
-        return {
-          sectionCode,
-          subjectId: subject.subject_id,
-          courseCode: subject.course_code,
-          courseName: subject.course_name,
-          componentType,
-          units,
-          roomId: null,
-          roomName:
-            componentType === "LABORATORY" &&
-            isOjtLabType(subject.lab_type, ojtRoomTypeIds)
-              ? "No Room Required"
-              : "Unassigned Room",
-          day: "Monday",
-          startTime: formatRepairTime(startMinutes),
-          endTime: formatRepairTime(startMinutes + durationMinutes),
-          type: componentType.toLowerCase(),
-          teacherId,
-          teacherName: teacherId
-            ? subjectTeacherNameMap.get(subject.subject_id) || null
-            : null,
-        };
+        const meetingUnits = splitScheduleMeetingUnits(totalUnits);
+        return meetingUnits.map((units, meetingIndex) => {
+          const durationMinutes = Math.ceil((units * 60) / 30) * 30;
+          return {
+            sectionCode,
+            subjectId: subject.subject_id,
+            courseCode: subject.course_code,
+            courseName: subject.course_name,
+            componentType,
+            meetingIndex: meetingUnits.length > 1 ? meetingIndex : undefined,
+            units,
+            roomId: null,
+            roomName:
+              componentType === "LABORATORY" &&
+              isOjtLabType(subject.lab_type, ojtRoomTypeIds)
+                ? "No Room Required"
+                : "Unassigned Room",
+            day: "Monday",
+            startTime: formatRepairTime(startMinutes),
+            endTime: formatRepairTime(startMinutes + durationMinutes),
+            type: componentType.toLowerCase(),
+            teacherId,
+            teacherName: teacherId
+              ? subjectTeacherNameMap.get(subject.subject_id) || null
+              : null,
+          };
+        });
       }
 
       const requiredEntries = sectionAssignments.flatMap(
         ({ sectionCode, subjects }) =>
           subjects.flatMap((subject) => [
             ...(subject.lecture_units > 0
-              ? [makeRequiredEntry(sectionCode, subject, "LECTURE")]
+              ? makeRequiredEntries(sectionCode, subject, "LECTURE")
               : []),
             ...(subject.lab_units > 0
-              ? [makeRequiredEntry(sectionCode, subject, "LABORATORY")]
+              ? makeRequiredEntries(sectionCode, subject, "LABORATORY")
               : []),
           ]),
       );
@@ -2377,13 +2714,18 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         "Friday",
         "Saturday",
       ];
+      const shsSectionCodes = new Set(
+        sectionAssignments
+          .filter(isShsScheduleSection)
+          .map((assignment) => assignment.sectionCode),
+      );
       const isRepairTimeAllowed = (
         entry: ScheduleEntry,
         day: string,
         startTime: string,
         endTime: string,
       ): boolean => {
-        const isShs = /^(.+?)([12])(\d{2})$/.test(entry.sectionCode);
+        const isShs = shsSectionCodes.has(entry.sectionCode);
         if (
           isShs &&
           (!isWeekday(day) || timeToMinutes(endTime) > 18 * 60)
@@ -2584,6 +2926,33 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         lastRepair = repair;
         lastValidation = validation;
 
+        logScheduleComponentDiagnostics(
+          `Full-auto repair result ${stage.description}`,
+          sectionAssignments,
+          repair.entries,
+          {
+            complete: repair.complete,
+            movedEntries: repair.movedEntries,
+            entriesBeforeRepair: preferredRoomEntries.length,
+            entriesAfterRepair: repair.entries.length,
+            validationIssues: Object.fromEntries(
+              Object.entries(validation).map(([category, issues]) => [
+                category,
+                issues.length,
+              ]),
+            ),
+          },
+        );
+        if (hasValidationIssues) {
+          console.table(
+            Object.entries(validation).map(([category, issues]) => ({
+              category,
+              count: issues.length,
+              examples: issues.slice(0, 5).join(" | "),
+            })),
+          );
+        }
+
         if (repair.complete && !hasValidationIssues) {
           console.info(
             `Schedule repair succeeded ${stage.description}; moved ${repair.movedEntries} entries.`,
@@ -2635,12 +3004,30 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         console.info(
           "Schedule repair succeeded after swapping days within a section.",
         );
+        logScheduleComponentDiagnostics(
+          "Full-auto schedule after day-swap repair",
+          sectionAssignments,
+          swappedEntries,
+          { entriesBeforeSwapRepair: lastRepair?.entries.length ?? null },
+        );
         return {
           success: true,
           scheduleEntries: withSharedCrossTrackEntries(swappedEntries),
         };
       }
 
+      console.warn("[AutoScheduleGeneration] Full-auto repair exhausted", {
+        repairAttempted: !!lastRepair,
+        lastRepairComplete: lastRepair?.complete ?? false,
+        movedEntries: lastRepair?.movedEntries ?? 0,
+        finalEntryCount: (lastRepair?.entries || preferredRoomEntries).length,
+        finalValidationIssues: Object.fromEntries(
+          Object.entries(lastValidation).map(([category, issues]) => [
+            category,
+            issues.length,
+          ]),
+        ),
+      });
       return {
         success: false,
         scheduleEntries: withSharedCrossTrackEntries(
@@ -3223,6 +3610,8 @@ function scheduleSession(
   preferBefore6PM: boolean = false,
   sectionDaySubjectCount?: Map<string, Map<string, number>>,
   ojtRoomTypeIds: Set<string> = new Set(),
+  sessionUnits: number = durationHours,
+  meetingIndex?: number,
 ): {
   day: string;
   endSlotIndex: number;
@@ -3317,10 +3706,15 @@ function scheduleSession(
           return (
             occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
             occupiedCourseSlots.has(
-              `${subject.course_code}_${componentType}_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                componentType,
+                day,
+                slot,
+              ),
             ) ||
             occupiedSubjectTimeSlots.has(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             )
           );
         },
@@ -3345,28 +3739,29 @@ function scheduleSession(
             occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
             occupiedRoomSlots.add(`${room.room_id}_${day}_${slot}`);
             occupiedCourseSlots.add(
-              `${subject.course_code}_${componentType}_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                componentType,
+                day,
+                slot,
+              ),
             );
             occupiedSubjectTimeSlots.add(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             );
           });
           activeDays.add(day);
 
           const startTime = sessionSlots[0].split(" - ")[0];
           const endTime = sessionSlots[sessionSlots.length - 1].split(" - ")[1];
-          const units =
-            componentType === "LECTURE"
-              ? subject.lecture_units
-              : subject.lab_units;
-
           scheduleEntries.push({
             sectionCode,
             subjectId: subject.subject_id,
             courseCode: subject.course_code,
             courseName: subject.course_name,
             componentType,
-            units,
+            meetingIndex,
+            units: sessionUnits,
             roomId: room.room_id,
             roomName: room.room_name || "Unassigned Room",
             day,
@@ -3431,10 +3826,15 @@ function scheduleSession(
           return (
             occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
             occupiedCourseSlots.has(
-              `${subject.course_code}_${componentType}_${day}_${slot}`,
+              getSubjectComponentSlotKey(
+                subject.subject_id,
+                componentType,
+                day,
+                slot,
+              ),
             ) ||
             occupiedSubjectTimeSlots.has(
-              `${subject.course_code}_${day}_${slot}`,
+              getSubjectTimeSlotKey(subject.subject_id, day, slot),
             )
           );
         },
@@ -3451,9 +3851,16 @@ function scheduleSession(
       sessionSlots.forEach((slot: string) => {
         occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
         occupiedCourseSlots.add(
-          `${subject.course_code}_${componentType}_${day}_${slot}`,
+          getSubjectComponentSlotKey(
+            subject.subject_id,
+            componentType,
+            day,
+            slot,
+          ),
         );
-        occupiedSubjectTimeSlots.add(`${subject.course_code}_${day}_${slot}`);
+        occupiedSubjectTimeSlots.add(
+          getSubjectTimeSlotKey(subject.subject_id, day, slot),
+        );
       });
       activeDays.add(day);
 
@@ -3542,14 +3949,21 @@ function scheduleSessionStartingAtRoom(
   const isCourseFree = sessionSlots.every(
     (slot: string) =>
       !occupiedCourseSlots.has(
-        `${subject.course_code}_${componentType}_${day}_${slot}`,
+        getSubjectComponentSlotKey(
+          subject.subject_id,
+          componentType,
+          day,
+          slot,
+        ),
       ),
   );
   if (!isCourseFree) return false;
 
   const isSubjectTimeFree = sessionSlots.every(
     (slot: string) =>
-      !occupiedSubjectTimeSlots.has(`${subject.course_code}_${day}_${slot}`),
+      !occupiedSubjectTimeSlots.has(
+        getSubjectTimeSlotKey(subject.subject_id, day, slot),
+      ),
   );
   if (!isSubjectTimeFree) return false;
 
@@ -3565,9 +3979,16 @@ function scheduleSessionStartingAtRoom(
         occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
         occupiedRoomSlots.add(`${targetRoomId}_${day}_${slot}`);
         occupiedCourseSlots.add(
-          `${subject.course_code}_${componentType}_${day}_${slot}`,
+          getSubjectComponentSlotKey(
+            subject.subject_id,
+            componentType,
+            day,
+            slot,
+          ),
         );
-        occupiedSubjectTimeSlots.add(`${subject.course_code}_${day}_${slot}`);
+        occupiedSubjectTimeSlots.add(
+          getSubjectTimeSlotKey(subject.subject_id, day, slot),
+        );
       });
       activeDays.add(day);
 
@@ -3615,9 +4036,16 @@ function scheduleSessionStartingAtRoom(
         occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
         occupiedRoomSlots.add(`${room.room_id}_${day}_${slot}`);
         occupiedCourseSlots.add(
-          `${subject.course_code}_${componentType}_${day}_${slot}`,
+          getSubjectComponentSlotKey(
+            subject.subject_id,
+            componentType,
+            day,
+            slot,
+          ),
         );
-        occupiedSubjectTimeSlots.add(`${subject.course_code}_${day}_${slot}`);
+        occupiedSubjectTimeSlots.add(
+          getSubjectTimeSlotKey(subject.subject_id, day, slot),
+        );
       });
       activeDays.add(day);
 
@@ -3650,9 +4078,16 @@ function scheduleSessionStartingAtRoom(
   sessionSlots.forEach((slot: string) => {
     occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
     occupiedCourseSlots.add(
-      `${subject.course_code}_${componentType}_${day}_${slot}`,
+      getSubjectComponentSlotKey(
+        subject.subject_id,
+        componentType,
+        day,
+        slot,
+      ),
     );
-    occupiedSubjectTimeSlots.add(`${subject.course_code}_${day}_${slot}`);
+    occupiedSubjectTimeSlots.add(
+      getSubjectTimeSlotKey(subject.subject_id, day, slot),
+    );
   });
   activeDays.add(day);
 
