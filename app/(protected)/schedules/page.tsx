@@ -2561,7 +2561,13 @@ export default function ScheduleManagement() {
 
                                   return (
                                     <AccordionPanel key={item.curriculum_id}>
-                                      <AccordionTitle className={`${isShsCurriculum(item)? "bg-yellow-400 text-black":"bg-blue-600 text-white"} h-8  text-sm font-semibold`}>
+                                      <AccordionTitle
+                                        className={`h-10 rounded-lg px-3 text-sm font-semibold ${
+                                          isShsCurriculum(item)
+                                            ? "!bg-yellow-500 !text-gray-950 hover:!bg-yellow-400 dark:!bg-yellow-500 dark:!text-gray-950 dark:hover:!bg-yellow-400"
+                                            : "!bg-blue-600 !text-white dark:!bg-blue-600 dark:!text-white"
+                                        }`}
+                                      >
                                         {item.curriculum_version}
                                       </AccordionTitle>
                                       <AccordionContent>

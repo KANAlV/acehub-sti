@@ -96,6 +96,17 @@ const initialPermissionState: RolePermissions = {
   superuser: false,
 };
 
+const RESERVED_ROLE_NAMES = [
+  "academic assistant",
+  "academic head",
+  "admin",
+  "registrar",
+  "superuser",
+  "superadmin",
+  "teacher",
+  "viewer",
+];
+
 export default function RolesManagement() {
   const { instance, accounts } = useMsal();
   const activeAccount = instance.getActiveAccount() || accounts[0];
@@ -244,6 +255,11 @@ export default function RolesManagement() {
   async function handleRoleSubmit() {
     if (!addFormData.role_name.trim()) {
       setRoleNameError("Role name is required.");
+      return;
+    }
+
+    if (RESERVED_ROLE_NAMES.includes(addFormData.role_name.trim().toLowerCase())) {
+      setRoleNameError("That role name is reserved.");
       return;
     }
 
@@ -543,11 +559,13 @@ export default function RolesManagement() {
                 placeholder="e.g. Manager"
                 value={addFormData.role_name}
                 onChange={(e) => {
-                  setAddFormData((prev) => ({
-                    ...prev,
-                    role_name: filterAlphanumericUnderscore(e.target.value),
-                  }));
-                  if (e.target.value.trim()) setRoleNameError("");
+                  const roleName = filterAlphanumericUnderscore(e.target.value);
+                  setAddFormData((prev) => ({ ...prev, role_name: roleName }));
+                  setRoleNameError(
+                    RESERVED_ROLE_NAMES.includes(roleName.trim().toLowerCase())
+                      ? "That role name is reserved."
+                      : "",
+                  );
                 }}
                 color={roleNameError ? "failure" : "gray"}
                 required
@@ -588,7 +606,12 @@ export default function RolesManagement() {
         <ModalFooter>
           <Button
             onClick={handleRoleSubmit}
-            disabled={!addFormData.role_name.trim()}
+            disabled={
+              !addFormData.role_name.trim() ||
+              RESERVED_ROLE_NAMES.includes(
+                addFormData.role_name.trim().toLowerCase(),
+              )
+            }
           >
             Save
           </Button>

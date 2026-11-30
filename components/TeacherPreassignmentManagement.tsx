@@ -25,6 +25,10 @@ import {
   Checkbox,
   Dropdown,
   DropdownItem,
+  Accordion,
+  AccordionPanel,
+  AccordionTitle,
+  AccordionContent,
   useThemeMode,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
@@ -34,7 +38,7 @@ import {
   HiCheck,
   HiExclamation,
   HiClock,
-  HiPlus,
+  HiUserAdd,
   HiDotsVertical,
 } from "react-icons/hi";
 import { FaSortUp, FaSortDown } from "react-icons/fa";
@@ -53,6 +57,7 @@ import {
   fetchCurriculumById,
   fetchPrograms,
   ProgramRecord,
+  fetchSubjectsDistinct,
   searchSubjectsWithCurriculumFilter,
   SubjectRecord,
   createTeacherPreassignment,
@@ -66,6 +71,7 @@ import {
   deletePreassignmentTemplate,
   FcceRecord,
   fetchFcce,
+  PreassignmentTemplateConfig,
 } from "@/app/actions/system";
 import { DepartmentRecord } from "@/components/teachers/TeachersManagement";
 import {
@@ -75,12 +81,37 @@ import {
   HiQuestionMarkCircle,
 } from "react-icons/hi2";
 import { useRouter } from "next/navigation";
+import { parseSubjectYearTerm } from "@/utils/subjectYearTerm";
 
 /* FETCH BY ID / CURRICULUM FORMAT */
 export interface CurriculumRecord {
   curriculum_id: string;
   curriculum_version: string;
   created_at: string;
+}
+
+function haveSameCurriculumSubjects(
+  first: SubjectRecord[],
+  second: SubjectRecord[],
+): boolean {
+  if (first.length === 0 || first.length !== second.length) return false;
+
+  const getSubjectSignature = (subject: SubjectRecord) =>
+    JSON.stringify([
+      subject.course_code.trim().toUpperCase(),
+      subject.course_name.trim().toUpperCase(),
+      Number(subject.lecture_units),
+      Number(subject.lab_units),
+      subject.lab_type?.trim().toUpperCase() ?? "",
+      subject.lab_type_name?.trim().toUpperCase() ?? "",
+      subject.year_term?.trim().toUpperCase() ?? "",
+    ]);
+
+  const firstSubjects = first.map(getSubjectSignature).sort();
+  const secondSubjects = second.map(getSubjectSignature).sort();
+  return firstSubjects.every(
+    (signature, index) => signature === secondSubjects[index],
+  );
 }
 
 interface TeacherPreassignmentManagementProps {
@@ -104,11 +135,20 @@ export default function TeacherPreassignmentManagement({
   // --- Data State ---
   const [config, setConfig] = useState<Configuration | null>(null);
   const [programs, setPrograms] = useState<ProgramRecord[]>([]);
+  const [programsLoaded, setProgramsLoaded] = useState(false);
   const [unassignedCount, setUnassignedCount] = useState(0);
   const [teachers, setTeachers] = useState<TeacherPreassignmentSummaryRecord[]>(
     [],
   );
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [unassignedSubjects, setUnassignedSubjects] = useState<SubjectRecord[]>(
+    [],
+  );
+  const [unassignedSubjectsSearch, setUnassignedSubjectsSearch] = useState("");
+  const [isLoadingUnassignedSubjects, setIsLoadingUnassignedSubjects] =
+    useState(false);
+  const [unassignedSubjectsError, setUnassignedSubjectsError] = useState("");
+  const unassignedSubjectsLoadId = useRef(0);
   const [templateExists, setTemplateExists] = useState<boolean>(true);
   const [constraintsLoading, setConstraintsLoading] = useState(true);
 
@@ -121,15 +161,15 @@ export default function TeacherPreassignmentManagement({
   // --- Curricula ---
   const [curricula, setCurricula] = useState<CurriculumRecord[]>([]);
   const [curriculaSearch, setCurriculaSearch] = useState("");
+  const duplicateCtParentCache = useRef(
+    new Map<string, Promise<CurriculumRecord | null>>(),
+  );
   const [selectedCurriculumFilter, setSelectedCurriculumFilter] =
     useState<string>("ALL");
 
   // --- Search & Filter State ---
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>(
-    "All Active & On Leave",
-  );
   const [departmentFilter, setDepartmentFilter] =
     useState<string>("All Departments");
 
@@ -175,7 +215,6 @@ export default function TeacherPreassignmentManagement({
   const [isSearchingSubjects, setIsSearchingSubjects] = useState(false);
   const [selectedSubjectToAssign, setSelectedSubjectToAssign] =
     useState<SubjectRecord | null>(null);
-  const [mergeLecLab, setMergeLecLab] = useState<boolean>(false);
 
   // --- Add Modal FCCE States ---
   const [teacherFcce, setTeacherFcce] = useState<FcceRecord[]>([]);
@@ -191,9 +230,22 @@ export default function TeacherPreassignmentManagement({
 
   // --- Config Consts ---
   const [curriculumAdd, setCurriculumAdd] = useState<CurriculumRecord[]>([]);
-  const [initialCurriculumAdd, setInitialCurriculumAdd] = useState<
-    CurriculumRecord[]
-  >([]);
+  const [curriculumYearSelections, setCurriculumYearSelections] = useState<
+    Record<string, string[]>
+  >({});
+  const [selectedTertiaryTerm, setSelectedTertiaryTerm] =
+    useState("Semester 1");
+  const [selectedShsTerm, setSelectedShsTerm] = useState("Term 1");
+  const [hasConfiguredTerms, setHasConfiguredTerms] = useState(false);
+  const [initialHasConfiguredTerms, setInitialHasConfiguredTerms] =
+    useState(false);
+  const [initialTemplateConfig, setInitialTemplateConfig] =
+    useState<PreassignmentTemplateConfig>({
+      tertiary_term: "Semester 1",
+      shs_term: "Term 1",
+      curricula: [],
+    });
+  const loadedTemplateConfigRef = useRef<string | null>(null);
   const [isSubmittingConfig, setIsSubmittingConfig] = useState<boolean>(false);
 
   // --- Add Consts ---
@@ -350,13 +402,137 @@ export default function TeacherPreassignmentManagement({
     }
   }, []);
 
+  const isShsCurriculum = useCallback(
+    (curriculum: CurriculumRecord): boolean => {
+      if (!curriculum?.curriculum_version) return false;
+
+      const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
+      return programs.some((program) => {
+        const isNonTertiary = program.year_level?.toLowerCase() !== "tertiary";
+        const programCode = program.program_code?.trim().toUpperCase();
+        const parentProgramCode = programCode?.replace(/-CT$/, "");
+        return (
+          isNonTertiary &&
+          Boolean(programCode) &&
+          [programCode, parentProgramCode].some(
+            (code) => code && versionUpper.includes(code),
+          )
+        );
+      });
+    },
+    [programs],
+  );
+
+  const getCurriculumYearOptions = useCallback(
+    (curriculum: CurriculumRecord) =>
+      isShsCurriculum(curriculum)
+        ? [
+            { value: "11", label: "Grade 11" },
+            { value: "12", label: "Grade 12" },
+          ]
+        : [
+            { value: "1", label: "First Year" },
+            { value: "2", label: "Second Year" },
+            { value: "3", label: "Third Year" },
+            { value: "4", label: "Fourth Year" },
+          ],
+    [isShsCurriculum],
+  );
+
+  const getDuplicateCtParent = useCallback(
+    (curriculum: CurriculumRecord): Promise<CurriculumRecord | null> => {
+      const curriculumVersion = curriculum.curriculum_version.trim();
+      const parentVersion = curriculumVersion
+        .replace(/-CT-/i, "-")
+        .replace(/-CT$/i, "");
+      if (parentVersion === curriculumVersion) return Promise.resolve(null);
+
+      const cacheKey = curriculumVersion.toUpperCase();
+      const cachedParent = duplicateCtParentCache.current.get(cacheKey);
+      if (cachedParent) return cachedParent;
+
+      const parentLookup = (async () => {
+        try {
+          const parentResponse = await fetchCurricula(
+            parentVersion,
+            "curriculum_version",
+            "ASC",
+            10,
+            1,
+          );
+          const parent = parentResponse.data?.find(
+            (item) =>
+              item.curriculum_version.trim().toUpperCase() ===
+              parentVersion.toUpperCase(),
+          );
+          if (!parentResponse.success || !parent) return null;
+
+          const [curriculumSubjects, parentSubjects] = await Promise.all([
+            fetchSubjectsDistinct(
+              null,
+              null,
+              curriculumVersion,
+              "course_code",
+              "ASC",
+              -1,
+              1,
+            ),
+            fetchSubjectsDistinct(
+              null,
+              null,
+              parent.curriculum_version,
+              "course_code",
+              "ASC",
+              -1,
+              1,
+            ),
+          ]);
+
+          if (!curriculumSubjects.success || !parentSubjects.success) {
+            return null;
+          }
+
+          return haveSameCurriculumSubjects(
+            curriculumSubjects.data,
+            parentSubjects.data,
+          )
+            ? parent
+            : null;
+        } catch {
+          return null;
+        }
+      })();
+
+      duplicateCtParentCache.current.set(cacheKey, parentLookup);
+      return parentLookup;
+    },
+    [],
+  );
+
   // --- Robust Template Config Effect for Initial Load & Updates ---
   useEffect(() => {
+    if (
+      !programsLoaded ||
+      loadedTemplateConfigRef.current === preassignmentName
+    ) {
+      return;
+    }
+    loadedTemplateConfigRef.current = preassignmentName;
+
     setConstraintsLoading(true);
     async function loadTemplateConfigStandalone() {
       if (!preassignmentName || preassignmentName.trim() === "") {
         setCurriculumAdd([]);
-        setInitialCurriculumAdd([]);
+        setCurriculumYearSelections({});
+        setSelectedTertiaryTerm("Semester 1");
+        setSelectedShsTerm("Term 1");
+        setHasConfiguredTerms(false);
+        setInitialHasConfiguredTerms(false);
+        setInitialTemplateConfig({
+          tertiary_term: "Semester 1",
+          shs_term: "Term 1",
+          curricula: [],
+        });
         setTemplateExists(false);
         setConstraintsLoading(false);
         return;
@@ -367,7 +543,7 @@ export default function TeacherPreassignmentManagement({
       if (fetchData.success && fetchData.data && fetchData.data.length > 0) {
         setTemplateExists(true);
         const templateRecord = fetchData.data[0];
-        let rawConfig = templateRecord.config;
+        let rawConfig: unknown = templateRecord.config;
 
         if (typeof rawConfig === "string") {
           try {
@@ -377,56 +553,187 @@ export default function TeacherPreassignmentManagement({
           }
         }
 
-        let itemIds: string[] = [];
-        if (Array.isArray(rawConfig)) {
-          itemIds = rawConfig;
-        } else if (rawConfig && typeof rawConfig === "object") {
-          const cfgObj = rawConfig as Record<string, unknown>;
-          itemIds =
-            (cfgObj.items as string[]) ||
-            (cfgObj.curricula as string[]) ||
-            (cfgObj.curriculum_ids as string[]) ||
-            (cfgObj.curriculum as string[]) ||
-            [];
-        }
+        const configObject =
+          rawConfig && !Array.isArray(rawConfig) && typeof rawConfig === "object"
+            ? (rawConfig as Record<string, unknown>)
+            : {};
+        const configuredCurricula = Array.isArray(rawConfig)
+          ? rawConfig
+          : (configObject.items ??
+            configObject.curricula ??
+            configObject.curriculum_ids ??
+            configObject.curriculum ??
+            []);
+        const curriculumEntries: {
+          curriculum_id: string;
+          curriculum_version?: string;
+          selected_year_levels?: string[];
+        }[] = [];
 
-        if (itemIds.length === 0) {
-          setCurriculumAdd([]);
-          setInitialCurriculumAdd([]);
-          setConstraintsLoading(false);
-          return;
-        }
-
-        const promises = itemIds.map(async (id) => {
-          try {
-            const res = await fetchCurriculumById(id);
-            if (res.success && res.data) {
-              return res.data;
+        if (Array.isArray(configuredCurricula)) {
+          configuredCurricula.forEach((item) => {
+            if (typeof item === "string") {
+              curriculumEntries.push({ curriculum_id: item });
+              return;
             }
-            return null;
-          } catch (error) {
-            console.error(`Failed to load curriculum for ID ${id}:`, error);
-            return null;
-          }
-        });
+            if (!item || typeof item !== "object") return;
 
-        const results = await Promise.all(promises);
-        const validItems = results.filter(
-          (item): item is CurriculumRecord => item !== null,
+            const curriculum = item as Record<string, unknown>;
+            const curriculumId =
+              curriculum.curriculum_id ?? curriculum.curriculumId;
+            if (typeof curriculumId !== "string") return;
+
+            const curriculumVersion =
+              curriculum.curriculum_version ?? curriculum.curriculumVersion;
+            const selectedYearLevels =
+              curriculum.selected_year_levels ?? curriculum.selectedYearLevels;
+            curriculumEntries.push({
+              curriculum_id: curriculumId,
+              ...(typeof curriculumVersion === "string"
+                ? { curriculum_version: curriculumVersion }
+                : {}),
+              ...(Array.isArray(selectedYearLevels)
+                ? {
+                    selected_year_levels: selectedYearLevels.filter(
+                      (year): year is string => typeof year === "string",
+                    ),
+                  }
+                : {}),
+            });
+          });
+        }
+
+        const loadedCurricula = await Promise.all(
+          curriculumEntries.map(async (entry) => {
+            if (entry.curriculum_version) {
+              return {
+                entry,
+                curriculum: {
+                  curriculum_id: entry.curriculum_id,
+                  curriculum_version: entry.curriculum_version,
+                  created_at: "",
+                } satisfies CurriculumRecord,
+              };
+            }
+
+            try {
+              const res = await fetchCurriculumById(entry.curriculum_id);
+              if (res.success && res.data) {
+                return { entry, curriculum: res.data };
+              }
+              return { entry, curriculum: null };
+            } catch (error) {
+              console.error(
+                `Failed to load curriculum for ID ${entry.curriculum_id}:`,
+                error,
+              );
+              return { entry, curriculum: null };
+            }
+          }),
         );
 
-        setCurriculumAdd(validItems);
-        setInitialCurriculumAdd(validItems);
+        const validItems = loadedCurricula.flatMap(({ entry, curriculum }) =>
+          curriculum ? [{ entry, curriculum }] : [],
+        );
+        const normalizedItems = await Promise.all(
+          validItems.map(async ({ entry, curriculum }) => {
+            const canonicalCurriculum =
+              (await getDuplicateCtParent(curriculum)) ?? curriculum;
+            const availableYears = getCurriculumYearOptions(
+              canonicalCurriculum,
+            ).map((option) => option.value);
+
+            return {
+              curriculum: canonicalCurriculum,
+              entry: {
+                ...entry,
+                curriculum_id: canonicalCurriculum.curriculum_id,
+                curriculum_version: canonicalCurriculum.curriculum_version,
+                selected_year_levels:
+                  entry.selected_year_levels === undefined
+                    ? availableYears
+                    : entry.selected_year_levels.filter((year) =>
+                        availableYears.includes(year),
+                      ),
+              },
+            };
+          }),
+        );
+        const uniqueItems = new Map<string, (typeof normalizedItems)[number]>();
+        normalizedItems.forEach((item) => {
+          const existing = uniqueItems.get(item.curriculum.curriculum_id);
+          if (existing) {
+            existing.entry.selected_year_levels = Array.from(
+              new Set([
+                ...existing.entry.selected_year_levels,
+                ...item.entry.selected_year_levels,
+              ]),
+            );
+          } else {
+            uniqueItems.set(item.curriculum.curriculum_id, item);
+          }
+        });
+        const selectedItems = Array.from(uniqueItems.values());
+        const nextCurriculumYearSelections: Record<string, string[]> = {};
+        selectedItems.forEach(({ entry, curriculum }) => {
+          nextCurriculumYearSelections[curriculum.curriculum_id] =
+            entry.selected_year_levels;
+        });
+
+        const curricula = selectedItems.map(({ curriculum }) => curriculum);
+        const tertiaryTerm =
+          typeof configObject.tertiary_term === "string"
+            ? configObject.tertiary_term
+            : "Semester 1";
+        const shsTerm =
+          typeof configObject.shs_term === "string"
+            ? configObject.shs_term
+            : "Term 1";
+        const termsConfigured =
+          typeof configObject.tertiary_term === "string" ||
+          typeof configObject.shs_term === "string";
+        const loadedConfig: PreassignmentTemplateConfig = {
+          tertiary_term: tertiaryTerm,
+          shs_term: shsTerm,
+          curricula: selectedItems.map(({ entry, curriculum }) => ({
+            curriculum_id: curriculum.curriculum_id,
+            curriculum_version: curriculum.curriculum_version,
+            selected_year_levels:
+              entry.selected_year_levels,
+          })),
+        };
+
+        setCurriculumAdd(curricula);
+        setCurriculumYearSelections(nextCurriculumYearSelections);
+        setSelectedTertiaryTerm(tertiaryTerm);
+        setSelectedShsTerm(shsTerm);
+        setHasConfiguredTerms(termsConfigured);
+        setInitialHasConfiguredTerms(termsConfigured);
+        setInitialTemplateConfig(loadedConfig);
       } else {
         setTemplateExists(false);
         setCurriculumAdd([]);
-        setInitialCurriculumAdd([]);
+        setCurriculumYearSelections({});
+        setSelectedTertiaryTerm("Semester 1");
+        setSelectedShsTerm("Term 1");
+        setHasConfiguredTerms(false);
+        setInitialHasConfiguredTerms(false);
+        setInitialTemplateConfig({
+          tertiary_term: "Semester 1",
+          shs_term: "Term 1",
+          curricula: [],
+        });
       }
       setConstraintsLoading(false);
     }
 
     void loadTemplateConfigStandalone();
-  }, [preassignmentName]);
+  }, [
+    getCurriculumYearOptions,
+    getDuplicateCtParent,
+    preassignmentName,
+    programsLoaded,
+  ]);
 
   // Load Table Data and Count on Page Load/Filter Change
   const loadData = useCallback(async () => {
@@ -439,7 +746,7 @@ export default function TeacherPreassignmentManagement({
         fetchTeachersWithPreassignment(
           preassignmentName,
           debouncedSearch,
-          statusFilter,
+          "Active",
           departmentFilter,
           sortBy,
           sortDir,
@@ -449,7 +756,7 @@ export default function TeacherPreassignmentManagement({
         fetchTeachersCountWithPreassignment(
           preassignmentName,
           debouncedSearch,
-          statusFilter,
+          "Active",
           departmentFilter,
         ),
         fetchPrograms(null, "all", "program_code", "ASC", 0),
@@ -489,6 +796,7 @@ export default function TeacherPreassignmentManagement({
         "error",
       );
     }
+    setProgramsLoaded(true);
 
     if (countUnassignedRes.success) {
       setUnassignedCount(countUnassignedRes.count);
@@ -505,7 +813,6 @@ export default function TeacherPreassignmentManagement({
   }, [
     preassignmentName,
     debouncedSearch,
-    statusFilter,
     departmentFilter,
     sortBy,
     sortDir,
@@ -521,16 +828,33 @@ export default function TeacherPreassignmentManagement({
 
   // --- Curricula Search ---
   useEffect(() => {
+    let cancelled = false;
+
     async function getCurricula() {
       const curriculaData = await fetchCurricula(curriculaSearch);
 
       if (curriculaData.success) {
-        setCurricula(curriculaData.data);
-      } else {
-        triggerToast(
-          curriculaData.error || "Failed to load curricula data.",
-          "error",
+        const normalizedCurricula = await Promise.all(
+          curriculaData.data.map(async (item) =>
+            (await getDuplicateCtParent(item)) ?? item,
+          ),
         );
+        const uniqueCurricula = Array.from(
+          new Map(
+            normalizedCurricula.map((item) => [item.curriculum_id, item]),
+          ).values(),
+        );
+
+        if (!cancelled) {
+          setCurricula(uniqueCurricula);
+        }
+      } else {
+        if (!cancelled) {
+          triggerToast(
+            curriculaData.error || "Failed to load curricula data.",
+            "error",
+          );
+        }
       }
     }
 
@@ -543,7 +867,10 @@ export default function TeacherPreassignmentManagement({
     }
 
     limitCurriculaSearch();
-  }, [curriculaSearch]);
+    return () => {
+      cancelled = true;
+    };
+  }, [curriculaSearch, getDuplicateCtParent, triggerToast]);
 
   useEffect(() => {
     async function loadAllDepartments() {
@@ -769,6 +1096,24 @@ export default function TeacherPreassignmentManagement({
     setOpenConfigModal(false);
     setCurriculaSearch("");
     setSelectedCurriculumFilter("ALL");
+    setCurriculumAdd(
+      initialTemplateConfig.curricula.map((curriculum) => ({
+        curriculum_id: curriculum.curriculum_id,
+        curriculum_version: curriculum.curriculum_version,
+        created_at: "",
+      })),
+    );
+    setCurriculumYearSelections(
+      Object.fromEntries(
+        initialTemplateConfig.curricula.map((curriculum) => [
+          curriculum.curriculum_id,
+          curriculum.selected_year_levels,
+        ]),
+      ),
+    );
+    setSelectedTertiaryTerm(initialTemplateConfig.tertiary_term);
+    setSelectedShsTerm(initialTemplateConfig.shs_term);
+    setHasConfiguredTerms(initialHasConfiguredTerms);
     setIsSubmittingConfig(false);
   }
 
@@ -780,7 +1125,6 @@ export default function TeacherPreassignmentManagement({
     setSelectedSubjectToAssign(null);
     setSubjectAQClusters([]);
     setSelectedAySem("");
-    setMergeLecLab(false);
     setIsSubmittingAddPreAssignment(false);
   }
 
@@ -802,6 +1146,140 @@ export default function TeacherPreassignmentManagement({
     }
     setIsPreassignmentLoading(false);
   }
+
+  const loadUnassignedSubjects = useCallback(async () => {
+    const requestId = ++unassignedSubjectsLoadId.current;
+    const curriculumVersions = Array.from(
+      new Set(curriculumAdd.map((item) => item.curriculum_version)),
+    );
+
+    if (curriculumVersions.length === 0) {
+      setUnassignedSubjects([]);
+      setUnassignedSubjectsError("");
+      setIsLoadingUnassignedSubjects(false);
+      return;
+    }
+
+    setIsLoadingUnassignedSubjects(true);
+    setUnassignedSubjectsError("");
+
+    try {
+      const subjectResponses = await Promise.all(
+        curriculumVersions.map((curriculum) =>
+          fetchSubjectsDistinct(
+            null,
+            null,
+            curriculum,
+            "course_code",
+            "ASC",
+            -1,
+            1,
+          ),
+        ),
+      );
+      const subjects = subjectResponses.flatMap((response) => {
+        if (!response.success) {
+          throw new Error(response.error || "Failed to fetch subjects.");
+        }
+        return response.data;
+      });
+
+      const assignedSubjectIds = new Set<string>();
+      let offset = 0;
+      const pageSize = 100;
+
+      while (true) {
+        const response = await fetchTeacherPreassignments(
+          "",
+          preassignmentName,
+          pageSize,
+          offset,
+        );
+        if (!response.success || !response.data) {
+          throw new Error(response.error || "Failed to fetch assignments.");
+        }
+
+        response.data.forEach((assignment) =>
+          assignedSubjectIds.add(assignment.subject_id),
+        );
+
+        if (response.data.length < pageSize) break;
+        offset += pageSize;
+      }
+
+      const uniqueSubjects = new Map<string, SubjectRecord>();
+      subjects.forEach((subject) => {
+        const parsedYearTerm = parseSubjectYearTerm(subject.year_term);
+        if (parsedYearTerm) {
+          const subjectCurriculum = (subject.curriculum || "")
+            .trim()
+            .toLowerCase();
+          const configuredCurriculum = curriculumAdd.find(
+            (item) =>
+              item.curriculum_version.trim().toLowerCase() ===
+                subjectCurriculum ||
+              item.curriculum_id.trim().toLowerCase() === subjectCurriculum,
+          );
+          if (configuredCurriculum) {
+            const availableYears = getCurriculumYearOptions(
+              configuredCurriculum,
+            ).map((option) => option.value);
+            const selectedYears =
+              curriculumYearSelections[configuredCurriculum.curriculum_id] ??
+              availableYears;
+            if (!selectedYears.includes(parsedYearTerm.yearLevel)) return;
+          }
+
+          if (hasConfiguredTerms) {
+            const configuredTerm = parsedYearTerm.isShs
+              ? selectedShsTerm
+              : selectedTertiaryTerm;
+            const configuredTermNumber = configuredTerm.match(/\d+/)?.[0];
+            if (
+              configuredTermNumber &&
+              parsedYearTerm.term !== configuredTermNumber
+            ) {
+              return;
+            }
+          }
+        }
+
+        if (
+          subject.subject_id &&
+          !assignedSubjectIds.has(subject.subject_id) &&
+          !uniqueSubjects.has(subject.subject_id)
+        ) {
+          uniqueSubjects.set(subject.subject_id, subject);
+        }
+      });
+
+      if (requestId === unassignedSubjectsLoadId.current) {
+        setUnassignedSubjects(Array.from(uniqueSubjects.values()));
+      }
+    } catch (error) {
+      console.error("Failed to load unassigned subjects:", error);
+      if (requestId === unassignedSubjectsLoadId.current) {
+        setUnassignedSubjects([]);
+        setUnassignedSubjectsError("Unable to load unassigned subjects.");
+      }
+    } finally {
+      if (requestId === unassignedSubjectsLoadId.current) {
+        setIsLoadingUnassignedSubjects(false);
+      }
+    }
+  }, [
+    curriculumAdd,
+    curriculumYearSelections,
+    getCurriculumYearOptions,
+    hasConfiguredTerms,
+    preassignmentName,
+    selectedShsTerm,
+    selectedTertiaryTerm,
+  ]);
+
+  useEffect(() => {
+    void loadUnassignedSubjects();
+  }, [loadUnassignedSubjects]);
 
   async function fetchSelectedTeacherAQ(pscs_id: string) {
     setIsTeacherAQLoading(true);
@@ -842,27 +1320,62 @@ export default function TeacherPreassignmentManagement({
   const handleAddCurriculum = (input: CurriculumRecord) => {
     setCurriculaSearch("");
     setCurriculumAdd((prev) => [...prev, input]);
+    setCurriculumYearSelections((previous) => ({
+      ...previous,
+      [input.curriculum_id]:
+        previous[input.curriculum_id] ??
+        getCurriculumYearOptions(input).map((option) => option.value),
+    }));
+  };
+
+  const handleRemoveCurriculum = (curriculum: CurriculumRecord) => {
+    setCurriculumAdd((previous) =>
+      previous.filter((item) => item.curriculum_id !== curriculum.curriculum_id),
+    );
+    setCurriculumYearSelections((previous) => {
+      const next = { ...previous };
+      delete next[curriculum.curriculum_id];
+      return next;
+    });
+    if (selectedCurriculumFilter !== "ALL") {
+      setCurriculaSearch(selectedCurriculumFilter);
+    }
   };
 
   // Handle Opening Config Modal
   function handleOpenConfigModal() {
-    setInitialCurriculumAdd([...curriculumAdd]);
     setIsSubmittingConfig(false);
     setOpenConfigModal(true);
   }
 
-  // Check if curriculum list has changed
+  function getCurrentTemplateConfig(): PreassignmentTemplateConfig {
+    return {
+      tertiary_term: selectedTertiaryTerm,
+      shs_term: selectedShsTerm,
+      curricula: curriculumAdd.map((curriculum) => {
+        const availableYears = getCurriculumYearOptions(curriculum).map(
+          (option) => option.value,
+        );
+        const selectedYears =
+          curriculumYearSelections[curriculum.curriculum_id] ?? availableYears;
+
+        return {
+          curriculum_id: curriculum.curriculum_id,
+          curriculum_version: curriculum.curriculum_version,
+          selected_year_levels: availableYears.filter((year) =>
+            selectedYears.includes(year),
+          ),
+        };
+      }),
+    };
+  }
+
+  // Check if template configuration has changed
   const hasChanges = () => {
-    if (curriculumAdd.length !== initialCurriculumAdd.length) return true;
-    const currentIds = new Set(curriculumAdd.map((c) => c.curriculum_id));
-    const initialIds = new Set(
-      initialCurriculumAdd.map((c) => c.curriculum_id),
+    return (
+      JSON.stringify(getCurrentTemplateConfig()) !==
+      JSON.stringify(initialTemplateConfig)
     );
-    if (currentIds.size !== initialIds.size) return true;
-    for (const id of currentIds) {
-      if (!initialIds.has(id)) return true;
-    }
-    return false;
   };
 
   /* MODAL CRUD FUNCTIONS */
@@ -870,16 +1383,18 @@ export default function TeacherPreassignmentManagement({
     if (isSubmittingConfig || !hasChanges()) return;
 
     setIsSubmittingConfig(true);
-    const curriculumIds = curriculumAdd.map((item) => item.curriculum_id);
+    const templateConfig = getCurrentTemplateConfig();
 
     const res = await updateTeacherPreassignmentConfig(
       preassignmentName,
-      curriculumIds,
+      templateConfig,
     );
 
     if (res.success) {
       triggerToast("Pre-assignment config updated successfully!", "success");
-      setInitialCurriculumAdd([...curriculumAdd]);
+      setInitialTemplateConfig(templateConfig);
+      setHasConfiguredTerms(true);
+      setInitialHasConfiguredTerms(true);
       setOpenConfigModal(false);
       void loadData();
     } else {
@@ -901,7 +1416,6 @@ export default function TeacherPreassignmentManagement({
       preassignmentName,
       selectedTeacherID,
       selectedSubjectToAssign.subject_id,
-      mergeLecLab,
     );
 
     if (res.success) {
@@ -911,6 +1425,7 @@ export default function TeacherPreassignmentManagement({
       setOpenNoAQAssignedWarningModal(false);
       closeAddModal();
       void loadData();
+      void loadUnassignedSubjects();
       void loadTeacherData(selectedTeacherID, selectedTeacherName);
     } else {
       triggerToast(
@@ -1014,6 +1529,7 @@ export default function TeacherPreassignmentManagement({
       setOpenDeleteModal(false);
       setSubjectToDelete(null);
       void loadData();
+      void loadUnassignedSubjects();
       void loadTeacherData(selectedTeacherID, selectedTeacherName);
     } else {
       triggerToast(res.error || "Failed to remove pre-assignment.", "error");
@@ -1040,21 +1556,6 @@ export default function TeacherPreassignmentManagement({
     }
   };
 
-  // Helper to determine if a curriculum belongs to Senior High School / Strand
-  const isShsCurriculum = (curriculum: CurriculumRecord): boolean => {
-    if (!curriculum?.curriculum_version) return false;
-
-    const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
-
-    // Find if any non-tertiary (SHS/strand) program code exists inside the curriculum version string
-    return programs.some((p) => {
-      const isNonTertiary = p.year_level?.toLowerCase() !== "tertiary";
-      const progCode = p.program_code?.trim().toUpperCase();
-
-      return isNonTertiary && progCode && versionUpper.includes(progCode);
-    });
-  };
-
   // Helper to count how many curricula are assigned to a program
   const programCurriculumCount = (programCode: string): number => {
     const codeUpper = programCode.trim().toUpperCase();
@@ -1072,6 +1573,51 @@ export default function TeacherPreassignmentManagement({
       const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
       return versionUpper.includes(codeUpper);
     });
+  };
+
+  const filteredUnassignedSubjects = unassignedSubjects.filter((subject) => {
+    const search = unassignedSubjectsSearch.trim().toLowerCase();
+    return (
+      !search ||
+      `${subject.course_code} ${subject.course_name} ${subject.curriculum || ""}`
+        .toLowerCase()
+        .includes(search)
+    );
+  });
+
+  const groupedUnassignedSubjects = Array.from(
+    filteredUnassignedSubjects.reduce(
+      (groups, subject) => {
+        const curriculum = subject.curriculum || "Other curriculum";
+        const term = subject.year_term || "Term not specified";
+        let group = groups.get(curriculum);
+
+        if (!group) {
+          group = { curriculum, terms: new Map<string, SubjectRecord[]>() };
+          groups.set(curriculum, group);
+        }
+
+        const subjects = group.terms.get(term) || [];
+        subjects.push(subject);
+        group.terms.set(term, subjects);
+        return groups;
+      },
+      new Map<
+        string,
+        { curriculum: string; terms: Map<string, SubjectRecord[]> }
+      >(),
+    ).values(),
+  );
+
+  const handleSelectUnassignedSubject = (subject: SubjectRecord) => {
+    if (!selectedTeacherID) {
+      triggerToast("Select a teacher before assigning a subject.", "warning");
+      return;
+    }
+
+    setSelectedSubjectToAssign(subject);
+    setSubjectSearchQuery("");
+    setOpenAddModal(true);
   };
 
   return (
@@ -1123,269 +1669,379 @@ export default function TeacherPreassignmentManagement({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className={"sm:hidden"}>
-            <DisplayWarning count={unassignedCount} dm={isDarkMode} />
-          </div>
+        <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(18rem,0.85fr)_minmax(0,2fr)]">
+          <section className="min-w-0 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-gray-900 dark:text-white">
+                  Unassigned Subjects
+                </h2>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {selectedTeacherID
+                    ? `Choose a subject to assign to ${selectedTeacherName}.`
+                    : "Select a teacher from the table to assign a subject."}
+                </p>
+              </div>
+              <Badge color="warning">{unassignedSubjects.length}</Badge>
+            </div>
 
-          {/* Search Input */}
-          <div className="w-full sm:w-64">
             <TextInput
-              id="search-teachers"
-              type="text"
-              placeholder="Search teachers..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              id="unassigned-subject-search"
               icon={HiSearch}
+              placeholder="Search subjects..."
+              value={unassignedSubjectsSearch}
+              onChange={(event) =>
+                setUnassignedSubjectsSearch(event.target.value)
+              }
             />
-          </div>
 
-          {/* Status Filter */}
-          <div className="w-full sm:w-48">
-            <Select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-            >
-              <option value="All Active & On Leave">
-                All Active & On Leave
-              </option>
-              <option value="Active">Active</option>
-              <option value="On Leave">On Leave</option>
-              <option value="Inactive">Inactive</option>
-            </Select>
-          </div>
-
-          {/* Department Filter */}
-          <div className="w-full sm:w-48">
-            <Select
-              value={departmentFilter}
-              onChange={(e) => {
-                setDepartmentFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-            >
-              <option value="All Departments">All Departments</option>
-              {allDepartments.map((dept) => (
-                <option key={dept} value={dept}>
-                  {dept}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className={"hidden sm:block"}>
-            <DisplayWarning count={unassignedCount} dm={isDarkMode} />
-          </div>
-        </div>
-
-        {/* Table Section */}
-        <div className="overflow-x-auto rounded-lg border border-gray-200 shadow-sm dark:border-gray-700">
-          <Table hoverable>
-            <TableHead>
-              <TableRow>
-                <TableHeadCell
-                  className="cursor-pointer text-blue-500 select-none"
-                  onClick={() => handleSorting("surname")}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Teacher Name</span>
-                    {sortBy === "surname" &&
-                      (sortDir === "ASC" ? (
-                        <FaSortUp className="h-4 w-4" />
-                      ) : (
-                        <FaSortDown className="h-4 w-4" />
-                      ))}
-                  </div>
-                </TableHeadCell>
-                <TableHeadCell
-                  className="cursor-pointer text-blue-500 select-none"
-                  onClick={() => handleSorting("teacher_code")}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Teacher Code</span>
-                    {sortBy === "teacher_code" &&
-                      (sortDir === "ASC" ? (
-                        <FaSortUp className="h-4 w-4" />
-                      ) : (
-                        <FaSortDown className="h-4 w-4" />
-                      ))}
-                  </div>
-                </TableHeadCell>
-                <TableHeadCell
-                  className="cursor-pointer text-blue-500 select-none"
-                  onClick={() => handleSorting("department")}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Department</span>
-                    {sortBy === "department" &&
-                      (sortDir === "ASC" ? (
-                        <FaSortUp className="h-4 w-4" />
-                      ) : (
-                        <FaSortDown className="h-4 w-4" />
-                      ))}
-                  </div>
-                </TableHeadCell>
-                <TableHeadCell>Employment</TableHeadCell>
-                <TableHeadCell>Status</TableHeadCell>
-                <TableHeadCell
-                  className="cursor-pointer text-blue-500 select-none"
-                  onClick={() => handleSorting("subjects_count")}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Subjects Assigned</span>
-                    {sortBy === "subjects_count" &&
-                      (sortDir === "ASC" ? (
-                        <FaSortUp className="h-4 w-4" />
-                      ) : (
-                        <FaSortDown className="h-4 w-4" />
-                      ))}
-                  </div>
-                </TableHeadCell>
-                <TableHeadCell
-                  className="cursor-pointer text-blue-500 select-none"
-                  onClick={() => handleSorting("total_load")}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Total Load</span>
-                    {sortBy === "total_load" &&
-                      (sortDir === "ASC" ? (
-                        <FaSortUp className="h-4 w-4" />
-                      ) : (
-                        <FaSortDown className="h-4 w-4" />
-                      ))}
-                  </div>
-                </TableHeadCell>
-              </TableRow>
-            </TableHead>
-
-            <TableBody className="divide-y">
-              {isLoading ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      <Spinner size="sm" />
-                      <span className="text-sm text-gray-500 dark:text-gray-400">
-                        Fetching Teachers Summary...
-                      </span>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ) : teachers.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={7}
-                    className="py-8 text-center text-sm text-gray-500 dark:text-gray-400"
-                  >
-                    {searchTerm ||
-                    departmentFilter !== "All Departments" ||
-                    statusFilter !== "All Active & On Leave"
-                      ? `No matching teachers found for the current filters.`
-                      : "No teacher records found."}
-                  </TableCell>
-                </TableRow>
+            <div className="max-h-[calc(100vh-22rem)] min-h-48 overflow-auto rounded-lg border border-gray-200 p-2 shadow-sm scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent dark:border-gray-700">
+              {isLoadingUnassignedSubjects ? (
+                <div className="flex items-center justify-center gap-2 py-8 text-sm text-gray-500 dark:text-gray-400">
+                  <Spinner size="sm" />
+                  <span>Loading unassigned subjects...</span>
+                </div>
+              ) : unassignedSubjectsError ? (
+                <div className="py-8 text-center text-sm text-red-600 dark:text-red-400">
+                  {unassignedSubjectsError}
+                </div>
+              ) : curriculumAdd.length === 0 ? (
+                <div className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                  Add curriculum constraints to view available subjects.
+                </div>
+              ) : filteredUnassignedSubjects.length === 0 ? (
+                <div className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                  {unassignedSubjects.length === 0
+                    ? "All subjects in these curricula are assigned."
+                    : "No subjects match your search."}
+                </div>
               ) : (
-                teachers.map((item, index) => {
-                  const { prepLimit, facultyLoadLimit } = getLimitsForTeacher(
-                    item.employment_type,
-                  );
-                  const teacherFullName =
-                    item.full_name || `${item.surname}, ${item.f_name}`;
+                <Accordion collapseAll className="space-y-2 border-none">
+                  {groupedUnassignedSubjects.map((group) => {
+                    const subjectCount = Array.from(
+                      group.terms.values(),
+                    ).reduce((count, subjects) => count + subjects.length, 0);
 
-                  return (
-                    <TableRow
-                      key={`teacher-${item.teacher_id || index}`}
-                      className="cursor-pointer bg-white dark:border-gray-700 dark:bg-gray-800"
-                      onClick={() => {
-                        void loadTeacherData(item.teacher_id, teacherFullName);
-                        void fetchSelectedTeacherAQ(item.pscs_id);
-                        void fetchTeacherFcce(item.pscs_id);
-                      }}
+                    return (
+                      <AccordionPanel key={group.curriculum}>
+                        <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                          <div className="flex w-full items-center justify-between gap-2 pr-2">
+                            <span className="truncate">{group.curriculum}</span>
+                            <Badge color="purple" size="xs">
+                              {subjectCount}
+                            </Badge>
+                          </div>
+                        </AccordionTitle>
+                        <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                          <Accordion collapseAll className="space-y-2 border-none">
+                            {Array.from(group.terms.entries()).map(
+                              ([term, subjects]) => (
+                                <AccordionPanel key={term}>
+                                  <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                                    <div className="flex w-full items-center justify-between gap-2 pr-2">
+                                      <span>{term}</span>
+                                      <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                                        {subjects.length} subject
+                                        {subjects.length === 1 ? "" : "s"}
+                                      </span>
+                                    </div>
+                                  </AccordionTitle>
+                                  <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                                    <div className="space-y-1.5">
+                                      {subjects.map((subject) => (
+                                        <div
+                                          key={subject.subject_id}
+                                          className="rounded border border-gray-200 bg-gray-50/60 p-2 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-200"
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                              <div className="font-bold text-cyan-700 dark:text-cyan-400">
+                                                {subject.course_code}
+                                              </div>
+                                              <div className="text-[11px]">
+                                                {subject.course_name}
+                                              </div>
+                                              <div className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
+                                                {subject.lecture_units} Lec / {subject.lab_units} Lab
+                                              </div>
+                                            </div>
+                                            <Button
+                                              color="purple"
+                                              size="xs"
+                                              disabled={!selectedTeacherID}
+                                              onClick={() =>
+                                                handleSelectUnassignedSubject(
+                                                  subject,
+                                                )
+                                              }
+                                            >
+                                              <HiUserAdd className="mr-1 h-4 w-4" />
+                                              Assign
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </AccordionContent>
+                                </AccordionPanel>
+                              ),
+                            )}
+                          </Accordion>
+                        </AccordionContent>
+                      </AccordionPanel>
+                    );
+                  })}
+                </Accordion>
+              )}
+            </div>
+          </section>
+
+          <div className="min-w-0 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className={"sm:hidden"}>
+                <DisplayWarning count={unassignedCount} dm={isDarkMode} />
+              </div>
+
+              {/* Search Input */}
+              <div className="w-full sm:w-64">
+                <TextInput
+                  id="search-teachers"
+                  type="text"
+                  placeholder="Search teachers..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  icon={HiSearch}
+                />
+              </div>
+
+              {/* Department Filter */}
+              <div className="w-full sm:w-48">
+                <Select
+                  value={departmentFilter}
+                  onChange={(e) => {
+                    setDepartmentFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                >
+                  <option value="All Departments">All Departments</option>
+                  {allDepartments.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className={"hidden sm:block"}>
+                <DisplayWarning count={unassignedCount} dm={isDarkMode} />
+              </div>
+            </div>
+
+            {/* Table Section */}
+            <div className="overflow-x-auto rounded-lg border border-gray-200 shadow-sm dark:border-gray-700">
+              <Table hoverable>
+                <TableHead>
+                  <TableRow>
+                    <TableHeadCell
+                      className="cursor-pointer text-blue-500 select-none"
+                      onClick={() => handleSorting("surname")}
                     >
-                      <TableCell className="font-medium text-gray-900 dark:text-white">
-                        <div className="flex flex-col">
-                          <span>{teacherFullName}</span>
-                          <span className="text-xs text-gray-500">
-                            {item.email}
+                      <div className="flex items-center gap-1">
+                        <span>Teacher Name</span>
+                        {sortBy === "surname" &&
+                          (sortDir === "ASC" ? (
+                            <FaSortUp className="h-4 w-4" />
+                          ) : (
+                            <FaSortDown className="h-4 w-4" />
+                          ))}
+                      </div>
+                    </TableHeadCell>
+                    <TableHeadCell
+                      className="cursor-pointer text-blue-500 select-none"
+                      onClick={() => handleSorting("teacher_code")}
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Teacher Code</span>
+                        {sortBy === "teacher_code" &&
+                          (sortDir === "ASC" ? (
+                            <FaSortUp className="h-4 w-4" />
+                          ) : (
+                            <FaSortDown className="h-4 w-4" />
+                          ))}
+                      </div>
+                    </TableHeadCell>
+                    <TableHeadCell
+                      className="cursor-pointer text-blue-500 select-none"
+                      onClick={() => handleSorting("department")}
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Department</span>
+                        {sortBy === "department" &&
+                          (sortDir === "ASC" ? (
+                            <FaSortUp className="h-4 w-4" />
+                          ) : (
+                            <FaSortDown className="h-4 w-4" />
+                          ))}
+                      </div>
+                    </TableHeadCell>
+                    <TableHeadCell
+                      className="cursor-pointer text-blue-500 select-none"
+                      onClick={() => handleSorting("subjects_count")}
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Subjects Assigned</span>
+                        {sortBy === "subjects_count" &&
+                          (sortDir === "ASC" ? (
+                            <FaSortUp className="h-4 w-4" />
+                          ) : (
+                            <FaSortDown className="h-4 w-4" />
+                          ))}
+                      </div>
+                    </TableHeadCell>
+                    <TableHeadCell
+                      className="cursor-pointer text-blue-500 select-none"
+                      onClick={() => handleSorting("total_load")}
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Total Load</span>
+                        {sortBy === "total_load" &&
+                          (sortDir === "ASC" ? (
+                            <FaSortUp className="h-4 w-4" />
+                          ) : (
+                            <FaSortDown className="h-4 w-4" />
+                          ))}
+                      </div>
+                    </TableHeadCell>
+                  </TableRow>
+                </TableHead>
+
+                <TableBody className="divide-y">
+                  {isLoading ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-8 text-center">
+                        <div className="flex items-center justify-center gap-2">
+                          <Spinner size="sm" />
+                          <span className="text-sm text-gray-500 dark:text-gray-400">
+                            Fetching Teachers Summary...
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="text-gray-700 dark:text-gray-300">
-                        {item.teacher_code}
-                      </TableCell>
-                      <TableCell className="text-gray-700 dark:text-gray-300">
-                        {item.department}
-                      </TableCell>
-                      <TableCell className="text-gray-700 dark:text-gray-300">
-                        {item.employment_type}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                            item.status === "Active"
-                              ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300"
-                              : "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-                      </TableCell>
+                    </TableRow>
+                  ) : teachers.length === 0 ? (
+                    <TableRow>
                       <TableCell
-                        className={`font-semibold ${
-                          parseFloat(
-                            Number(item.subjects_count || 0).toFixed(2),
-                          ) > parseFloat(Number(prepLimit || 0).toFixed(2))
-                            ? "text-red-500"
-                            : parseFloat(
-                                  Number(item.subjects_count || 0).toFixed(2),
-                                ) <
-                                parseFloat(Number(prepLimit || 0).toFixed(2))
-                              ? "text-green-500"
-                              : "text-yellow-500 dark:text-yellow-300"
-                        }`}
+                        colSpan={5}
+                        className="py-8 text-center text-sm text-gray-500 dark:text-gray-400"
                       >
-                        {parseFloat(
-                          Number(item.subjects_count || 0).toFixed(2),
-                        )}{" "}
-                        / {parseFloat(Number(prepLimit || 0).toFixed(2))}
-                      </TableCell>
-                      <TableCell
-                        className={`font-semibold ${
-                          parseFloat(Number(item.total_load || 0).toFixed(2)) >
-                          parseFloat(Number(facultyLoadLimit || 0).toFixed(2))
-                            ? "text-red-500"
-                            : parseFloat(
-                                  Number(item.total_load || 0).toFixed(2),
-                                ) <
-                                parseFloat(
-                                  Number(facultyLoadLimit || 0).toFixed(2),
-                                )
-                              ? "text-green-500"
-                              : "text-yellow-500 dark:text-yellow-300"
-                        }`}
-                      >
-                        {parseFloat(Number(item.total_load || 0).toFixed(2))} /{" "}
-                        {parseFloat(Number(facultyLoadLimit || 0).toFixed(2))}
+                        {searchTerm ||
+                        departmentFilter !== "All Departments"
+                          ? `No matching teachers found for the current filters.`
+                          : "No teacher records found."}
                       </TableCell>
                     </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                  ) : (
+                    teachers.map((item, index) => {
+                      const { prepLimit, facultyLoadLimit } =
+                        getLimitsForTeacher(item.employment_type);
+                      const teacherFullName =
+                        item.full_name || `${item.surname}, ${item.f_name}`;
 
-        {/* Pagination Footer */}
-        {!isLoading && (
-          <TablePaginationFooter
-            currentPage={currentPage || 1}
-            pageSize={maxRow}
-            totalCount={totalCount}
-            onPageChange={(p) => setCurrentPage(p)}
-          />
-        )}
+                      return (
+                        <TableRow
+                          key={`teacher-${item.teacher_id || index}`}
+                          className="cursor-pointer bg-white dark:border-gray-700 dark:bg-gray-800"
+                          onClick={() => {
+                            void loadTeacherData(
+                              item.teacher_id,
+                              teacherFullName,
+                            );
+                            void fetchSelectedTeacherAQ(item.pscs_id);
+                            void fetchTeacherFcce(item.pscs_id);
+                          }}
+                        >
+                          <TableCell className="font-medium text-gray-900 dark:text-white">
+                            <div className="flex flex-col">
+                              <span>{teacherFullName}</span>
+                              <span className="text-xs text-gray-500">
+                                {item.email}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-gray-700 dark:text-gray-300">
+                            {item.teacher_code}
+                          </TableCell>
+                          <TableCell className="text-gray-700 dark:text-gray-300">
+                            {item.department}
+                          </TableCell>
+                          <TableCell
+                            className={`font-semibold ${
+                              parseFloat(
+                                Number(item.subjects_count || 0).toFixed(2),
+                              ) > parseFloat(Number(prepLimit || 0).toFixed(2))
+                                ? "text-red-500"
+                                : parseFloat(
+                                      Number(item.subjects_count || 0).toFixed(
+                                        2,
+                                      ),
+                                    ) <
+                                    parseFloat(
+                                      Number(prepLimit || 0).toFixed(2),
+                                    )
+                                  ? "text-green-500"
+                                  : "text-yellow-500 dark:text-yellow-300"
+                            }`}
+                          >
+                            {parseFloat(
+                              Number(item.subjects_count || 0).toFixed(2),
+                            )}{" "}
+                            / {parseFloat(Number(prepLimit || 0).toFixed(2))}
+                          </TableCell>
+                          <TableCell
+                            className={`font-semibold ${
+                              parseFloat(
+                                Number(item.total_load || 0).toFixed(2),
+                              ) >
+                              parseFloat(
+                                Number(facultyLoadLimit || 0).toFixed(2),
+                              )
+                                ? "text-red-500"
+                                : parseFloat(
+                                      Number(item.total_load || 0).toFixed(2),
+                                    ) <
+                                    parseFloat(
+                                      Number(facultyLoadLimit || 0).toFixed(2),
+                                    )
+                                  ? "text-green-500"
+                                  : "text-yellow-500 dark:text-yellow-300"
+                            }`}
+                          >
+                            {parseFloat(
+                              Number(item.total_load || 0).toFixed(2),
+                            )}{" "}
+                            /{" "}
+                            {parseFloat(
+                              Number(facultyLoadLimit || 0).toFixed(2),
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Pagination Footer */}
+            {!isLoading && (
+              <TablePaginationFooter
+                currentPage={currentPage || 1}
+                pageSize={maxRow}
+                totalCount={totalCount}
+                onPageChange={(p) => setCurrentPage(p)}
+              />
+            )}
+          </div>
+        </div>
 
         {/* Toast Notification */}
         {showToast && (
@@ -1653,14 +2309,6 @@ export default function TeacherPreassignmentManagement({
                       current student enrollment records.
                     </div>
 
-                    <Button
-                      className={"w-full font-semibold"}
-                      onClick={() => setOpenAddModal(true)}
-                    >
-                      <HiPlus className={"mr-2"} />
-                      Subject
-                    </Button>
-
                     {teacherPreassignments.length === 0 ? (
                       <p className="pt-2 text-sm text-gray-500 dark:text-gray-400">
                         No pre-assignments found for this teacher.
@@ -1742,15 +2390,50 @@ export default function TeacherPreassignmentManagement({
       </div>
 
       {/* CONFIG MODAL */}
-      <Modal show={openConfigModal}>
+      <Modal show={openConfigModal} onClose={closeConfigModal}>
         <ModalHeader>
-          <div>Set Subject Constraints</div>
+          <div>Set Curriculum Constraints</div>
           <span className={"text-sm text-gray-500 dark:text-gray-300"}>
             Only Added Curricula are will be shown if there are any added into
             this list
           </span>
         </ModalHeader>
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] space-y-4 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="preassignment-tertiary-term">
+                Tertiary Term / Semester
+              </Label>
+              <Select
+                id="preassignment-tertiary-term"
+                value={selectedTertiaryTerm}
+                onChange={(event) => {
+                  setSelectedTertiaryTerm(event.target.value);
+                  setHasConfiguredTerms(true);
+                }}
+              >
+                <option value="Semester 1">Semester 1</option>
+                <option value="Semester 2">Semester 2</option>
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="preassignment-shs-term">SHS Term</Label>
+              <Select
+                id="preassignment-shs-term"
+                value={selectedShsTerm}
+                onChange={(event) => {
+                  setSelectedShsTerm(event.target.value);
+                  setHasConfiguredTerms(true);
+                }}
+              >
+                <option value="Term 1">Term 1</option>
+                <option value="Term 2">Term 2</option>
+                <option value="Term 3">Term 3</option>
+                <option value="Term 4">Term 4</option>
+              </Select>
+            </div>
+          </div>
+
           <div className="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
             <h3 className="mb-1 text-sm font-bold text-gray-900 dark:text-white">
               Subject Constraints (Curricula)
@@ -1767,7 +2450,7 @@ export default function TeacherPreassignmentManagement({
 
             <div className="flex items-stretch">
               {/* Left side - Main content area */}
-              <div className="flex-1 rounded-l-lg border-t border-l border-b border-gray-500 dark:border-gray-300 p-4">
+              <div className="min-w-0 flex-1 rounded-l-lg border-t border-b border-l border-gray-500 p-4 dark:border-gray-300">
                 {/* Total count */}
                 <div className="flex items-center gap-2 pb-2">
                   <span className="text-xs font-bold dark:text-white">
@@ -1787,25 +2470,27 @@ export default function TeacherPreassignmentManagement({
                     onChange={(e) => setCurriculaSearch(e.target.value)}
                   />
                   {curriculaSearch.length >= 2 && (
-                    <div className="absolute z-10 mt-1 w-full max-h-24 overflow-y-auto rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                    <div className="absolute z-10 mt-1 max-h-24 w-full scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto rounded border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
                       {curricula.filter(
                         (item) =>
                           !curriculumAdd.some(
-                            (added) => added.curriculum_id === item.curriculum_id,
+                            (added) =>
+                              added.curriculum_id === item.curriculum_id,
                           ),
                       ).length > 0 ? (
                         curricula
                           .filter(
                             (item) =>
                               !curriculumAdd.some(
-                                (added) => added.curriculum_id === item.curriculum_id,
+                                (added) =>
+                                  added.curriculum_id === item.curriculum_id,
                               ),
                           )
                           .map((item) => (
                             <div
                               key={item.curriculum_id}
                               onClick={() => handleAddCurriculum(item)}
-                              className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                              className="cursor-pointer bg-black/5 p-2 py-1 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
                             >
                               {item.curriculum_version}
                             </div>
@@ -1831,63 +2516,125 @@ export default function TeacherPreassignmentManagement({
                       )}
                     </div>
                     <div className="min-h-[100px] rounded p-2">
-                      {(() => {
-                        const filteredCurricula = getCurriculaForProgram(
-                          selectedCurriculumFilter,
-                        );
-                        return filteredCurricula.length > 0 ? (
-                          <div className="flex flex-wrap gap-2">
-                            {filteredCurricula.map((item) => (
-                              <Badge
-                                key={item.curriculum_id}
-                                className="items-center"
-                                color={`${isShsCurriculum(item) ? "warning" : "info"}`}
-                              >
-                                <span className="inline-flex items-center gap-1.5">
-                                  {item.curriculum_version}
-                                  <HiX
-                                    className="h-4 w-4 cursor-pointer text-gray-500 hover:text-red-500 dark:text-gray-300 dark:hover:text-red-400"
-                                    onClick={() => {
-                                      setCurriculumAdd((prev) =>
-                                        prev.filter(
-                                          (curriculum) =>
-                                            curriculum.curriculum_id !==
-                                            item.curriculum_id,
-                                        ),
-                                      );
-                                      // If inside a course tab, put the program code back in search
-                                      if (selectedCurriculumFilter !== "ALL") {
-                                        setCurriculaSearch(selectedCurriculumFilter);
-                                      }
-                                    }}
-                                  />
-                                </span>
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="flex h-[80px] items-center justify-center text-xs text-gray-500 italic">
-                            {selectedCurriculumFilter === "ALL"
-                              ? "No curricula added yet. Please search and select at least one."
-                              : `No curricula assigned to ${selectedCurriculumFilter}.`}
-                          </div>
-                        );
-                      })()}
+                      {getCurriculaForProgram(selectedCurriculumFilter).length >
+                      0 ? (
+                        <Accordion
+                          collapseAll
+                          className="space-y-2 border-none"
+                        >
+                          {getCurriculaForProgram(selectedCurriculumFilter).map(
+                            (curriculum) => {
+                              const yearOptions =
+                                getCurriculumYearOptions(curriculum);
+                              const selectedYears =
+                                curriculumYearSelections[
+                                  curriculum.curriculum_id
+                                ] ?? yearOptions.map((option) => option.value);
+
+                              return (
+                                <AccordionPanel key={curriculum.curriculum_id}>
+                                  <AccordionTitle
+                                    className={`h-10 rounded-lg px-3 text-xs font-semibold ${
+                                      isShsCurriculum(curriculum)
+                                        ? "!bg-yellow-500 !text-gray-950 hover:!bg-yellow-400 dark:!bg-yellow-500 dark:!text-gray-950 dark:hover:!bg-yellow-400"
+                                        : "!bg-blue-600 !text-white dark:!bg-blue-600 dark:!text-white"
+                                    }`}
+                                  >
+                                    {curriculum.curriculum_version}
+                                  </AccordionTitle>
+                                  <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                                    <div className="flex flex-col gap-2">
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                                          {isShsCurriculum(curriculum)
+                                            ? "Select grade levels"
+                                            : "Select year levels"}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleRemoveCurriculum(curriculum)
+                                          }
+                                          className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-500 dark:text-gray-300 dark:hover:text-red-400"
+                                          aria-label={`Remove ${curriculum.curriculum_version}`}
+                                        >
+                                          <HiX className="h-4 w-4" />
+                                          Remove
+                                        </button>
+                                      </div>
+                                      {yearOptions.map((option) => (
+                                        <label
+                                          key={option.value}
+                                          htmlFor={`preassignment-curriculum-${curriculum.curriculum_id}-${option.value}`}
+                                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-200"
+                                        >
+                                          <Checkbox
+                                            id={`preassignment-curriculum-${curriculum.curriculum_id}-${option.value}`}
+                                            checked={selectedYears.includes(
+                                              option.value,
+                                            )}
+                                            onChange={(event) => {
+                                              setCurriculumYearSelections(
+                                                (previous) => {
+                                                  const current =
+                                                    previous[
+                                                      curriculum.curriculum_id
+                                                    ] ??
+                                                    yearOptions.map(
+                                                      (year) => year.value,
+                                                    );
+                                                  return {
+                                                    ...previous,
+                                                    [curriculum.curriculum_id]:
+                                                      event.target.checked
+                                                        ? [
+                                                            ...new Set([
+                                                              ...current,
+                                                              option.value,
+                                                            ]),
+                                                          ]
+                                                        : current.filter(
+                                                            (year) =>
+                                                              year !==
+                                                              option.value,
+                                                          ),
+                                                  };
+                                                },
+                                              );
+                                            }}
+                                          />
+                                          <span>{option.label}</span>
+                                        </label>
+                                      ))}
+                                    </div>
+                                  </AccordionContent>
+                                </AccordionPanel>
+                              );
+                            },
+                          )}
+                        </Accordion>
+                      ) : (
+                        <div className="flex h-[80px] items-center justify-center text-xs text-gray-500 italic">
+                          {selectedCurriculumFilter === "ALL"
+                            ? "No curricula added yet. Please search and select at least one."
+                            : `No curricula assigned to ${selectedCurriculumFilter}.`}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Right side - Program/Strand filter tabs */}
-              <div className="shrink-0 w-[15%] min-w-[120px] flex flex-col gap-1.5">
-                <div className="flex-1 max-h-96 overflow-y-auto scrollbar-thumb-gray-400 scrollbar-track-transparent">
+              <div className="flex w-[15%] min-w-[120px] shrink-0 flex-col gap-1.5">
+                <div className="max-h-96 flex-1 scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto">
                   {/* ALL tab */}
                   <button
                     onClick={() => setSelectedCurriculumFilter("ALL")}
                     className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
                       selectedCurriculumFilter === "ALL"
                         ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
-                        : "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                        : "rounded-r-lg border-l border-gray-500 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -1905,18 +2652,18 @@ export default function TeacherPreassignmentManagement({
                         if (allHaveOne)
                           return (
                             <Tooltip content="All courses have their curriculum">
-                              <HiCheck className="h-4 w-4 text-green-400 shrink-0 cursor-help" />
+                              <HiCheck className="h-4 w-4 shrink-0 cursor-help text-green-400" />
                             </Tooltip>
                           );
                         if (allHaveNone)
                           return (
                             <Tooltip content="No courses have their curriculum">
-                              <HiX className="h-4 w-4 text-red-400 shrink-0 cursor-help" />
+                              <HiX className="h-4 w-4 shrink-0 cursor-help text-red-400" />
                             </Tooltip>
                           );
                         return (
                           <Tooltip content="Some courses are missing or have extra curriculum">
-                            <HiExclamation className="h-4 w-4 text-yellow-400 shrink-0 cursor-help" />
+                            <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
                           </Tooltip>
                         );
                       })()}
@@ -1930,7 +2677,8 @@ export default function TeacherPreassignmentManagement({
                     );
                     const isSelected =
                       selectedCurriculumFilter === item.program_code;
-                    const isTertiary = item.year_level?.toLowerCase() === "tertiary";
+                    const isTertiary =
+                      item.year_level?.toLowerCase() === "tertiary";
 
                     return (
                       <button
@@ -1946,20 +2694,20 @@ export default function TeacherPreassignmentManagement({
                           isSelected
                             ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
                             : isTertiary
-                              ? "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-cyan-900 text-cyan-300 hover:bg-cyan-800 dark:bg-cyan-950 dark:text-cyan-400 dark:hover:bg-cyan-900"
-                              : "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-yellow-900 text-yellow-300 hover:bg-yellow-800 dark:bg-yellow-950 dark:text-yellow-400 dark:hover:bg-yellow-900"
+                              ? "rounded-r-lg border-l border-gray-500 bg-cyan-900 text-cyan-300 hover:bg-cyan-800 dark:border-gray-300 dark:bg-cyan-950 dark:text-cyan-400 dark:hover:bg-cyan-900"
+                              : "rounded-r-lg border-l border-gray-500 bg-yellow-900 text-yellow-300 hover:bg-yellow-800 dark:border-gray-300 dark:bg-yellow-950 dark:text-yellow-400 dark:hover:bg-yellow-900"
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <span className="truncate">{item.program_code}</span>
                           {curriculumCount === 0 ? (
-                            <HiX className="h-4 w-4 text-red-400 shrink-0" />
+                            <HiX className="h-4 w-4 shrink-0 text-red-400" />
                           ) : curriculumCount >= 2 ? (
                             <Tooltip content="has more than one curriculum">
-                              <HiExclamation className="h-4 w-4 text-yellow-400 shrink-0 cursor-help" />
+                              <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
                             </Tooltip>
                           ) : (
-                            <HiCheck className="h-4 w-4 text-green-400 shrink-0" />
+                            <HiCheck className="h-4 w-4 shrink-0 text-green-400" />
                           )}
                         </div>
                       </button>
@@ -2241,27 +2989,6 @@ export default function TeacherPreassignmentManagement({
                       </>
                     )}
                   </div>
-                </div>
-
-                {/* Merge Lec/Lab Checkbox */}
-                <div className="flex items-center gap-2 pt-1">
-                  <Tooltip
-                    content={
-                      "Merges discussion and lab schedules to be held in the laboratory."
-                    }
-                  >
-                    <Checkbox
-                      id="merge-lec-lab"
-                      checked={mergeLecLab}
-                      onChange={(e) => setMergeLecLab(e.target.checked)}
-                    />
-                    <Label
-                      htmlFor="merge-lec-lab"
-                      className="cursor-pointer text-sm font-medium"
-                    >
-                      Merge Lecture and Laboratory Units
-                    </Label>
-                  </Tooltip>
                 </div>
 
                 {/* Projected Load & Subject Indicators inside Add Modal */}

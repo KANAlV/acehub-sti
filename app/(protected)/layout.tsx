@@ -265,11 +265,11 @@ export default function ProtectedLayout({
       <Navbar fluid className={"shrink-0 dark:bg-gray-800"}>
         {/* Mobile Sidebar Toggle */}
         <div className="md:hidden">
-          {mobileCollapsed ? (
+          {collapsed ? (
             <Button
               outline
               color="alternative"
-              onClick={() => setMobileCollapsed(false)}
+              onClick={() => setCollapsed(false)}
               className="cursor-pointer justify-center p-2 text-gray-500 hover:bg-gray-500/20"
             >
               <TbLayoutSidebarLeftExpand className="h-6 w-6 shrink-0" />
@@ -278,7 +278,7 @@ export default function ProtectedLayout({
             <Button
               outline
               color="alternative"
-              onClick={() => setMobileCollapsed(true)}
+              onClick={() => setCollapsed(true)}
               className="cursor-pointer justify-center p-2 text-gray-500 hover:bg-gray-500/20"
             >
               <TbLayoutSidebarLeftCollapse className="h-6 w-6 shrink-0" />
@@ -364,17 +364,17 @@ export default function ProtectedLayout({
         )}
 
         {/* Mobile Backdrop Overlay */}
-        {!mobileCollapsed && (
+        {!collapsed && (
           <div
             className="fixed inset-0 z-20 bg-transparent md:hidden"
-            onClick={() => setMobileCollapsed(true)}
+            onClick={() => setCollapsed(true)}
           />
         )}
 
         <Sidebar
           className={`absolute inset-y-0 left-0 z-30 h-full scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:scrollbar-thumb-gray-600 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col ${
             collapsed ? "md:w-16" : "md:w-64"
-          } ${mobileCollapsed ? "-translate-x-full md:translate-x-0" : "w-64 translate-x-0 shadow-2xl"}`}
+          } ${collapsed ? "-translate-x-full md:translate-x-0" : "w-64 translate-x-0 shadow-2xl"}`}
           aria-label="Sidebar"
         >
           {/* Navigation Items (Stretches to fill remaining vertical space) */}
@@ -404,18 +404,6 @@ export default function ProtectedLayout({
                       <HiUser className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && (
                         <span className="ml-2">Personal Info</span>
-                      )}
-                    </Button>
-
-                    <Button
-                      outline
-                      color="alternative"
-                      onClick={() => redirectPage(`/room_reservation`)}
-                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
-                    >
-                      <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      {!collapsed && (
-                        <span className="ml-2">Room Reservation</span>
                       )}
                     </Button>
 
@@ -529,6 +517,18 @@ export default function ProtectedLayout({
                       <HiClipboardDocument className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && <span className="ml-2">FCCE</span>}
                     </Button>
+
+                    <Button
+                      outline
+                      color="alternative"
+                      onClick={() => redirectPage(`/room_reservation`)}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
+                    >
+                      <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      {!collapsed && (
+                        <span className="ml-2">Room Reservation</span>
+                      )}
+                    </Button>
                   </div>
                 ) : (
                   /** Collapsed **/
@@ -552,17 +552,6 @@ export default function ProtectedLayout({
                         className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/user") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.personal_schedule ? "" : "hidden"}`}
                       >
                         <HiUser className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      </Button>
-                    </Tooltip>
-
-                    <Tooltip content={"Room Reservation"} placement={"right"}>
-                      <Button
-                        outline
-                        color="alternative"
-                        onClick={() => redirectPage(`/room_reservation`)}
-                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
-                      >
-                        <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>
                     </Tooltip>
 
@@ -685,6 +674,17 @@ export default function ProtectedLayout({
                         className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/fcce") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.fcce ? "" : "hidden"}`}
                       >
                         <HiClipboardDocument className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+
+                    <Tooltip content={"Room Reservation"} placement={"right"}>
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage(`/room_reservation`)}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
+                      >
+                        <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>
                     </Tooltip>
                   </div>

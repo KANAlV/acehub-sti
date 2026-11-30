@@ -9,6 +9,7 @@ import {
   FaAddressBook,
   FaBarsStaggered,
   FaBuilding,
+  FaDatabase,
   FaUserSlash,
 } from "react-icons/fa6";
 import { useMsal } from "@azure/msal-react";
@@ -24,6 +25,7 @@ import RolesManagement from "@/components/configurations/Roles";
 import UsersManagementPage from "@/components/configurations/Users";
 import BlacklistManagement from "@/components/configurations/Blacklist";
 import DepartmentManagement from "@/components/configurations/Departments"; // Import your new component
+import DatabaseFunctions from "@/components/configurations/DatabaseFunctions";
 
 interface UserPermissions {
   booking: boolean;
@@ -62,8 +64,11 @@ export default function Configuration() {
 
   /** --- Fetch Roles --- **/
   const [permissions, setPermissions] = useState<UserPermissions | null>(null);
+  const [userRoleName, setUserRoleName] = useState("");
   useEffect(() => {
     async function fetchPermissions() {
+      setUserRoleName("");
+
       if (!username) {
         setPageLoading(false);
         return;
@@ -72,6 +77,9 @@ export default function Configuration() {
       const result = await fetchUserRole(username);
 
       if (result.success && result.data) {
+        setUserRoleName(
+          typeof result.data.role_name === "string" ? result.data.role_name : "",
+        );
         setPermissions({
           booking: Boolean(result.data.booking),
           personal_schedule: Boolean(result.data.personal_schedule),
@@ -88,6 +96,7 @@ export default function Configuration() {
           superuser: Boolean(result.data.superuser),
         });
       } else {
+        setUserRoleName("");
         console.error("Failed to fetch permissions:", result.error);
         setToastMessage(result?.error ?? "An unexpected error occurred");
         setShowToast(true);
@@ -104,6 +113,8 @@ export default function Configuration() {
     setToastMessage("");
   }
 
+  const isSuperAdmin = userRoleName.trim().toLowerCase() === "superadmin";
+
   // Define tab keys dynamically based on active permissions
   const availableMainTabs: string[] = [];
 
@@ -118,6 +129,9 @@ export default function Configuration() {
   }
   if (permissions?.superuser) {
     availableMainTabs.push("user-management", "logs");
+  }
+  if (isSuperAdmin) {
+    availableMainTabs.push("database-functions");
   }
 
   useEffect(() => {
@@ -284,6 +298,16 @@ export default function Configuration() {
               icon={HiClipboardDocumentList}
             >
               {activeTabKey === "logs" && <AuditLogs />}
+            </TabItem>
+          )}
+
+          {isSuperAdmin && (
+            <TabItem
+              active={activeTabKey === "database-functions"}
+              title="Database Functions"
+              icon={FaDatabase}
+            >
+              {activeTabKey === "database-functions" && <DatabaseFunctions />}
             </TabItem>
           )}
         </Tabs>

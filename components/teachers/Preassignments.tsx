@@ -16,6 +16,13 @@ import {
   TableCell,
   Button,
   TextInput,
+  Label,
+  Select,
+  Checkbox,
+  Accordion,
+  AccordionPanel,
+  AccordionTitle,
+  AccordionContent,
   Modal,
   ModalHeader,
   ModalBody,
@@ -37,9 +44,15 @@ import {
   fetchPreassignmentTemplates,
   fetchPreassignmentTemplatesCount,
   createPreassignmentTemplate,
+  fetchCurricula,
+  fetchPrograms,
+  CurriculumRecord,
+  ProgramRecord,
+  PreassignmentTemplateConfig,
   PreassignmentTemplateRecord,
 } from "@/app/actions/system";
 import { HiChevronRight } from "react-icons/hi2";
+import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage";
 
 export default function PreassignmentTemplatesManagement() {
   const router = useRouter();
@@ -66,6 +79,23 @@ export default function PreassignmentTemplatesManagement() {
   // --- Modal States ---
   const [openCreateModal, setOpenCreateModal] = useState<boolean>(false);
   const [newTemplateNameInput, setNewTemplateNameInput] = useState<string>("");
+  const [selectedTertiaryTerm, setSelectedTertiaryTerm] =
+    useState<string>("Semester 1");
+  const [selectedShsTerm, setSelectedShsTerm] = useState<string>("Term 1");
+  const [curriculaSearch, setCurriculaSearch] = useState<string>("");
+  const [curricula, setCurricula] = useState<CurriculumRecord[]>([]);
+  const [selectedCurricula, setSelectedCurricula] = useState<CurriculumRecord[]>(
+    [],
+  );
+  const [curriculumYearSelections, setCurriculumYearSelections] = useState<
+    Record<string, string[]>
+  >({});
+  const [programs, setPrograms] = useState<ProgramRecord[]>([]);
+  const [recommendedConstraints, setRecommendedConstraints] = useState(0);
+  const [selectedCurriculumFilter, setSelectedCurriculumFilter] =
+    useState("ALL");
+  const [isCurriculaSearching, setIsCurriculaSearching] =
+    useState<boolean>(false);
 
   // --- Toast State & Timer Ref ---
   const [showToast, setShowToast] = useState<boolean>(false);
@@ -136,6 +166,133 @@ export default function PreassignmentTemplatesManagement() {
     return () => clearTimeout(handler);
   }, [searchTerm]);
 
+  useEffect(() => {
+    async function loadPrograms() {
+      const response = await fetchPrograms(
+        null,
+        "all",
+        "program_code",
+        "ASC",
+        0,
+      );
+      if (response.success && response.data) {
+        setPrograms(response.data);
+        setRecommendedConstraints(response.data.length);
+      }
+    }
+
+    void loadPrograms();
+  }, []);
+
+  useEffect(() => {
+    let isCurrentRequest = true;
+
+    async function searchCurricula() {
+      if (curriculaSearch.trim().length < 2) {
+        setCurricula([]);
+        setIsCurriculaSearching(false);
+        return;
+      }
+
+      setIsCurriculaSearching(true);
+      const response = await fetchCurricula(curriculaSearch);
+      if (isCurrentRequest) {
+        setCurricula(response.success ? response.data : []);
+        setIsCurriculaSearching(false);
+      }
+    }
+
+    void searchCurricula();
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [curriculaSearch]);
+
+  const isShsCurriculum = (curriculum: CurriculumRecord): boolean => {
+    const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
+    return programs.some((program) => {
+      const isNonTertiary = program.year_level?.toLowerCase() !== "tertiary";
+      const programCode = program.program_code?.trim().toUpperCase();
+      return isNonTertiary && programCode && versionUpper.includes(programCode);
+    });
+  };
+
+  const getCurriculumYearOptions = (curriculum: CurriculumRecord) =>
+    isShsCurriculum(curriculum)
+      ? [
+          { value: "11", label: "Grade 11" },
+          { value: "12", label: "Grade 12" },
+        ]
+      : [
+          { value: "1", label: "First Year" },
+          { value: "2", label: "Second Year" },
+          { value: "3", label: "Third Year" },
+          { value: "4", label: "Fourth Year" },
+        ];
+
+  const getSelectedCurriculumYears = (curriculum: CurriculumRecord) => {
+    const availableYears = getCurriculumYearOptions(curriculum).map(
+      (option) => option.value,
+    );
+    const selectedYears = curriculumYearSelections[curriculum.curriculum_id];
+    return selectedYears === undefined
+      ? availableYears
+      : selectedYears.filter((year) => availableYears.includes(year));
+  };
+
+  const getCurriculaForProgram = (programCode: string) => {
+    if (programCode === "ALL") return selectedCurricula;
+    const codeUpper = programCode.trim().toUpperCase();
+    return selectedCurricula.filter((curriculum) =>
+      curriculum.curriculum_version.trim().toUpperCase().includes(codeUpper),
+    );
+  };
+
+  const getProgramCurriculumStatus = (program: ProgramRecord) => {
+    const assignedCurricula = getCurriculaForProgram(program.program_code);
+    const expectedYearLevels =
+      program.year_level?.toLowerCase() === "tertiary"
+        ? ["1", "2", "3", "4"]
+        : ["11", "12"];
+    return getCurriculumYearCoverageStatus(
+      expectedYearLevels,
+      assignedCurricula.map(getSelectedCurriculumYears),
+    );
+  };
+
+  const programCurriculumCount = (programCode: string) =>
+    getCurriculaForProgram(programCode).length;
+
+  const handleAddCurriculum = (curriculum: CurriculumRecord) => {
+    setSelectedCurricula((previous) => [...previous, curriculum]);
+    setCurriculumYearSelections((previous) => ({
+      ...previous,
+      [curriculum.curriculum_id]:
+        previous[curriculum.curriculum_id] ||
+        getCurriculumYearOptions(curriculum).map((option) => option.value),
+    }));
+    setCurriculaSearch("");
+    setCurricula([]);
+  };
+
+  const handleRemoveCurriculum = (curriculum: CurriculumRecord) => {
+    setSelectedCurricula((previous) =>
+      previous.filter((item) => item.curriculum_id !== curriculum.curriculum_id),
+    );
+    setCurriculumYearSelections((previous) => {
+      const next = { ...previous };
+      delete next[curriculum.curriculum_id];
+      return next;
+    });
+    if (selectedCurriculumFilter !== "ALL") {
+      setCurriculaSearch(selectedCurriculumFilter);
+    }
+  };
+
+  const hasSelectedCurriculumYear = selectedCurricula.some(
+    (curriculum) => getSelectedCurriculumYears(curriculum).length > 0,
+  );
+
   // Load Table Data and Count
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -183,9 +340,31 @@ export default function PreassignmentTemplatesManagement() {
   };
 
   // --- Create Submission Handler & Redirect ---
+  const resetCreateForm = () => {
+    setNewTemplateNameInput("");
+    setSelectedTertiaryTerm("Semester 1");
+    setSelectedShsTerm("Term 1");
+    setCurriculaSearch("");
+    setCurricula([]);
+    setSelectedCurricula([]);
+    setCurriculumYearSelections({});
+    setSelectedCurriculumFilter("ALL");
+  };
+
   const handleCreateSubmit = async () => {
     const trimmedName = newTemplateNameInput.trim();
-    if (!trimmedName) return;
+    if (!trimmedName || selectedCurricula.length === 0 || !hasSelectedCurriculumYear)
+      return;
+
+    const config: PreassignmentTemplateConfig = {
+      tertiary_term: selectedTertiaryTerm,
+      shs_term: selectedShsTerm,
+      curricula: selectedCurricula.map((curriculum) => ({
+        curriculum_id: curriculum.curriculum_id,
+        curriculum_version: curriculum.curriculum_version,
+        selected_year_levels: getSelectedCurriculumYears(curriculum),
+      })),
+    };
 
     // Check for duplicate template name (case-insensitive)
     const isDuplicate = templates.some(
@@ -204,13 +383,15 @@ export default function PreassignmentTemplatesManagement() {
     }
 
     startTransition(async () => {
-      const res = await createPreassignmentTemplate(trimmedName);
+      const res = await createPreassignmentTemplate(trimmedName, config);
 
       if (res.success) {
         setOpenCreateModal(false);
-        setNewTemplateNameInput("");
-        // Redirect 1 layer deep to /template_name
-        router.push(`/teacher_pre-assignments/${encodeURIComponent(trimmedName)}`);
+        resetCreateForm();
+        // Redirect to the new template workspace
+        router.push(
+          `/teachers/teacher_pre-assignments/${encodeURIComponent(trimmedName)}`,
+        );
       } else {
         triggerToast(
           res.error || "Failed to create pre-assignment template.",
@@ -321,7 +502,7 @@ export default function PreassignmentTemplatesManagement() {
                   key={`template-${index}`}
                   onClick={() =>
                     router.push(
-                      `/teacher_pre-assignments/${encodeURIComponent(item.preassignment_name.trim())}`,
+                      `/teachers/teacher_pre-assignments/${encodeURIComponent(item.preassignment_name.trim())}`,
                     )
                   }
                   className="cursor-pointer bg-white dark:border-gray-700 dark:bg-gray-800"
@@ -364,11 +545,14 @@ export default function PreassignmentTemplatesManagement() {
       {openCreateModal && (
         <Modal
           show={openCreateModal}
-          onClose={() => setOpenCreateModal(false)}
-          size="md"
+          onClose={() => {
+            setOpenCreateModal(false);
+            resetCreateForm();
+          }}
+          size="xl"
         >
           <ModalHeader>Create Pre-assignment Template</ModalHeader>
-          <ModalBody className="space-y-4">
+          <ModalBody className="max-h-[70vh] space-y-4 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
             <div>
               <span className="mb-1 block text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">
                 Template Name
@@ -379,11 +563,356 @@ export default function PreassignmentTemplatesManagement() {
                 onChange={(e) => setNewTemplateNameInput(e.target.value)}
               />
             </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="template-tertiary-term">
+                  Tertiary Term / Semester
+                </Label>
+                <Select
+                  id="template-tertiary-term"
+                  value={selectedTertiaryTerm}
+                  onChange={(event) => setSelectedTertiaryTerm(event.target.value)}
+                >
+                  <option value="Semester 1">Semester 1</option>
+                  <option value="Semester 2">Semester 2</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="template-shs-term">SHS Term</Label>
+                <Select
+                  id="template-shs-term"
+                  value={selectedShsTerm}
+                  onChange={(event) => setSelectedShsTerm(event.target.value)}
+                >
+                  <option value="Term 1">Term 1</option>
+                  <option value="Term 2">Term 2</option>
+                  <option value="Term 3">Term 3</option>
+                  <option value="Term 4">Term 4</option>
+                </Select>
+              </div>
+            </div>
+
+            <section className="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+              <h3 className="mb-1 text-sm font-bold text-gray-900 dark:text-white">
+                Subject Constraints (Curricula) *
+              </h3>
+              <div className="mb-3 text-xs text-gray-600 dark:text-gray-300">
+                <span>Recommended benchmark: </span>
+                <span className="font-bold text-blue-600 dark:text-blue-400">
+                  {recommendedConstraints} total curricula
+                </span>
+                <span className="block text-[11px] text-gray-500">
+                  Based on all active programs and strands.
+                </span>
+              </div>
+
+              <div className="flex items-stretch">
+                <div className="flex-1 rounded-l-lg border-t border-b border-l border-gray-500 p-4 dark:border-gray-300">
+                  <div className="flex items-center gap-2 pb-2">
+                    <span className="text-xs font-bold dark:text-white">
+                      Total Added Curriculum
+                    </span>
+                    <span className="text-xs font-extrabold dark:text-white">
+                      ({selectedCurricula.length})
+                    </span>
+                  </div>
+
+                  <Label htmlFor="template-curriculum-search">
+                    Curriculum Search
+                  </Label>
+                  <div className="relative">
+                    <TextInput
+                      id="template-curriculum-search"
+                      value={curriculaSearch}
+                      placeholder="e.g. BSIT-22-01"
+                      onChange={(event) => setCurriculaSearch(event.target.value)}
+                    />
+                    {(curriculaSearch.length >= 2 || isCurriculaSearching) && (
+                      <div className="absolute z-10 mt-1 max-h-24 w-full overflow-y-auto rounded border border-gray-200 bg-white scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent dark:border-gray-700 dark:bg-gray-800">
+                        {isCurriculaSearching ? (
+                          <div className="flex items-center justify-center gap-2 p-3 text-xs text-gray-500">
+                            <Spinner size="sm" />
+                            <span>Searching curricula...</span>
+                          </div>
+                        ) : curricula.filter(
+                            (curriculum) =>
+                              !selectedCurricula.some(
+                                (selected) =>
+                                  selected.curriculum_id ===
+                                  curriculum.curriculum_id,
+                              ),
+                          ).length > 0 ? (
+                          curricula
+                            .filter(
+                              (curriculum) =>
+                                !selectedCurricula.some(
+                                  (selected) =>
+                                    selected.curriculum_id ===
+                                    curriculum.curriculum_id,
+                                ),
+                            )
+                            .map((curriculum) => (
+                              <button
+                                key={curriculum.curriculum_id}
+                                type="button"
+                                onClick={() => handleAddCurriculum(curriculum)}
+                                className="block w-full cursor-pointer bg-black/5 p-2 text-left text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                              >
+                                {curriculum.curriculum_version}
+                              </button>
+                            ))
+                        ) : (
+                          <div className="p-3 text-center text-xs text-gray-400 italic">
+                            No match found
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-3">
+                    <div className="rounded-lg p-3">
+                      <div className="pb-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                        Selected Curriculum:
+                        {selectedCurriculumFilter !== "ALL" && (
+                          <span className="pl-1 text-gray-400">
+                            (Filtering by {selectedCurriculumFilter})
+                          </span>
+                        )}
+                      </div>
+                      <div className="h-40 overflow-y-auto overscroll-contain rounded p-2 scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                        {(() => {
+                          const filteredCurricula = getCurriculaForProgram(
+                            selectedCurriculumFilter,
+                          );
+                          return filteredCurricula.length > 0 ? (
+                            <Accordion
+                              alwaysOpen
+                              className="flex flex-col gap-3 border-0 divide-y-0"
+                            >
+                              {filteredCurricula.map((curriculum) => {
+                                const yearOptions =
+                                  getCurriculumYearOptions(curriculum);
+                                const selectedYears =
+                                  getSelectedCurriculumYears(curriculum);
+
+                                return (
+                                  <AccordionPanel
+                                    key={curriculum.curriculum_id}
+                                  >
+                                    <AccordionTitle
+                                      className={`h-10 rounded-lg px-3 text-sm font-semibold ${
+                                        isShsCurriculum(curriculum)
+                                          ? "!bg-yellow-500 !text-gray-950 hover:!bg-yellow-400 dark:!bg-yellow-500 dark:!text-gray-950 dark:hover:!bg-yellow-400"
+                                          : "!bg-blue-600 !text-white dark:!bg-blue-600 dark:!text-white"
+                                      }`}
+                                    >
+                                      {curriculum.curriculum_version}
+                                    </AccordionTitle>
+                                    <AccordionContent>
+                                      <div className="space-y-3">
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                                            {isShsCurriculum(curriculum)
+                                              ? "Select grade levels"
+                                              : "Select year levels"}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleRemoveCurriculum(curriculum)
+                                            }
+                                            className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-500 dark:text-gray-300 dark:hover:text-red-400"
+                                            aria-label={`Remove ${curriculum.curriculum_version}`}
+                                          >
+                                            <HiX className="h-4 w-4" />
+                                            Remove
+                                          </button>
+                                        </div>
+                                        <div className="flex flex-col gap-2">
+                                          {yearOptions.map((option) => (
+                                            <label
+                                              key={option.value}
+                                              htmlFor={`template-curriculum-${curriculum.curriculum_id}-${option.value}`}
+                                              className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-200"
+                                            >
+                                              <Checkbox
+                                                id={`template-curriculum-${curriculum.curriculum_id}-${option.value}`}
+                                                checked={selectedYears.includes(
+                                                  option.value,
+                                                )}
+                                                onChange={(event) => {
+                                                  const availableYears =
+                                                    yearOptions.map(
+                                                      (year) => year.value,
+                                                    );
+                                                  setCurriculumYearSelections(
+                                                    (previous) => {
+                                                      const current =
+                                                        previous[
+                                                          curriculum.curriculum_id
+                                                        ] ?? availableYears;
+                                                      return {
+                                                        ...previous,
+                                                        [curriculum.curriculum_id]:
+                                                          event.target.checked
+                                                            ? [
+                                                                ...new Set([
+                                                                  ...current,
+                                                                  option.value,
+                                                                ]),
+                                                              ]
+                                                            : current.filter(
+                                                                (year) =>
+                                                                  year !==
+                                                                  option.value,
+                                                              ),
+                                                      };
+                                                    },
+                                                  );
+                                                }}
+                                              />
+                                              <span>{option.label}</span>
+                                            </label>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    </AccordionContent>
+                                  </AccordionPanel>
+                                );
+                              })}
+                            </Accordion>
+                          ) : (
+                            <div className="flex h-[80px] items-center justify-center text-xs text-gray-500 italic">
+                              {selectedCurriculumFilter === "ALL"
+                                ? "No curricula added yet. Please search and select at least one."
+                                : `No curricula assigned to ${selectedCurriculumFilter}.`}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                      {selectedCurricula.length > 0 &&
+                        !hasSelectedCurriculumYear && (
+                          <p className="px-2 text-xs text-red-500">
+                            Select at least one grade or year level to continue.
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex w-[15%] min-w-[120px] shrink-0 flex-col gap-1.5">
+                  <div className="max-h-96 flex-1 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurriculumFilter("ALL")}
+                      className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                        selectedCurriculumFilter === "ALL"
+                          ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
+                          : "rounded-r-lg border-l border-gray-500 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>ALL</span>
+                        {(() => {
+                          const statuses = programs.map(
+                            getProgramCurriculumStatus,
+                          );
+                          const allComplete =
+                            statuses.length > 0 &&
+                            statuses.every((status) => status === "complete");
+                          const allMissing =
+                            statuses.length > 0 &&
+                            statuses.every((status) => status === "missing");
+                          if (allComplete) {
+                            return (
+                              <Tooltip content="All courses have complete curricula and selected levels">
+                                <HiCheck className="h-4 w-4 shrink-0 cursor-help text-green-400" />
+                              </Tooltip>
+                            );
+                          }
+                          if (allMissing) {
+                            return (
+                              <Tooltip content="No courses have their curriculum">
+                                <HiX className="h-4 w-4 shrink-0 cursor-help text-red-400" />
+                              </Tooltip>
+                            );
+                          }
+                          return (
+                            <Tooltip content="Some courses are missing curricula or need each year level selected exactly once">
+                              <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
+                            </Tooltip>
+                          );
+                        })()}
+                      </div>
+                    </button>
+
+                    {programs.map((program) => {
+                      const curriculumCount = programCurriculumCount(
+                        program.program_code,
+                      );
+                      const status = getProgramCurriculumStatus(program);
+                      const isSelected =
+                        selectedCurriculumFilter === program.program_code;
+                      const isTertiary =
+                        program.year_level?.toLowerCase() === "tertiary";
+
+                      return (
+                        <button
+                          key={program.program_code}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCurriculumFilter(program.program_code);
+                            if (curriculumCount === 0) {
+                              setCurriculaSearch(program.program_code);
+                            }
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                            isSelected
+                              ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
+                              : isTertiary
+                                ? "rounded-r-lg border-l border-gray-500 bg-cyan-900 text-cyan-300 hover:bg-cyan-800 dark:border-gray-300 dark:bg-cyan-950 dark:text-cyan-400 dark:hover:bg-cyan-900"
+                                : "rounded-r-lg border-l border-gray-500 bg-yellow-900 text-yellow-300 hover:bg-yellow-800 dark:border-gray-300 dark:bg-yellow-950 dark:text-yellow-400 dark:hover:bg-yellow-900"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="truncate">
+                              {program.program_code}
+                            </span>
+                            {status === "missing" ? (
+                              <HiX className="h-4 w-4 shrink-0 text-red-400" />
+                            ) : status === "duplicate" ? (
+                              <Tooltip content="Each year level should be selected only once">
+                                <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
+                              </Tooltip>
+                            ) : status === "incomplete" ? (
+                              <Tooltip
+                                content={`Select all ${isTertiary ? 4 : 2} ${isTertiary ? "year levels" : "grade levels"}`}
+                              >
+                                <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
+                              </Tooltip>
+                            ) : (
+                              <HiCheck className="h-4 w-4 shrink-0 text-green-400" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </section>
           </ModalBody>
           <ModalFooter>
             <Button
               onClick={handleCreateSubmit}
-              disabled={!newTemplateNameInput.trim() || isPending}
+              disabled={
+                !newTemplateNameInput.trim() ||
+                selectedCurricula.length === 0 ||
+                !hasSelectedCurriculumYear ||
+                isPending
+              }
             >
               {isPending && <Spinner size="sm" className="mr-2" />}
               Save Template
@@ -392,7 +921,7 @@ export default function PreassignmentTemplatesManagement() {
               color="alternative"
               onClick={() => {
                 setOpenCreateModal(false);
-                setNewTemplateNameInput("");
+                resetCreateForm();
               }}
             >
               Cancel

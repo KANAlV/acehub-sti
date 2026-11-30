@@ -2816,6 +2816,15 @@ export interface PreassignmentTemplateRecord {
   config: Record<string, unknown>;
   date_added: string;
 }
+export interface PreassignmentTemplateConfig {
+  tertiary_term: string;
+  shs_term: string;
+  curricula: {
+    curriculum_id: string;
+    curriculum_version: string;
+    selected_year_levels: string[];
+  }[];
+}
 /* FETCH BY ID */
 export interface CurriculumRecord {
   curriculum_id: string;
@@ -2842,10 +2851,16 @@ export async function getTeachersWithoutPreassignmentCount(
 }
 
 /* CREATE */
-export async function createPreassignmentTemplate(preassignmentName: string) {
+export async function createPreassignmentTemplate(
+  preassignmentName: string,
+  config: PreassignmentTemplateConfig,
+) {
   try {
     await sql`
-      SELECT preassignment_template_create(${preassignmentName});
+      SELECT preassignment_template_create(
+        ${preassignmentName},
+        ${JSON.stringify(config)}::jsonb
+      );
     `;
     await createLog(
       "",
@@ -3074,7 +3089,6 @@ export async function createTeacherPreassignment(
   preassignmentName: string,
   teacherId: string,
   subjectId: string,
-  mergeLecLab: boolean = false,
 ) {
   try {
     await sql`
@@ -3082,14 +3096,14 @@ export async function createTeacherPreassignment(
         ${preassignmentName},
         ${teacherId},
         ${subjectId},
-        ${mergeLecLab}
+        false
       );
     `;
 
     await createLog(
       "",
       "create_teacher_pre-assignment",
-      `pre-assignment_name: ${preassignmentName}, teacher_id: ${teacherId}, subject_id: ${subjectId}, merge_lec_lab: ${mergeLecLab}`,
+      `pre-assignment_name: ${preassignmentName}, teacher_id: ${teacherId}, subject_id: ${subjectId}, merge_lec_lab: false`,
     );
     return { success: true };
   } catch (error) {
@@ -3106,6 +3120,8 @@ export async function createTeacherPreassignment(
 export async function fetchTeacherPreassignments(
   teacherId: string,
   preassignmentName?: string | null,
+  limit: number = 100,
+  offset: number = 0,
 ) {
   try {
     const data = await sql<TeacherPreassignmentRecord[]>`
@@ -3116,8 +3132,8 @@ export async function fetchTeacherPreassignments(
         null,
         'preassignment_id',
         'ASC',
-        100,
-        0
+        ${limit},
+        ${offset}
                     );
     `;
 
@@ -3174,17 +3190,20 @@ export async function updateTeacherPreassignment(
 /* UPDATE CONFIG */
 export async function updateTeacherPreassignmentConfig(
   preassignment_name: string,
-  config: string[],
+  config: PreassignmentTemplateConfig,
 ) {
   try {
     await sql`
-      SELECT preassignment_template_update_config(${preassignment_name}, ${config});
+      SELECT preassignment_template_update_config(
+        ${preassignment_name},
+        ${JSON.stringify(config)}::jsonb
+      );
     `;
 
     await createLog(
       "",
       "update_pre-assignment_constraints",
-      `pre-assignment_name: ${preassignment_name} | constraints: ${config}`,
+      `pre-assignment_name: ${preassignment_name} | constraints: ${JSON.stringify(config)}`,
     );
     return { success: true };
   } catch (error) {

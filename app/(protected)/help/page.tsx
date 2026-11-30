@@ -986,13 +986,13 @@ export default function HelpPage() {
         {
             id: "teacher_pre-assignments",
             title: "Teacher Pre-assignments",
-            route: "/teacher_pre-assignments",
+            route: "/teachers",
             icon: HiClipboardList,
             description:
                 "Create pre-assignment templates to lock specific teachers to subjects and sections before running schedule generation.",
             roles: ["Academic Head"],
             features: [
-                "Template-based pre-assignment management (/teacher_pre-assignments/[template])",
+                "Template-based pre-assignment management (/teachers/teacher_pre-assignments/[template])",
                 "Tracking of pre-assigned units, subject prep counts, and load limits",
                 "Excel template import/export for bulk pre-assignment distribution",
                 "Priority enforcement during schedule generation",
