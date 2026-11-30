@@ -88,7 +88,7 @@ import {
 import { getFriendlyScheduleGenerationError } from "@/utils/scheduleGenerationErrors";
 
 // For Debugging Only (Developer-controlled code flag)
-const testMode = true;
+const testMode = false;
 
 // --- Types matching database statement schema --- //
 export interface ScheduleRecord {

@@ -10,6 +10,7 @@ import {
   ModalBody,
   ModalHeader,
   Select,
+  TextInput,
   Tooltip,
   useThemeMode,
   Dropdown,
@@ -18,6 +19,7 @@ import {
   HiArrowLeft,
   HiExclamationCircle,
   HiOutlineExclamationCircle,
+  HiSearch,
 } from "react-icons/hi";
 import { HiCheck, HiExclamationTriangle } from "react-icons/hi2";
 import {
@@ -36,6 +38,7 @@ import {
   fetchActiveScheduleName,
   fetchReservations,
   ReservationRecord,
+  getTeachersWithAqAndFcce,
 } from "@/app/actions/system";
 import TimetableCalendar, {
   type LocalTimetableEntry,
@@ -216,6 +219,160 @@ function SectionAccordionDropdown({
                 )}
               </div>
             ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface TimetableTeacherOption {
+  teacher_id: string;
+  full_name: string;
+  teacher_code: string | null;
+}
+
+interface TeacherSearchDropdownProps {
+  teachers: TimetableTeacherOption[];
+  selectedTeacher: string;
+  onTeacherChange: (value: string) => void;
+  open: boolean;
+  onToggleOpen: () => void;
+  allowAll: boolean;
+}
+
+function TeacherSearchDropdown({
+  teachers,
+  selectedTeacher,
+  onTeacherChange,
+  open,
+  onToggleOpen,
+  allowAll,
+}: TeacherSearchDropdownProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim());
+    }, 1500);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node) &&
+        open
+      ) {
+        onToggleOpen();
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [open, onToggleOpen]);
+
+  const selectedTeacherRecord = teachers.find(
+    (teacher) => teacher.teacher_id === selectedTeacher,
+  );
+  const isDebouncing = searchQuery.trim() !== debouncedSearchQuery;
+  const visibleTeachers = teachers
+    .filter((teacher) => {
+      const query = debouncedSearchQuery.toLowerCase();
+      return (
+        !query ||
+        teacher.full_name.toLowerCase().includes(query) ||
+        (teacher.teacher_code ?? "").toLowerCase().includes(query)
+      );
+    })
+    .sort((teacherA, teacherB) =>
+      teacherA.full_name.localeCompare(teacherB.full_name),
+    );
+
+  const selectTeacher = (teacherId: string) => {
+    onTeacherChange(teacherId);
+    setSearchQuery("");
+    setDebouncedSearchQuery("");
+    onToggleOpen();
+  };
+
+  return (
+    <div className="relative w-full sm:w-64" ref={dropdownRef}>
+      <TextInput
+        id="timetable-teacher-filter"
+        icon={HiSearch}
+        sizing="sm"
+        value={searchQuery}
+        placeholder={
+          selectedTeacherRecord
+            ? `${selectedTeacherRecord.full_name}${selectedTeacherRecord.teacher_code ? ` (${selectedTeacherRecord.teacher_code})` : ""}`
+            : selectedTeacher === "ALL"
+              ? "All teachers"
+              : "Search teachers..."
+        }
+        aria-label="Search teachers"
+        aria-expanded={open}
+        onFocus={() => {
+          if (!open) onToggleOpen();
+        }}
+        onChange={(event) => setSearchQuery(event.target.value)}
+      />
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+          {isDebouncing ? (
+            <p className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
+              Searching...
+            </p>
+          ) : (
+            <>
+              {allowAll && (
+                <button
+                  type="button"
+                  onClick={() => selectTeacher("ALL")}
+                  className={`flex w-full items-center rounded px-3 py-2 text-left text-xs transition-colors ${
+                    selectedTeacher === "ALL"
+                      ? "bg-blue-100 font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                  }`}
+                >
+                  All Teachers
+                  {selectedTeacher === "ALL" && (
+                    <HiCheck className="ml-auto h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  )}
+                </button>
+              )}
+              {visibleTeachers.map((teacher) => (
+                <button
+                  key={teacher.teacher_id}
+                  type="button"
+                  onClick={() => selectTeacher(teacher.teacher_id)}
+                  className={`flex w-full items-center rounded px-3 py-2 text-left text-xs transition-colors ${
+                    selectedTeacher === teacher.teacher_id
+                      ? "bg-blue-100 font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                  }`}
+                >
+                  <span className="truncate">{teacher.full_name}</span>
+                  {teacher.teacher_code && (
+                    <span className="ml-auto pl-2 text-gray-500 dark:text-gray-400">
+                      {teacher.teacher_code}
+                    </span>
+                  )}
+                  {selectedTeacher === teacher.teacher_id && (
+                    <HiCheck className="ml-2 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                  )}
+                </button>
+              ))}
+              {visibleTeachers.length === 0 && (
+                <p className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
+                  No teachers found.
+                </p>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -483,7 +640,12 @@ export default function Timetable() {
   const [breakPeriodCount, setBreakPeriodCount] = useState(0);
 
   // --- Display & Filter States --- //
+  const [timetableFilterMode, setTimetableFilterMode] = useState<
+    "section" | "teacher"
+  >("section");
   const [selectedTimetableSection, setSelectedTimetableSection] =
+    useState<string>("ALL");
+  const [selectedTimetableTeacher, setSelectedTimetableTeacher] =
     useState<string>("ALL");
   const [selectedTimetableRoom, setSelectedTimetableRoom] =
     useState<string>("ALL");
@@ -493,15 +655,20 @@ export default function Timetable() {
 
   // --- Dropdown open state for mutual exclusion ---
   const [activeDropdown, setActiveDropdown] = useState<
-    "section" | "room" | null
+    "section" | "teacher" | "room" | null
   >(null);
   const toggleSectionDropdown = () =>
     setActiveDropdown((prev) => (prev === "section" ? null : "section"));
+  const toggleTeacherDropdown = () =>
+    setActiveDropdown((prev) => (prev === "teacher" ? null : "teacher"));
   const toggleRoomDropdown = () =>
     setActiveDropdown((prev) => (prev === "room" ? null : "room"));
 
   // --- Rooms, Room Types & Subject Metadata Maps (from ScheduleTimetable) --- //
   const [allRooms, setAllRooms] = useState<RoomForGeneration[]>([]);
+  const [timetableTeachers, setTimetableTeachers] = useState<
+    TimetableTeacherOption[]
+  >([]);
   const [roomTypesList, setRoomTypesList] = useState<RoomType[]>([]);
   const [config, setConfig] = useState<Configuration | null>(null);
   const [subjectUnitsMap, setSubjectUnitsMap] = useState<
@@ -638,10 +805,11 @@ export default function Timetable() {
 
     async function loadMasterData() {
       try {
-        const [roomRes, roomTypesRes, configRes] = await Promise.all([
+        const [roomRes, roomTypesRes, configRes, teachersRes] = await Promise.all([
           getRoomsForGeneration(),
           fetchRoomTypeList(null, "ASC", -1),
           fetchFacultyLoadConfig(),
+          getTeachersWithAqAndFcce({ search: null }),
         ]);
 
         if (roomRes.success && roomRes.data) {
@@ -652,6 +820,9 @@ export default function Timetable() {
         }
         if (configRes.success && configRes.data && configRes.data.length > 0) {
           setConfig(configRes.data[0]);
+        }
+        if (teachersRes.success && teachersRes.data) {
+          setTimetableTeachers(teachersRes.data as TimetableTeacherOption[]);
         }
       } catch (err) {
         console.error("Error loading master data:", err);
@@ -801,8 +972,27 @@ export default function Timetable() {
 
           setEntries(processedData);
           setError(null);
+          setTimetableTeachers((currentTeachers) => {
+            const teachersById = new Map(
+              currentTeachers.map((teacher) => [teacher.teacher_id, teacher]),
+            );
+            processedData.forEach((entry) => {
+              if (!entry.teacher_id || teachersById.has(entry.teacher_id)) return;
+              teachersById.set(entry.teacher_id, {
+                teacher_id: entry.teacher_id,
+                full_name:
+                  entry.teacher_name || entry.teacher_code || "Unknown teacher",
+                teacher_code: entry.teacher_code || null,
+              });
+            });
+            return Array.from(teachersById.values());
+          });
 
           // Set initial filter defaults
+          const firstAssignedTeacherId = processedData.find(
+            (entry) => entry.teacher_id,
+          )?.teacher_id;
+          setSelectedTimetableTeacher(firstAssignedTeacherId ?? "ALL");
           const sections = Array.from(
             new Set(processedData.map((e) => e.section).filter(Boolean)),
           );
@@ -917,19 +1107,23 @@ export default function Timetable() {
 
   const expandedBreaks = getExpandedBreaks();
 
-  // Filter logic - entries matching current section/room filter (from ScheduleTimetable)
-  const filteredTimetableEntries = entries.filter((entry) => {
-    if (!entry.day || entry.start_time === undefined || entry.start_time <= 0) {
-      return false;
-    }
-    const matchesSection =
-      selectedTimetableSection === "ALL" ||
-      entry.section === selectedTimetableSection;
+  const selectedPrimaryFilter =
+    timetableFilterMode === "section"
+      ? selectedTimetableSection
+      : selectedTimetableTeacher;
+
+  const matchesTimetableFilters = (entry: LocalTimetableEntry) => {
+    const matchesPrimaryFilter =
+      timetableFilterMode === "section"
+        ? selectedTimetableSection === "ALL" ||
+          entry.section === selectedTimetableSection
+        : selectedTimetableTeacher === "ALL" ||
+          entry.teacher_id === selectedTimetableTeacher;
     const matchesRoom =
       selectedTimetableRoom === "ALL" ||
       entry.room_name === selectedTimetableRoom;
-    return matchesSection && matchesRoom;
-  });
+    return matchesPrimaryFilter && matchesRoom;
+  };
 
   // --- Sort helper: numbers 1-9 first, then letters A-Z --- //
   const sortAlphanumeric = (a: string, b: string) => {
@@ -1163,7 +1357,11 @@ export default function Timetable() {
             </div>
             <div className="flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded border border-gray-300 bg-gray-100 opacity-75 dark:border-gray-600 dark:bg-gray-800"></span>
-              <span>Other Section / Room</span>
+              <span>
+                {timetableFilterMode === "teacher"
+                  ? "Other Teacher / Room"
+                  : "Other Section / Room"}
+              </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded border border-fuchsia-300 bg-fuchsia-50 dark:border-fuchsia-700 dark:bg-fuchsia-950"></span>
@@ -1177,22 +1375,65 @@ export default function Timetable() {
 
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
-              <span className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                Section:
-              </span>
-              <SectionAccordionDropdown
-                sections={availableTimetableSections}
-                selectedSection={selectedTimetableSection}
-                onSectionChange={(val) => {
-                  if (val === "ALL" && selectedTimetableRoom === "ALL") {
-                    return;
-                  }
-                  setSelectedTimetableSection(val);
-                }}
-                open={activeDropdown === "section"}
-                onToggleOpen={toggleSectionDropdown}
-                hideAll={selectedTimetableRoom === "ALL"}
-              />
+              <div
+                className="inline-flex w-fit rounded-lg border border-gray-300 p-0.5 dark:border-gray-600"
+                role="group"
+                aria-label="Filter timetable by"
+              >
+                {(["section", "teacher"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setTimetableFilterMode(mode);
+                      setActiveDropdown(null);
+                    }}
+                    aria-pressed={timetableFilterMode === mode}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                      timetableFilterMode === mode
+                        ? "bg-cyan-600 text-white shadow-sm"
+                        : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+
+              {timetableFilterMode === "section" ? (
+                <SectionAccordionDropdown
+                  sections={availableTimetableSections}
+                  selectedSection={selectedTimetableSection}
+                  onSectionChange={(value) => {
+                    if (value === "ALL" && selectedTimetableRoom === "ALL") {
+                      return;
+                    }
+                    setSelectedTimetableSection(value);
+                  }}
+                  open={activeDropdown === "section"}
+                  onToggleOpen={toggleSectionDropdown}
+                  hideAll={selectedTimetableRoom === "ALL"}
+                />
+              ) : (
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                  <span className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                    Teacher:
+                  </span>
+                  <TeacherSearchDropdown
+                    teachers={timetableTeachers}
+                    selectedTeacher={selectedTimetableTeacher}
+                    onTeacherChange={(value) => {
+                      if (value === "ALL" && selectedTimetableRoom === "ALL") {
+                        return;
+                      }
+                      setSelectedTimetableTeacher(value);
+                    }}
+                    open={activeDropdown === "teacher"}
+                    onToggleOpen={toggleTeacherDropdown}
+                    allowAll={selectedTimetableRoom !== "ALL"}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
@@ -1203,11 +1444,11 @@ export default function Timetable() {
                 allRooms={allRooms}
                 selectedRoom={selectedTimetableRoom}
                 allRoomsLabel="ALL"
-                selectedSection={selectedTimetableSection}
+                selectedSection={selectedPrimaryFilter}
                 onRoomChange={setSelectedTimetableRoom}
                 open={activeDropdown === "room"}
                 onToggleOpen={toggleRoomDropdown}
-                hideAll={selectedTimetableSection === "ALL"}
+                hideAll={selectedPrimaryFilter === "ALL"}
               />
             </div>
           </div>
@@ -1251,6 +1492,8 @@ export default function Timetable() {
             reservations={reservations}
             rooms={allRooms}
             selectedSection={selectedTimetableSection}
+            selectedTeacher={selectedTimetableTeacher}
+            filterMode={timetableFilterMode}
             selectedRoom={selectedTimetableRoom}
             isLoading={isLoading}
             error={error}
@@ -1282,26 +1525,32 @@ export default function Timetable() {
                       ) {
                         return false;
                       }
-                      const matchesSection =
-                        selectedTimetableSection === "ALL" ||
-                        entry.section === selectedTimetableSection;
+                      const matchesPrimaryFilter =
+                        timetableFilterMode === "section"
+                          ? selectedTimetableSection === "ALL" ||
+                            entry.section === selectedTimetableSection
+                          : selectedTimetableTeacher === "ALL" ||
+                            entry.teacher_id === selectedTimetableTeacher;
                       const matchesRoom =
                         selectedTimetableRoom === "ALL" ||
                         entry.room_name === selectedTimetableRoom;
 
-                      if (matchesSection && matchesRoom) return true;
+                      if (matchesPrimaryFilter && matchesRoom) return true;
 
-                      // Show ghost entries from same section or room
-                      const isSameSection =
-                        selectedTimetableSection !== "ALL" &&
-                        entry.section.toLowerCase() ===
-                          selectedTimetableSection.toLowerCase();
+                      // Show related entries as ghosts alongside the selected filter.
+                      const isSamePrimaryFilter =
+                        timetableFilterMode === "section"
+                          ? selectedTimetableSection !== "ALL" &&
+                            entry.section.toLowerCase() ===
+                              selectedTimetableSection.toLowerCase()
+                          : selectedTimetableTeacher !== "ALL" &&
+                            entry.teacher_id === selectedTimetableTeacher;
                       const matchesActiveRoom =
                         selectedTimetableRoom !== "ALL" &&
                         entry.room_name?.toLowerCase() ===
                           selectedTimetableRoom.toLowerCase();
 
-                      return isSameSection || matchesActiveRoom;
+                      return isSamePrimaryFilter || matchesActiveRoom;
                     });
 
                     if (entriesToRender.length === 0) return null;
@@ -1328,11 +1577,7 @@ export default function Timetable() {
                       const isLabType =
                         entry.type?.toLowerCase() === "laboratory";
 
-                      const matchesDirectFilter =
-                        (selectedTimetableSection === "ALL" ||
-                          entry.section === selectedTimetableSection) &&
-                        (selectedTimetableRoom === "ALL" ||
-                          entry.room_name === selectedTimetableRoom);
+                      const matchesDirectFilter = matchesTimetableFilters(entry);
                       const isGhost = !matchesDirectFilter;
 
                       let blockStyle =
@@ -1375,7 +1620,11 @@ export default function Timetable() {
                           </div>
                           <div className="truncate text-[10px] font-medium opacity-90">
                             {entry.course_name}{" "}
-                            {isGhost ? "(Other Section/Room)" : ""}
+                            {isGhost
+                              ? timetableFilterMode === "teacher"
+                                ? "(Other Teacher/Room)"
+                                : "(Other Section/Room)"
+                              : ""}
                           </div>
                           <div className="mt-auto space-y-0.5 text-[10px] font-semibold opacity-90">
                             <div className={"text-xs"}>

@@ -66,6 +66,9 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
   const { computedMode } = useThemeMode();
   const isDarkMode = computedMode === "dark";
   const [openModal, setOpenModal] = useState(false);
+  const [activeScheduleConfirmation, setActiveScheduleConfirmation] = useState<
+    "set" | "remove" | null
+  >(null);
 
   // Loading/data state hooks
   const [isDisplayed, SetIsDisplayed] = useState<boolean | null>(null);
@@ -164,36 +167,38 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
   }, []);
 
   // Buttons
-  async function setAsDisplayed() {
-    if (!scheduleID) {
+  function setAsDisplayed() {
+    if (!scheduleID || isLoading) {
       return;
     }
-    setIsLoading(true);
-    if (isDisplayed) {
-      const res = await updateActiveSchedule(null);
+    setActiveScheduleConfirmation(isDisplayed ? "remove" : "set");
+  }
 
-      if (res.success) {
-        void (await fetchScheduleData());
-      } else {
-        triggerToast(
-          res.error || "Failed to load set Schedule as Active.",
-          "error",
-        );
-      }
-      setIsLoading(false);
-    } else {
-      const res = await updateActiveSchedule(scheduleID);
-
-      if (res.success) {
-        void (await fetchScheduleData());
-      } else {
-        triggerToast(
-          res.error || "Failed to load set Schedule as Active.",
-          "error",
-        );
-      }
-      setIsLoading(false);
+  async function confirmActiveScheduleChange() {
+    if (!activeScheduleConfirmation) {
+      return;
     }
+
+    const scheduleToActivate =
+      activeScheduleConfirmation === "remove" ? null : scheduleID;
+    if (activeScheduleConfirmation === "set" && !scheduleToActivate) {
+      return;
+    }
+
+    setIsLoading(true);
+    const res = await updateActiveSchedule(scheduleToActivate);
+
+    if (res.success) {
+      await fetchScheduleData();
+    } else {
+      triggerToast(
+        res.error || "Failed to update the active schedule.",
+        "error",
+      );
+    }
+
+    setActiveScheduleConfirmation(null);
+    setIsLoading(false);
   }
 
   // --- Data Fetching ---
@@ -792,6 +797,9 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
             Click on a teacher to view detailed analysis
           </span>
         </div>
+        <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">
+          Review teacher availability, workload, and capacity for this schedule.
+        </p>
 
         {/* Teacher Workload Summary Banner */}
         <div className="mb-6 grid grid-cols-2 gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm md:grid-cols-4 dark:border-gray-800 dark:bg-gray-800">
@@ -821,17 +829,22 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
               {overloadedCount !== null ? overloadedCount : <Spinner size="sm" />}
             </p>
           </div>
-          <div>
-            <p className="mb-1 text-[11px] font-medium tracking-wider text-gray-500 uppercase dark:text-gray-400">
-              Total Units Assigned
-            </p>
-            <p className="text-2xl font-bold text-blue-600 dark:text-blue-400">
-              {totalUnits !== null ? totalUnits : <Spinner size="sm" />}
-            </p>
+          <div className="flex items-center">
+            <Button
+              size="sm"
+              onClick={() => router.push(`/schedules/${scheduleName}/teachers`)}
+              className="w-full bg-cyan-600 font-medium text-white hover:bg-cyan-700"
+            >
+              View All Teachers
+            </Button>
           </div>
         </div>
 
         {/* Teacher Cards Grid */}
+        <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">
+          Each card shows a teacher’s assigned units, limits, available capacity,
+          and utilization.
+        </p>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {teachersList !== null && teachersList.length > 0 ? (
             <>
@@ -924,18 +937,6 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
                   </div>
                 </div>
               ))}
-
-              {/* View All Teachers Card rendered properly as a sibling */}
-              <div
-                onClick={() =>
-                  router.push(`/schedules/${scheduleName}/teachers`)
-                }
-                className="flex cursor-pointer items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50/50 p-6 text-center transition-colors hover:border-gray-400 dark:border-gray-800 dark:bg-gray-800/40 dark:hover:border-gray-700"
-              >
-                <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  View All Teachers
-                </span>
-              </div>
             </>
           ) : (
             <div className="col-span-full flex items-center justify-center p-8 text-sm text-gray-500 dark:text-gray-400">
@@ -1002,6 +1003,54 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
                 onClick={() => setOpenModal(false)}
               >
                 No, cancel
+              </Button>
+            </div>
+          </div>
+        </ModalBody>
+      </Modal>
+
+      {/* Active Schedule Confirmation Modal */}
+      <Modal
+        show={activeScheduleConfirmation !== null}
+        size="md"
+        onClose={() => {
+          if (!isLoading) {
+            setActiveScheduleConfirmation(null);
+          }
+        }}
+        popup
+      >
+        <ModalHeader />
+        <ModalBody>
+          <div className="text-center">
+            <HiOutlineExclamationCircle className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
+            <h3 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">
+              {activeScheduleConfirmation === "remove"
+                ? "Remove Active Schedule?"
+                : "Set as Active Schedule?"}
+            </h3>
+            <p className="mb-5 text-sm text-gray-500 dark:text-gray-400">
+              {activeScheduleConfirmation === "remove"
+                ? "This will stop displaying this schedule as active across the dashboard and timetable. No schedule will be marked as active."
+                : `${scheduleName} will be displayed as the active schedule across the dashboard and timetable, replacing the current active schedule if there is one.`}
+            </p>
+            <div className="flex justify-center gap-4">
+              <Button
+                disabled={isLoading}
+                color={activeScheduleConfirmation === "remove" ? "red" : "cyan"}
+                onClick={() => void confirmActiveScheduleChange()}
+              >
+                {isLoading && <Spinner size="sm" className="mr-2" />}
+                {activeScheduleConfirmation === "remove"
+                  ? "Remove Active Schedule"
+                  : "Set as Active"}
+              </Button>
+              <Button
+                disabled={isLoading}
+                color="alternative"
+                onClick={() => setActiveScheduleConfirmation(null)}
+              >
+                Cancel
               </Button>
             </div>
           </div>

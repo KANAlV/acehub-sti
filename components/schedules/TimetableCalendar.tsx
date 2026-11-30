@@ -47,6 +47,8 @@ interface TimetableCalendarProps {
   reservations: ReservationRecord[];
   rooms: { room_id: string; room_name: string | null }[];
   selectedSection: string;
+  selectedTeacher: string;
+  filterMode: "section" | "teacher";
   selectedRoom: string;
   isLoading: boolean;
   error: string | null;
@@ -148,25 +150,31 @@ function formatTimeSlot(minutes: number) {
 function getEntriesToRender(
   entries: LocalTimetableEntry[],
   selectedSection: string,
+  selectedTeacher: string,
+  filterMode: "section" | "teacher",
   selectedRoom: string,
 ) {
   return entries.filter((entry) => {
     if (!entry.day || entry.start_time <= 0) return false;
 
-    const matchesSection =
-      selectedSection === "ALL" || entry.section === selectedSection;
+    const matchesPrimaryFilter =
+      filterMode === "section"
+        ? selectedSection === "ALL" || entry.section === selectedSection
+        : selectedTeacher === "ALL" || entry.teacher_id === selectedTeacher;
     const matchesRoom =
       selectedRoom === "ALL" || entry.room_name === selectedRoom;
-    if (matchesSection && matchesRoom) return true;
+    if (matchesPrimaryFilter && matchesRoom) return true;
 
-    const isSameSection =
-      selectedSection !== "ALL" &&
-      entry.section.toLowerCase() === selectedSection.toLowerCase();
+    const isSamePrimaryFilter =
+      filterMode === "section"
+        ? selectedSection !== "ALL" &&
+          entry.section.toLowerCase() === selectedSection.toLowerCase()
+        : selectedTeacher !== "ALL" && entry.teacher_id === selectedTeacher;
     const matchesActiveRoom =
       selectedRoom !== "ALL" &&
       entry.room_name?.toLowerCase() === selectedRoom.toLowerCase();
 
-    return isSameSection || matchesActiveRoom;
+    return isSamePrimaryFilter || matchesActiveRoom;
   });
 }
 
@@ -176,6 +184,8 @@ export default function TimetableCalendar({
   reservations,
   rooms,
   selectedSection,
+  selectedTeacher,
+  filterMode,
   selectedRoom,
   isLoading,
   error,
@@ -207,6 +217,8 @@ export default function TimetableCalendar({
     const filteredEntries = getEntriesToRender(
       entries,
       selectedSection,
+      selectedTeacher,
+      filterMode,
       selectedRoom,
     );
     if (!expandedWeekStart) return filteredEntries;
@@ -228,7 +240,15 @@ export default function TimetableCalendar({
         entryDate,
       );
     });
-  }, [entries, expandedWeekStart, reservations, selectedRoom, selectedSection]);
+  }, [
+    entries,
+    expandedWeekStart,
+    filterMode,
+    reservations,
+    selectedRoom,
+    selectedSection,
+    selectedTeacher,
+  ]);
   const reservationsToRender = useMemo(() => {
     if (!expandedWeekStart) return [];
 
@@ -251,8 +271,11 @@ export default function TimetableCalendar({
       if (
         isReschedule &&
         scheduleEntry &&
-        selectedSection !== "ALL" &&
-        scheduleEntry.section.toLowerCase() !== selectedSection.toLowerCase()
+        (filterMode === "section"
+          ? selectedSection !== "ALL" &&
+            scheduleEntry.section.toLowerCase() !== selectedSection.toLowerCase()
+          : selectedTeacher !== "ALL" &&
+            scheduleEntry.teacher_id !== selectedTeacher)
       ) {
         return [];
       }
@@ -301,10 +324,12 @@ export default function TimetableCalendar({
   }, [
     entries,
     expandedWeekStart,
+    filterMode,
     reservations,
     rooms,
     selectedRoom,
     selectedSection,
+    selectedTeacher,
   ]);
 
   function changeMonth(offset: number) {
@@ -595,8 +620,11 @@ export default function TimetableCalendar({
                             const isLaboratory =
                               entry.type?.toLowerCase() === "laboratory";
                             const matchesDirectFilter =
-                              (selectedSection === "ALL" ||
-                                entry.section === selectedSection) &&
+                              (filterMode === "section"
+                                ? selectedSection === "ALL" ||
+                                  entry.section === selectedSection
+                                : selectedTeacher === "ALL" ||
+                                  entry.teacher_id === selectedTeacher) &&
                               (selectedRoom === "ALL" ||
                                 entry.room_name === selectedRoom);
                             const isGhost = !matchesDirectFilter;
@@ -639,7 +667,11 @@ export default function TimetableCalendar({
                                 </div>
                                 <div className="truncate text-[10px] font-medium opacity-90">
                                   {entry.course_name}{" "}
-                                  {isGhost ? "(Other Section/Room)" : ""}
+                                  {isGhost
+                                    ? filterMode === "teacher"
+                                      ? "(Other Teacher/Room)"
+                                      : "(Other Section/Room)"
+                                    : ""}
                                 </div>
                                 <div className="mt-auto space-y-0.5 text-[10px] font-semibold opacity-90">
                                   <div className="text-xs">
