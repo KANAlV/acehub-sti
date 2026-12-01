@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -8,7 +8,13 @@ import {
   ModalBody,
   ModalFooter,
   ModalHeader,
+  Progress,
+  Toast,
+  ToastToggle,
 } from "flowbite-react";
+import { executeDatabaseFunction } from "@/app/actions/superadmin";
+import { HiCheck } from "react-icons/hi2";
+import { HiX } from "react-icons/hi";
 
 const tableGroups = [
   {
@@ -52,6 +58,37 @@ const tableGroups = [
 export default function DatabaseFunctions() {
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [confirmCooldown, setConfirmCooldown] = useState(0);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [toast, setToast] = useState<{
+    id: number;
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [actionResult, setActionResult] = useState<{
+    success: boolean;
+    message: string;
+  } | null>(null);
+  const toastId = useRef(0);
+
+  useEffect(() => {
+    if (!toast) return;
+
+    const startedAt = Date.now();
+    const interval = window.setInterval(() => {
+      const nextProgress = Math.min(
+        ((Date.now() - startedAt) / 5000) * 100,
+        100,
+      );
+      setProgress(nextProgress);
+
+      if (nextProgress >= 100) {
+        setToast((current) => (current?.id === toast.id ? null : current));
+      }
+    }, 50);
+
+    return () => window.clearInterval(interval);
+  }, [toast]);
 
   useEffect(() => {
     if (!selectedTable || confirmCooldown === 0) return;
@@ -66,126 +103,272 @@ export default function DatabaseFunctions() {
   function openConfirmation(table: string) {
     setSelectedTable(table);
     setConfirmCooldown(3);
+    setActionResult(null);
+  }
+
+  function showActionToast(type: "success" | "error", message: string) {
+    setProgress(0);
+    setToast({ id: ++toastId.current, type, message });
+  }
+
+  function closeToast() {
+    setToast(null);
+    setProgress(0);
+  }
+
+  function reportActionResult(success: boolean, message: string) {
+    setActionResult({ success, message });
+    showActionToast(success ? "success" : "error", message);
   }
 
   function closeConfirmation() {
+    if (isExecuting) return;
+
     setSelectedTable(null);
     setConfirmCooldown(0);
+    setActionResult(null);
   }
 
-  const selectedAction =
-    selectedTable === "roles" ? "Reset to default" : "Truncate";
+  async function confirmAction() {
+    const table = selectedTable;
+    if (!table || confirmCooldown > 0 || isExecuting) return;
+
+    setIsExecuting(true);
+    setActionResult(null);
+
+    try {
+      const result = await executeDatabaseFunction(table);
+      const message = result.success
+        ? table === "roles"
+          ? "Default role definitions were restored. Custom roles and their assignments were removed; built-in role assignments were preserved."
+          : table === "users"
+            ? "Users without the superadmin role and their role assignments were removed. Superadmin users remain."
+            : `The ${table} table and its cascading references were truncated.`
+        : (result.error ?? "The database action failed.");
+      reportActionResult(result.success, message);
+
+      if (result.success) {
+        setSelectedTable(null);
+        setConfirmCooldown(0);
+        setActionResult(null);
+      }
+    } catch {
+      reportActionResult(
+        false,
+        "The database action failed. Please try again.",
+      );
+    } finally {
+      setIsExecuting(false);
+    }
+  }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-bold">Database Functions</h2>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Review database tables and their maintenance actions.
-        </p>
-      </div>
-
-      <div
-        role="status"
-        className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
-      >
-        These buttons are a visual preview only. Database actions are not
-        connected yet.
-      </div>
-
-      {tableGroups.map((group) => (
-        <section key={group.name} className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-gray-900 dark:text-white">
-              {group.name}
-            </h3>
-            <span className="text-sm text-gray-500 dark:text-gray-400">
-              {group.tables.length} tables
-            </span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {group.tables.map((table) => (
-              <Card
-                key={table}
-                className="flex flex-row items-center justify-between gap-4 p-4"
-              >
-                <div className="min-w-0">
-                  <code className="text-base font-semibold break-all text-gray-900 dark:text-white">
-                    {table}
-                  </code>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {table === "roles"
-                      ? "Restore the default roles."
-                      : "Remove all rows from this table."}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  color="default"
-                  size="sm"
-                  onClick={() => openConfirmation(table)}
-                  aria-label={
-                    table === "roles"
-                      ? "Reset roles to default"
-                      : `Truncate ${table}`
-                  }
-                  title="Open confirmation preview"
-                >
-                  {table === "roles" ? "Reset to default" : "Truncate"}
-                </Button>
-              </Card>
-            ))}
-          </div>
-        </section>
-      ))}
-
-      <Modal
-        show={selectedTable !== null}
-        onClose={closeConfirmation}
-        size="md"
-      >
-        <ModalHeader>Confirm database action</ModalHeader>
-        <ModalBody>
-          {selectedTable && (
-            <div className="space-y-3 dark:text-white">
-              <p>
-                Are you sure you want to {selectedAction.toLowerCase()}{" "}
-                <code className="text-base font-semibold">{selectedTable}</code>
-                ?
-              </p>
-              <div
-                role="alert"
-                className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
-              >
-                <p className="font-semibold">Warning: this action uses CASCADE.</p>
-                <p className="mt-1">
-                  It will also truncate every table that references{" "}
-                  <code>{selectedTable}</code>, including tables reached through
-                  further references. All rows in those tables will be removed
-                  too. Once committed, this data removal cannot be undone.
-                </p>
-              </div>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                This is a visual preview only; no database changes will be made.
-              </p>
+    <>
+      {toast && (
+        <div className="fixed right-5 bottom-5 z-50 rounded-lg border border-gray-500/30">
+          <Toast>
+            <div
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                toast.type === "success"
+                  ? "bg-green-100 text-green-500 dark:bg-green-800 dark:text-green-200"
+                  : "bg-red-100 text-red-500 dark:bg-red-800 dark:text-red-200"
+              }`}
+            >
+              {toast.type === "success" ? (
+                <HiCheck className="h-5 w-5" />
+              ) : (
+                <HiX className="h-5 w-5" />
+              )}
             </div>
-          )}
-        </ModalBody>
-        <ModalFooter className="justify-end">
-          <Button
-            color="default"
-            disabled={confirmCooldown > 0}
-            onClick={closeConfirmation}
-          >
-            {confirmCooldown > 0
-              ? `Confirm in ${confirmCooldown}s`
-              : selectedAction}
-          </Button>
-          <Button color="alternative" onClick={closeConfirmation}>
-            Cancel
-          </Button>
-        </ModalFooter>
-      </Modal>
-    </div>
+            <div className="ml-3 text-sm font-normal">{toast.message}</div>
+            <ToastToggle onDismiss={closeToast} />
+          </Toast>
+          <Progress
+            progress={Math.min(Math.round(progress), 100)}
+            size="sm"
+            className="ease-linear"
+          />
+        </div>
+      )}
+
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-lg font-bold">Database Functions</h2>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Review database tables and their maintenance actions.
+          </p>
+        </div>
+
+        {tableGroups.map((group) => (
+          <section key={group.name} className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-gray-900 dark:text-white">
+                {group.name}
+              </h3>
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                {group.tables.length} tables
+              </span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {group.tables.map((table) => (
+                <Card
+                  key={table}
+                  className="flex flex-row items-center justify-between gap-4 p-4"
+                >
+                  <div className="min-w-0">
+                    <code className="text-base font-semibold break-all text-gray-900 dark:text-white">
+                      {table}
+                    </code>
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {table === "roles"
+                        ? "Remove custom roles and restore built-in definitions."
+                        : table === "users"
+                          ? "Remove users without the superadmin role."
+                          : "Remove all rows from this table."}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    color="default"
+                    size="sm"
+                    onClick={() => openConfirmation(table)}
+                    aria-label={
+                      table === "roles"
+                        ? "Reset roles to default"
+                        : table === "users"
+                          ? "Remove non-superadmin users"
+                          : `Truncate ${table}`
+                    }
+                    title="Open database action confirmation"
+                  >
+                    {table === "roles"
+                      ? "Reset to default"
+                      : table === "users"
+                        ? "Keep superadmins"
+                        : "Truncate"}
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          </section>
+        ))}
+
+        <Modal
+          show={selectedTable !== null}
+          onClose={closeConfirmation}
+          size="md"
+        >
+          <ModalHeader>Confirm database action</ModalHeader>
+          <ModalBody>
+            {selectedTable && (
+              <div className="space-y-3 dark:text-white">
+                <p>
+                  Are you sure you want to{" "}
+                  {selectedTable === "roles"
+                    ? "reset"
+                    : selectedTable === "users"
+                      ? "remove every user without the superadmin role from the"
+                      : "truncate"}{" "}
+                  <code className="text-base font-semibold">
+                    {selectedTable}
+                  </code>
+                  {selectedTable === "roles"
+                    ? " to its defaults?"
+                    : selectedTable === "users"
+                      ? " table? Superadmin users will remain."
+                      : "?"}
+                </p>
+                {selectedTable === "roles" ? (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
+                  >
+                    <p className="font-semibold">
+                      Warning: this action removes custom roles.
+                    </p>
+                    <p className="mt-1">
+                      Assignments linked to custom roles will also be removed.
+                      Built-in role assignments are retained, and the built-in
+                      role definitions are restored. This cannot be undone.
+                    </p>
+                  </div>
+                ) : selectedTable === "users" ? (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
+                  >
+                    <p className="font-semibold">
+                      Warning: this permanently removes non-superadmin users.
+                    </p>
+                    <p className="mt-1">
+                      Their role assignments will also be removed. Users whose
+                      assigned role is superadmin will be kept. Related rows
+                      configured to cascade on user deletion may also be
+                      removed. This cannot be undone.
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
+                  >
+                    <p className="font-semibold">
+                      Warning: this action uses CASCADE.
+                    </p>
+                    <p className="mt-1">
+                      It will also truncate every table that references{" "}
+                      <code>{selectedTable}</code>, including tables reached
+                      through further references. All rows in those tables will
+                      be removed too. Once committed, this data removal cannot
+                      be undone.
+                    </p>
+                  </div>
+                )}
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  This runs the configured database maintenance action for this
+                  table.
+                </p>
+                {actionResult && (
+                  <p
+                    role={actionResult.success ? "status" : "alert"}
+                    className={
+                      actionResult.success
+                        ? "text-sm text-green-700 dark:text-green-400"
+                        : "text-sm text-red-700 dark:text-red-400"
+                    }
+                  >
+                    {actionResult.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </ModalBody>
+          <ModalFooter className="justify-end">
+            <Button
+              color="default"
+              disabled={
+                confirmCooldown > 0 || isExecuting || actionResult?.success
+              }
+              onClick={confirmAction}
+            >
+              {isExecuting
+                ? "Running..."
+                : confirmCooldown > 0
+                  ? `Confirm in ${confirmCooldown}s`
+                  : actionResult?.success
+                    ? "Completed"
+                    : "Confirm"}
+            </Button>
+            <Button
+              color="alternative"
+              disabled={isExecuting}
+              onClick={closeConfirmation}
+            >
+              Cancel
+            </Button>
+          </ModalFooter>
+        </Modal>
+      </div>
+    </>
   );
 }

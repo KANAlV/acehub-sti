@@ -91,7 +91,6 @@ export default function ProtectedLayout({
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
 
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileCollapsed, setMobileCollapsed] = useState(true);
   const [dropdownCourses, setDropdownCourses] = useState(false);
 
   const [loading, setLoading] = useState(true);

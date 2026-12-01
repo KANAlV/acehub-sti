@@ -10,7 +10,6 @@ import {
   ModalFooter,
   ModalHeader,
   Progress,
-  Select,
   Spinner,
   Table,
   TableBody,
@@ -34,20 +33,11 @@ import {
   updateUser,
   fetchRoles,
 } from "@/app/actions/system";
-import {
-  FaPlus,
-  FaSortDown,
-  FaSortUp,
-  FaUserSlash,
-} from "react-icons/fa6";
-import {
-  HiCheck,
-  HiExclamation,
-  HiX,
-  HiSearch,
-  HiTrash,
-} from "react-icons/hi";
-import { useEffect, useState } from "react";
+import { fetchUserRole } from "@/app/actions/user";
+import { FaPlus, FaSortDown, FaSortUp, FaUserSlash } from "react-icons/fa6";
+import { HiCheck, HiExclamation, HiX, HiSearch, HiTrash } from "react-icons/hi";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { filterAlphanumericUnderscore, filterEmail } from "@/utils/validation";
 import { useMsal } from "@azure/msal-react";
 
@@ -64,10 +54,169 @@ interface Roles {
   role_name: string;
 }
 
+interface RoleSearchDropdownProps {
+  id: string;
+  roles: Roles[];
+  value: string;
+  currentRoleName: string;
+  onChange: (roleName: string) => void;
+}
+
+function normalizeRoleName(roleName: string | undefined) {
+  return roleName?.trim().toLowerCase() ?? "";
+}
+
+function RoleSearchDropdown({
+  id,
+  roles,
+  value,
+  currentRoleName,
+  onChange,
+}: RoleSearchDropdownProps) {
+  const [searchTerm, setSearchTerm] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const availableRoles = roles.filter((role) => {
+    const roleName = normalizeRoleName(role.role_name);
+    return (
+      (roleName !== "superuser" && roleName !== "superadmin") ||
+      (currentRoleName === "superuser" && roleName === "superuser") ||
+      (currentRoleName === "superadmin" &&
+        (roleName === "superuser" || roleName === "superadmin"))
+    );
+  });
+  const filteredRoles = availableRoles.filter((role) =>
+    role.role_name.toLowerCase().includes(searchTerm.trim().toLowerCase()),
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      setMenuPosition(null);
+      return;
+    }
+
+    function updateMenuPosition() {
+      const input = inputRef.current;
+      if (!input) return;
+
+      const bounds = input.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - bounds.bottom - 8;
+      const spaceAbove = bounds.top - 8;
+      const openAbove = spaceBelow < 192 && spaceAbove > spaceBelow;
+      const availableSpace = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+
+      setMenuPosition({
+        left: bounds.left,
+        top: openAbove ? undefined : bounds.bottom + 4,
+        bottom: openAbove ? window.innerHeight - bounds.top + 4 : undefined,
+        width: bounds.width,
+        maxHeight: Math.min(192, availableSpace),
+      });
+    }
+
+    updateMenuPosition();
+    window.addEventListener("resize", updateMenuPosition);
+    window.addEventListener("scroll", updateMenuPosition, true);
+
+    return () => {
+      window.removeEventListener("resize", updateMenuPosition);
+      window.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [isOpen, filteredRoles.length]);
+
+  return (
+    <div>
+      <div className="relative">
+        <HiSearch className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-500 dark:text-gray-400" />
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={isOpen}
+          aria-controls={`${id}-options`}
+          autoComplete="off"
+          placeholder="Search roles..."
+          value={isOpen ? searchTerm : value}
+          onFocus={() => {
+            setSearchTerm("");
+            setIsOpen(true);
+          }}
+          onBlur={() => setIsOpen(false)}
+          onChange={(event) => {
+            setSearchTerm(event.target.value);
+            setIsOpen(true);
+            onChange("");
+          }}
+          className="w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 pr-3 pl-9 text-sm text-gray-900 focus:border-cyan-500 focus:ring-cyan-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
+        />
+      </div>
+      {isOpen &&
+        menuPosition &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <ul
+            id={`${id}-options`}
+            role="listbox"
+            style={{
+              position: "fixed",
+              left: menuPosition.left,
+              top: menuPosition.top,
+              bottom: menuPosition.bottom,
+              width: menuPosition.width,
+              maxHeight: menuPosition.maxHeight,
+            }}
+            className="z-[60] overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-600 dark:bg-gray-700"
+          >
+            {filteredRoles.length > 0 ? (
+              filteredRoles.map((role) => (
+                <li
+                  key={role.role_id}
+                  role="option"
+                  aria-selected={value === role.role_name}
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      onChange(role.role_name);
+                      setSearchTerm("");
+                      setIsOpen(false);
+                    }}
+                    className="w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-gray-100 dark:text-white dark:hover:bg-gray-600"
+                  >
+                    {role.role_name}
+                  </button>
+                </li>
+              ))
+            ) : (
+              <li className="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
+                {availableRoles.length
+                  ? "No matching roles"
+                  : "No roles available"}
+              </li>
+            )}
+          </ul>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 export default function UsersManagement() {
   const { instance, accounts } = useMsal();
   const activeAccount = instance.getActiveAccount() || accounts[0];
   const username = activeAccount?.username;
+  const [currentRoleName, setCurrentRoleName] = useState("");
   const [isLoading, setLoading] = useState(true);
 
   // --- Table Constants --- //
@@ -106,6 +255,7 @@ export default function UsersManagement() {
   const [baseUsername, setBaseUsername] = useState("");
   const [baseEmail, setBaseEmail] = useState("");
   const [baseRoleName, setBaseRoleName] = useState("viewer");
+  const selectedUser = users.find((item) => item.user_id === rowID);
 
   // --- Pagination Constants --- //
   const maxRowUser = 10;
@@ -125,7 +275,8 @@ export default function UsersManagement() {
 
   /** --- Table Related Functions --- **/
   function handleUserSorting(sortBy: string) {
-    const newDir = sortBy === sortUsersBy && sortUsersDir === "ASC" ? "DESC" : "ASC";
+    const newDir =
+      sortBy === sortUsersBy && sortUsersDir === "ASC" ? "DESC" : "ASC";
     setSortUsersBy(sortBy);
     setSortUsersDir(newDir);
     setUsers([]);
@@ -240,7 +391,7 @@ export default function UsersManagement() {
       setUsersCount(response.count);
     } else {
       setToastMessage(
-        response?.error ?? "[fetchUsersCount]: An unexpected error occurred"
+        response?.error ?? "[fetchUsersCount]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -249,6 +400,8 @@ export default function UsersManagement() {
   }
 
   async function handleUserSubmit() {
+    if (!inputRoleName) return;
+
     if (!inputEmail.trim()) {
       setEmailError("Email is required.");
       return;
@@ -263,7 +416,7 @@ export default function UsersManagement() {
       username ?? "system",
       inputEmail.trim(),
       inputUsername.trim() || undefined,
-      inputRoleName
+      inputRoleName,
     );
 
     if (response.success) {
@@ -272,14 +425,20 @@ export default function UsersManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[AddUser]: An unexpected error occurred"
+        response?.error ?? "[AddUser]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
     }
 
     handleCloseUserModals();
-    getUsers(searchTerm, sortUsersBy, sortUsersDir, maxRowUser, currentUserPage);
+    getUsers(
+      searchTerm,
+      sortUsersBy,
+      sortUsersDir,
+      maxRowUser,
+      currentUserPage,
+    );
   }
 
   async function getUsers(
@@ -287,7 +446,7 @@ export default function UsersManagement() {
     sortby: string = sortUsersBy,
     sortdir: string = sortUsersDir,
     limit: number = maxRowUser,
-    page: number = currentUserPage
+    page: number = currentUserPage,
   ) {
     setLoading(true);
 
@@ -298,7 +457,7 @@ export default function UsersManagement() {
       setLoading(false);
     } else {
       setToastMessage(
-        response?.error ?? "[fetchUsers]: An unexpected error occurred"
+        response?.error ?? "[fetchUsers]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -314,7 +473,7 @@ export default function UsersManagement() {
       username ?? "system",
       rowID,
       newUsername.trim(),
-      newRoleName
+      newRoleName,
     );
 
     if (response.success) {
@@ -324,14 +483,20 @@ export default function UsersManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[UpdateUser]: An unexpected error occurred"
+        response?.error ?? "[UpdateUser]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
     }
 
     handleCloseUserModals();
-    getUsers(searchTerm, sortUsersBy, sortUsersDir, maxRowUser, currentUserPage);
+    getUsers(
+      searchTerm,
+      sortUsersBy,
+      sortUsersDir,
+      maxRowUser,
+      currentUserPage,
+    );
   }
 
   async function handleUserBlacklist() {
@@ -343,17 +508,25 @@ export default function UsersManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[BlacklistUser]: An unexpected error occurred"
+        response?.error ?? "[BlacklistUser]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
     }
 
     handleCloseUserModals();
-    getUsers(searchTerm, sortUsersBy, sortUsersDir, maxRowUser, currentUserPage);
+    getUsers(
+      searchTerm,
+      sortUsersBy,
+      sortUsersDir,
+      maxRowUser,
+      currentUserPage,
+    );
   }
 
   async function handleUserDelete() {
+    if (!canDeleteUser(selectedUser)) return;
+
     const response = await deleteUser(username ?? "system", rowID);
 
     if (response.success) {
@@ -362,14 +535,36 @@ export default function UsersManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[DeleteUser]: An unexpected error occurred"
+        response?.error ?? "[DeleteUser]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
     }
 
     handleCloseUserModals();
-    getUsers(searchTerm, sortUsersBy, sortUsersDir, maxRowUser, currentUserPage);
+    getUsers(
+      searchTerm,
+      sortUsersBy,
+      sortUsersDir,
+      maxRowUser,
+      currentUserPage,
+    );
+  }
+
+  function canDeleteUser(user: User | undefined) {
+    if (!user) return false;
+
+    const targetRoleName = normalizeRoleName(user.role_name);
+    const isSelf =
+      user.email.trim().toLowerCase() === username?.trim().toLowerCase();
+
+    if (currentRoleName === "superadmin" && isSelf) return false;
+    if (targetRoleName === "superadmin") return false;
+    if (targetRoleName === "superuser") {
+      return currentRoleName === "superuser" && !isSelf;
+    }
+
+    return !(currentRoleName === "superadmin" && isSelf);
   }
 
   /** --- Toast Related Functions --- **/
@@ -405,8 +600,32 @@ export default function UsersManagement() {
 
   /** --- UseEffects --- **/
   useEffect(() => {
+    async function getCurrentRole() {
+      if (!username) {
+        setCurrentRoleName("");
+        return;
+      }
+
+      const response = await fetchUserRole(username);
+      setCurrentRoleName(
+        response.success && response.data
+          ? normalizeRoleName(response.data.role_name)
+          : "",
+      );
+    }
+
+    void getCurrentRole();
+  }, [username]);
+
+  useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
-      void getUsers(searchTerm, sortUsersBy, sortUsersDir, maxRowUser, currentUserPage);
+      void getUsers(
+        searchTerm,
+        sortUsersBy,
+        sortUsersDir,
+        maxRowUser,
+        currentUserPage,
+      );
     }, 1500);
 
     return () => clearTimeout(delayDebounceFn);
@@ -420,7 +639,7 @@ export default function UsersManagement() {
         setRoles(response.data);
       } else {
         setToastMessage(
-          response?.error ?? "[fetchRoles]: An unexpected error occurred"
+          response?.error ?? "[fetchRoles]: An unexpected error occurred",
         );
         setToastType("error");
         setShowToast(true);
@@ -568,7 +787,10 @@ export default function UsersManagement() {
                   <TableCell>{item.email}</TableCell>
                   <TableCell className="capitalize">{item.role_name}</TableCell>
                   <TableCell>
-                    {!(item.role_name === "superuser") && (
+                    {(normalizeRoleName(item.role_name) !== "superuser" ||
+                      (currentRoleName === "superuser" &&
+                        item.email.trim().toLowerCase() !==
+                          username?.trim().toLowerCase())) && (
                       <a
                         onClick={() => loadEditData(item.user_id)}
                         className="text-primary-600 dark:text-primary-500 cursor-pointer font-medium hover:underline"
@@ -670,30 +892,13 @@ export default function UsersManagement() {
               <div className="mb-2 block">
                 <Label htmlFor="role_name">Assigned Role</Label>
               </div>
-              <Select
+              <RoleSearchDropdown
                 id="role_name"
+                roles={roles}
                 value={inputRoleName}
-                onChange={(e) => setInputRoleName(e.target.value)}
-                required
-              >
-                {roles.length > 0 ? (
-                  roles
-                    .filter(
-                      (role) =>
-                        role.role_name !== "superuser" &&
-                        role.role_name !== "superadmin",
-                    )
-                    .map((option) => (
-                      <option key={option.role_id} value={option.role_name}>
-                        {option.role_name}
-                      </option>
-                    ))
-                ) : (
-                  <option value="" disabled>
-                    No Roles
-                  </option>
-                )}
-              </Select>
+                currentRoleName={currentRoleName}
+                onChange={setInputRoleName}
+              />
             </div>
           </form>
         </ModalBody>
@@ -701,6 +906,7 @@ export default function UsersManagement() {
           <Button
             onClick={handleUserSubmit}
             disabled={
+              !inputRoleName ||
               !inputEmail.trim() ||
               !inputEmail.toLowerCase().endsWith("@alabang.sti.edu.ph")
             }
@@ -746,30 +952,13 @@ export default function UsersManagement() {
               <div className="mb-2 block">
                 <Label htmlFor="edit_role_name">Assigned Role</Label>
               </div>
-              <Select
+              <RoleSearchDropdown
                 id="edit_role_name"
+                roles={roles}
                 value={newRoleName}
-                onChange={(e) => editRoleName(e.target.value)}
-                required
-              >
-                {roles.length > 0 ? (
-                  roles
-                    .filter(
-                      (role) =>
-                        role.role_name !== "superuser" &&
-                        role.role_name !== "superadmin",
-                    )
-                    .map((option) => (
-                      <option key={option.role_id} value={option.role_name}>
-                        {option.role_name}
-                      </option>
-                    ))
-                ) : (
-                  <option value="" disabled>
-                    No Roles
-                  </option>
-                )}
-              </Select>
+                currentRoleName={currentRoleName}
+                onChange={editRoleName}
+              />
             </div>
           </form>
         </ModalBody>
@@ -777,7 +966,7 @@ export default function UsersManagement() {
           <div className="flex gap-3">
             <Button
               onClick={handleUserUpdate}
-              disabled={baseRoleName === newRoleName}
+              disabled={!newRoleName || baseRoleName === newRoleName}
             >
               Save
             </Button>
@@ -798,8 +987,22 @@ export default function UsersManagement() {
             </Tooltip>
 
             {/* Delete Button (HiTrash) */}
-            <Tooltip content="Delete User">
-              <Button color="red" onClick={() => setOpenDeleteUserModal(true)}>
+            <Tooltip
+              content={
+                canDeleteUser(selectedUser)
+                  ? "Delete User"
+                  : "You cannot delete this user"
+              }
+            >
+              <Button
+                color="red"
+                disabled={!canDeleteUser(selectedUser)}
+                onClick={() => {
+                  if (canDeleteUser(selectedUser)) {
+                    setOpenDeleteUserModal(true);
+                  }
+                }}
+              >
                 <HiTrash className="h-4 w-4" />
               </Button>
             </Tooltip>
@@ -851,7 +1054,11 @@ export default function UsersManagement() {
               Are you sure you want to delete this user?
             </h3>
             <div className="flex justify-center gap-4">
-              <Button color="red" onClick={handleUserDelete}>
+              <Button
+                color="red"
+                onClick={handleUserDelete}
+                disabled={!canDeleteUser(selectedUser)}
+              >
                 Yes, I&#39;m sure
               </Button>
               <Button
