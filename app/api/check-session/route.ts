@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import sql from "@/lib/database";
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const cookieStore = await cookies();
     const cookie = cookieStore.get("user_email");
@@ -13,21 +13,27 @@ export async function GET(request: NextRequest) {
 
     const email = cookie.value.trim().toLowerCase();
 
-    // Check if user exists and is not blacklisted
+    // Check if user exists
     const [userResult] = await sql`
       SELECT * FROM user_get_role(${email});
     `;
 
     if (!userResult) {
+      cookieStore.delete("user_email");
       return NextResponse.json({ authenticated: false });
     }
 
-    // Check blacklist status
-    const [blacklistResult] = await sql`
-      SELECT get_user_logoff_status(${email}) AS is_blacklisted;
+    // A logoff flag ends this session without treating the account as blacklisted.
+    const [logoffResult] = await sql`
+      SELECT get_user_logoff_status(${email}) AS logoff;
     `;
 
-    const isBlacklisted = blacklistResult?.is_blacklisted ?? false;
+    const isLoggedOff = logoffResult?.logoff ?? false;
+
+    if (isLoggedOff) {
+      cookieStore.delete("user_email");
+      return NextResponse.json({ authenticated: false, logoff: true });
+    }
 
     const username = userResult.username ?? email.split("@")[0];
 
@@ -35,13 +41,12 @@ export async function GET(request: NextRequest) {
       authenticated: true,
       email: email,
       username: username,
-      blacklisted: isBlacklisted,
     });
   } catch (error) {
     console.error("Failed to check session:", error);
     return NextResponse.json(
       { error: "Failed to check session" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

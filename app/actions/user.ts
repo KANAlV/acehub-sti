@@ -28,7 +28,8 @@ export async function authorizeAndSyncUser(
     );
 
     // 1. Superuser Check (Bypasses Domain & "Student" Name Checks)
-    const isSuperuser = normalizedRoleName === "superuser" || normalizedRoleName === "superadmin";
+    const isSuperuser =
+      normalizedRoleName === "superuser" || normalizedRoleName === "superadmin";
 
     if (!isSuperuser) {
       const isAllowedDomain = trimmedEmail.includes("@alabang.sti.edu");
@@ -81,7 +82,7 @@ export async function fetchUserRole(email: string) {
     const cookieStore = await cookies();
     const cookie = cookieStore.get("user_email");
 
-    const Email = (email === ""? cookie!.value :email);
+    const Email = email === "" ? cookie!.value : email;
 
     const [userRole] = await sql`
       SELECT * FROM user_get_role(${Email});
@@ -98,15 +99,16 @@ export async function fetchUserRole(email: string) {
 }
 
 export async function fetchUserLogoffStatus(
-  email: string
+  email: string,
 ): Promise<{ success: boolean; logoff?: boolean; error?: string }> {
   try {
     if (!email || !email.trim()) {
       return { success: false, error: "Email parameter is required." };
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     const [result] = await sql<{ get_user_logoff_status: boolean }[]>`
-      SELECT get_user_logoff_status(${email.trim()});
+      SELECT get_user_logoff_status(${normalizedEmail});
     `;
 
     return {
@@ -122,7 +124,9 @@ export async function fetchUserLogoffStatus(
   }
 }
 
-export async function fetchPscsIdByEmail(email?: string): Promise<{ success: boolean; pscs_id?: string; error?: string }> {
+export async function fetchPscsIdByEmail(
+  email?: string,
+): Promise<{ success: boolean; pscs_id?: string; error?: string }> {
   try {
     let Email = email;
 
@@ -134,7 +138,10 @@ export async function fetchPscsIdByEmail(email?: string): Promise<{ success: boo
     }
 
     if (!Email) {
-      return { success: false, error: "No email provided and no session cookie found." };
+      return {
+        success: false,
+        error: "No email provided and no session cookie found.",
+      };
     }
 
     const result = await sql`
@@ -145,7 +152,10 @@ export async function fetchPscsIdByEmail(email?: string): Promise<{ success: boo
     const pscsId = row?.pscs_id ? String(row.pscs_id) : undefined;
 
     if (!pscsId) {
-      return { success: false, error: "No associated teacher record found for this email." };
+      return {
+        success: false,
+        error: "No associated teacher record found for this email.",
+      };
     }
 
     return { success: true, pscs_id: pscsId };

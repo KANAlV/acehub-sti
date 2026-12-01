@@ -7,14 +7,12 @@ export async function POST(request: NextRequest) {
     const email = body.email;
 
     if (!email || typeof email !== "string") {
-      return NextResponse.json(
-        { error: "Invalid email" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Invalid email" }, { status: 400 });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     const cookieStore = await cookies();
-    cookieStore.set("user_email", email, {
+    cookieStore.set("user_email", normalizedEmail, {
       path: "/",
       maxAge: 60 * 60 * 24, // 1 day
       httpOnly: true,
@@ -27,7 +25,7 @@ export async function POST(request: NextRequest) {
     console.error("Failed to set user cookie:", error);
     return NextResponse.json(
       { error: "Failed to set cookie" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

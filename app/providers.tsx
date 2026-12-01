@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { MsalProvider } from "@azure/msal-react";
 import { msalInstance } from "@/lib/msal";
+import { fetchUserLogoffStatus } from "@/app/actions/user";
 
 interface SessionContextType {
   sessionEmail: string | null;
@@ -37,6 +38,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch("/api/check-session");
         const data = await res.json();
+        if (data.logoff) {
+          await fetch("/api/logout", { method: "POST" }).catch((error) =>
+            console.error("Failed to clear session cookie:", error),
+          );
+          try {
+            await msalInstance.clearCache();
+          } catch (error) {
+            console.error("Failed to clear MSAL cache:", error);
+          }
+          msalInstance.setActiveAccount(null);
+          window.location.replace("/login");
+          return;
+        }
+
         if (data.authenticated && data.email) {
           cookieEmail = data.email;
           cookieUsername = data.username || data.email.split("@")[0];
@@ -48,10 +63,29 @@ export function Providers({ children }: { children: React.ReactNode }) {
       // 3. Check for accounts in memory (popup auth stores tokens in memory)
       // Match the cached account to the cookie email so we pick the correct user after reload
       const currentAccounts = msalInstance.getAllAccounts();
+      const accountEmail = cookieEmail || currentAccounts[0]?.username;
+
+      if (accountEmail) {
+        const logoffStatus = await fetchUserLogoffStatus(accountEmail);
+        if (logoffStatus.success && logoffStatus.logoff) {
+          await fetch("/api/logout", { method: "POST" }).catch((error) =>
+            console.error("Failed to clear session cookie:", error),
+          );
+          try {
+            await msalInstance.clearCache();
+          } catch (error) {
+            console.error("Failed to clear MSAL cache:", error);
+          }
+          msalInstance.setActiveAccount(null);
+          window.location.replace("/login");
+          return;
+        }
+      }
+
       if (currentAccounts.length > 0) {
         if (cookieEmail) {
           const matchingAccount = currentAccounts.find(
-            (acc) => acc.username.toLowerCase() === cookieEmail.toLowerCase()
+            (acc) => acc.username.toLowerCase() === cookieEmail.toLowerCase(),
           );
           if (matchingAccount) {
             msalInstance.setActiveAccount(matchingAccount);
@@ -82,7 +116,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <SessionContext.Provider value={{ sessionEmail, sessionName, sessionLoaded }}>
+    <SessionContext.Provider
+      value={{ sessionEmail, sessionName, sessionLoaded }}
+    >
       <MsalProvider instance={msalInstance}>{children}</MsalProvider>
     </SessionContext.Provider>
   );

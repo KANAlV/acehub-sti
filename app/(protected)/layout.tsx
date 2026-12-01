@@ -1,7 +1,6 @@
 "use client";
 
 import "@/app/globals.css";
-import { msalInstance } from "@/lib/msal";
 import {
   Avatar,
   Button,
@@ -47,7 +46,10 @@ import {
 import Image from "next/image";
 import { FaCubes } from "react-icons/fa6";
 import { fetchUserRole } from "@/app/actions/user";
-import { VerifyBlacklistStatus } from "@/utils/verifyBlacklistStatus";
+import {
+  isUserBlacklisted,
+  isUserLoggedOff,
+} from "@/utils/verifyBlacklistStatus";
 import { MdOutlineEditCalendar } from "react-icons/md";
 import { useMsal } from "@azure/msal-react";
 import { InteractionRequiredAuthError } from "@azure/msal-browser";
@@ -81,7 +83,14 @@ export default function ProtectedLayout({
   const msalAccount = instance.getActiveAccount() || accounts[0];
 
   // Fallback to cookie session when MSAL memory is empty (after page reload)
-  const account = msalAccount || (sessionEmail ? { username: sessionEmail, name: sessionName || sessionEmail.split("@")[0] } : null);
+  const account =
+    msalAccount ||
+    (sessionEmail
+      ? {
+          username: sessionEmail,
+          name: sessionName || sessionEmail.split("@")[0],
+        }
+      : null);
 
   const router = useRouter();
   const pathname = usePathname();
@@ -158,12 +167,56 @@ export default function ProtectedLayout({
     void checkPerm();
   }, [permissions]);
 
-  /** --- Blacklist Checker --- **/
+  /** --- Logoff Checker --- **/
   useEffect(() => {
-    if (account?.username) {
-      void VerifyBlacklistStatus(account.username);
+    if (!account?.username) return;
+
+    let isCancelled = false;
+    let isLoggingOut = false;
+
+    async function logOutAndRedirect(destination: string) {
+      if (isLoggingOut) return;
+      isLoggingOut = true;
+
+      await fetch("/api/logout", { method: "POST" }).catch((error) =>
+        console.error("Failed to clear session cookie:", error),
+      );
+
+      try {
+        await instance.clearCache();
+      } catch (error) {
+        console.error("Failed to clear MSAL cache:", error);
+      }
+
+      instance.setActiveAccount(null);
+      window.location.replace(destination);
     }
-  }, [account?.username, pathname]);
+
+    async function checkSessionStatus() {
+      if (isLoggingOut) return;
+
+      const blacklisted = await isUserBlacklisted(account.username);
+      if (blacklisted && !isCancelled) {
+        await logOutAndRedirect("/blacklisted");
+        return;
+      }
+
+      const isLoggedOff = await isUserLoggedOff(account.username);
+      if (isLoggedOff && !isCancelled) {
+        await logOutAndRedirect("/login");
+      }
+    }
+
+    void checkSessionStatus();
+    const intervalId = window.setInterval(() => {
+      void checkSessionStatus();
+    }, 30_000);
+
+    return () => {
+      isCancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [account?.username, instance, pathname, router]);
 
   function closeToast() {
     setShowToast(false);
@@ -243,9 +296,7 @@ export default function ProtectedLayout({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: account.username }),
-      }).catch((err) =>
-        console.warn("Failed to set user_email cookie:", err)
-      );
+      }).catch((err) => console.warn("Failed to set user_email cookie:", err));
     }
   }, [account?.username]);
 
@@ -287,7 +338,7 @@ export default function ProtectedLayout({
 
         <NavbarBrand
           onClick={() => {
-            router.push("/");
+            router.push("/dashboard");
           }}
           className="cursor-pointer"
         >
