@@ -2713,7 +2713,7 @@ export async function createTeacher(actor: string, input: TeacherInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_teacher",
       `email: '${input.email ?? "N/A"}', surname: '${input.surname ?? "N/A"}'`,
     );
@@ -2758,7 +2758,7 @@ export async function updateTeacher(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_teacher",
       `
         teacher_id: '${teacherId}' | 
@@ -2795,7 +2795,7 @@ export async function archiveTeacher(actor: string, teacherId: string) {
       SELECT teachers_archive(${teacherId}::UUID);
     `;
 
-    await createLog(actor, "archive_teacher", `teacher_id: '${teacherId}'`);
+    await createLog("", "archive_teacher", `teacher_id: '${teacherId}'`);
 
     return { success: true };
   } catch (error) {
