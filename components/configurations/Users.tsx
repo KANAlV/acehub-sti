@@ -40,6 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { filterAlphanumericUnderscore, filterEmail } from "@/utils/validation";
 import { useMsal } from "@azure/msal-react";
+import { useSession } from "@/app/providers";
 
 interface User {
   user_id: string;
@@ -214,8 +215,9 @@ function RoleSearchDropdown({
 
 export default function UsersManagement() {
   const { instance, accounts } = useMsal();
+  const { sessionEmail } = useSession();
   const activeAccount = instance.getActiveAccount() || accounts[0];
-  const username = activeAccount?.username;
+  const username = activeAccount?.username || sessionEmail || undefined;
   const [currentRoleName, setCurrentRoleName] = useState("");
   const [isLoading, setLoading] = useState(true);
 
