@@ -1371,7 +1371,7 @@ export async function createCurriculum(actor: string, input: CurriculumInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_curriculum",
       `curriculum_version: '${input.curriculum_version}'`,
     );
@@ -1460,7 +1460,7 @@ export async function createAcademicYear(actor: string, aySem: string) {
       SELECT academic_year_create(${aySem});
     `;
 
-    await createLog(actor, "create_academic_year", `ay_sem: '${aySem}'`);
+    await createLog("", "create_academic_year", `ay_sem: '${aySem}'`);
 
     return {
       success: true,
@@ -1487,7 +1487,7 @@ export async function updateAcademicYear(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_academic_year",
       `old: '${oldAySem}', new: '${newAySem}'`,
     );
@@ -1512,7 +1512,7 @@ export async function deleteAcademicYear(actor: string, aySem: string) {
       SELECT academic_year_delete(${aySem});
     `;
 
-    await createLog(actor, "delete_academic_year", `ay_sem: '${aySem}'`);
+    await createLog("", "delete_academic_year", `ay_sem: '${aySem}'`);
 
     return { success: true };
   } catch (error) {
@@ -1871,7 +1871,7 @@ export async function createRoom(actor: string, input: RoomInput) {
       );
     `;
 
-    await createLog(actor, "create_room", `room_name: '${input.room_name}'`);
+    await createLog("", "create_room", `room_name: '${input.room_name}'`);
 
     return {
       success: true,
@@ -1903,7 +1903,7 @@ export async function updateRoom(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_room",
       `
     room_id: '${roomId}' | 
@@ -1930,7 +1930,7 @@ export async function deleteRoom(actor: string, roomId: string) {
       SELECT rooms_delete(${roomId}::UUID);
     `;
 
-    await createLog(actor, "delete_room", `room_id: '${roomId}'`);
+    await createLog("", "delete_room", `room_id: '${roomId}'`);
 
     return { success: true };
   } catch (error) {
@@ -2039,7 +2039,7 @@ export async function createProgram(actor: string, input: ProgramInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_program",
       `program_code: '${input.program_code}'`,
     );
@@ -2074,7 +2074,7 @@ export async function updateProgram(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_program",
       `
         program_code: '${programCode}' | 
@@ -2101,7 +2101,7 @@ export async function deleteProgram(actor: string, programCode: string) {
       SELECT programs_delete(${programCode});
     `;
 
-    await createLog(actor, "delete_program", `program_code: '${programCode}'`);
+    await createLog("", "delete_program", `program_code: '${programCode}'`);
 
     return { success: true };
   } catch (error) {
@@ -2332,7 +2332,7 @@ export async function createSubject(actor: string, input: SubjectInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_subject",
       `course_code: '${input.course_code}', course_name: '${input.course_name}'`,
     );
@@ -2372,7 +2372,7 @@ export async function updateSubject(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_subject",
       `
         subject_id: '${subjectId}' | 
@@ -2406,7 +2406,7 @@ export async function deleteSubject(actor: string, subjectId: string) {
       SELECT subjects_delete(${subjectId});
     `;
 
-    await createLog(actor, "delete_subject", `subject_id: '${subjectId}'`);
+    await createLog("", "delete_subject", `subject_id: '${subjectId}'`);
 
     return {
       success: true,
@@ -2546,7 +2546,7 @@ export async function syncSubjectAQ(actor: string, input: SyncSubjectAQInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "sync_subject_aq",
       `course_name: '${input.courseName}', program_code: '${input.programCode}', aq_count: ${input.aqs.length}`,
     );
@@ -3588,7 +3588,7 @@ export async function createMaq(actor: string, aq: string) {
       SELECT maq_create(${aq});
     `;
 
-    await createLog(actor, "create_maq", `aq: '${aq}'`);
+    await createLog("", "create_maq", `aq: '${aq}'`);
 
     return {
       success: true,
@@ -3610,7 +3610,7 @@ export async function deleteMaq(actor: string, aq: string) {
       SELECT maq_delete(${aq});
     `;
 
-    await createLog(actor, "delete_maq", `aq: '${aq}'`);
+    await createLog("", "delete_maq", `aq: '${aq}'`);
 
     return { success: true };
   } catch (error) {
@@ -3632,7 +3632,7 @@ export async function createMaqCluster(actor: string, clusterName: string) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_maq_cluster",
       `cluster_name: '${clusterName}'`,
     );
@@ -3746,7 +3746,7 @@ export async function deleteMaqCluster(actor: string, clusterName: string) {
     `;
 
     await createLog(
-      actor,
+      "",
       "delete_maq_cluster",
       `cluster_name: '${clusterName}'`,
     );
@@ -3777,7 +3777,7 @@ export async function syncMaqClusterEntries(
     `;
 
     await createLog(
-      actor,
+      "",
       "sync_maq_cluster_entries",
       `cluster_name: '${clusterName}', count: ${aqs.length}`,
     );
@@ -3900,7 +3900,7 @@ export async function createFcce(actor: string, input: FcceInput) {
     `;
 
     await createLog(
-      actor,
+      "",
       "create_fcce",
       `pscs_id: '${input.pscs_id}', course_name: '${input.course_name}', ay_sem: '${input.ay_sem ?? "N/A"}'`,
     );
@@ -3937,7 +3937,7 @@ export async function updateFcce(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_fcce",
       `
         fcce_id: '${fcceId}' | 
@@ -3966,7 +3966,7 @@ export async function deleteFcce(actor: string, fcceId: string) {
       SELECT fcce_delete(${fcceId}::UUID);
     `;
 
-    await createLog(actor, "delete_fcce", `fcce_id: '${fcceId}'`);
+    await createLog("", "delete_fcce", `fcce_id: '${fcceId}'`);
 
     return { success: true };
   } catch (error) {
@@ -3988,7 +3988,7 @@ export async function archiveAllActiveFcce(actor: string) {
     const count = result?.fcce_archive_all_active ?? 0;
 
     await createLog(
-      actor,
+      "",
       "archive_all_active_fcce",
       `archived ${count} record(s)`,
     );
@@ -4703,7 +4703,7 @@ export async function createDepartment(actor: string, deptName: string) {
       SELECT departments_create(${deptName});
     `;
 
-    await createLog(actor, "create_department", `dept_name: '${deptName}'`);
+    await createLog("", "create_department", `dept_name: '${deptName}'`);
 
     return {
       success: true,
@@ -4730,7 +4730,7 @@ export async function updateDepartment(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_department",
       `old_dept_name: '${oldDeptName}' | new_dept_name: '${newDeptName}'`,
     );
@@ -4755,7 +4755,7 @@ export async function deleteDepartment(actor: string, deptName: string) {
       SELECT departments_delete(${deptName});
     `;
 
-    await createLog(actor, "delete_department", `dept_name: '${deptName}'`);
+    await createLog("", "delete_department", `dept_name: '${deptName}'`);
 
     return { success: true };
   } catch (error) {
@@ -4843,7 +4843,7 @@ export async function createUser(
     `;
 
     await createLog(
-      actor,
+      "",
       "create_user",
       `email: '${email}' | role: '${roleName}'`,
     );
@@ -4878,7 +4878,7 @@ export async function updateUser(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_user",
       `user_id: '${userId}' | username: '${username}' | role: '${roleName}'`,
     );
@@ -4899,7 +4899,7 @@ export async function deleteUser(actor: string, userId: string) {
       SELECT manage_users_delete(${userId}::UUID);
     `;
 
-    createLog(actor, "delete_user", `user_id: '${userId}'`);
+    createLog("", "delete_user", `user_id: '${userId}'`);
 
     return { success: true };
   } catch (error) {
@@ -5057,7 +5057,7 @@ export async function createRole(actor: string, input: RoleInput) {
       );
     `;
 
-    await createLog(actor, "create_role", `role_name: '${input.role_name}'`);
+    await createLog("", "create_role", `role_name: '${input.role_name}'`);
 
     return {
       success: true,
@@ -5100,7 +5100,7 @@ export async function updateRole(
     `;
 
     await createLog(
-      actor,
+      "",
       "update_role",
       `
       role_id: '${roleId}' | 
@@ -5137,7 +5137,7 @@ export async function deleteRole(actor: string, roleId: string) {
       SELECT roles_delete(${roleId}::UUID);
     `;
 
-    await createLog(actor, "delete_role", `role_id: '${roleId}'`);
+    await createLog("", "delete_role", `role_id: '${roleId}'`);
 
     return { success: true };
   } catch (error) {
@@ -5260,7 +5260,7 @@ export async function addToBlacklist(actor: string, userId: string) {
       SELECT manage_blacklist_create(${userId}::UUID);
     `;
 
-    await createLog(actor, "add_blacklist", `user_id: '${userId}'`);
+    await createLog("", "add_blacklist", `user_id: '${userId}'`);
 
     return {
       success: true,
@@ -5283,7 +5283,7 @@ export async function removeFromBlacklist(actor: string, blacklistId: string) {
     `;
 
     await createLog(
-      actor,
+      "",
       "remove_blacklist",
       `blacklist_id: '${blacklistId}'`,
     );
