@@ -553,6 +553,17 @@ export default function UsersManagement() {
     );
   }
 
+  function canEditUser(user: User) {
+    const targetRoleName = normalizeRoleName(user.role_name);
+
+    if (targetRoleName === "superadmin") return false;
+    if (targetRoleName === "superuser") {
+      return currentRoleName === "superadmin" || currentRoleName === "superuser";
+    }
+
+    return true;
+  }
+
   function canDeleteUser(user: User | undefined) {
     if (!user) return false;
 
@@ -789,10 +800,7 @@ export default function UsersManagement() {
                   <TableCell>{item.email}</TableCell>
                   <TableCell className="capitalize">{item.role_name}</TableCell>
                   <TableCell>
-                    {(normalizeRoleName(item.role_name) !== "superuser" ||
-                      (currentRoleName === "superuser" &&
-                        item.email.trim().toLowerCase() !==
-                          username?.trim().toLowerCase())) && (
+                    {canEditUser(item) && (
                       <a
                         onClick={() => loadEditData(item.user_id)}
                         className="text-primary-600 dark:text-primary-500 cursor-pointer font-medium hover:underline"
