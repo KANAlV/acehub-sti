@@ -15,15 +15,19 @@ import {
 } from "@/app/actions/system";
 import sql from "@/lib/database";
 import {
+  filterRoomsByTeacherPreference,
   findPreferredRoom,
-  findPreferredRooms,
   getTeacherPreferenceMatchScore,
+  matchesSelectedTeacherOfferingPreferences,
+  matchesSelectedTeacherTimePreference,
+  type TeacherTimePreference,
 } from "@/utils/autoSchedulePreferences";
 import {
   formatGeneratedScheduleValidationError,
   splitScheduleMeetingUnits,
   validateGeneratedSchedule,
 } from "@/utils/autoScheduleValidation";
+import { buildTemplateTeacherBySubject } from "@/utils/preassignmentTemplate";
 import {
   getFatigueRiskEntries,
   hasFatigueRiskForEntry,
@@ -51,7 +55,9 @@ import { isTeacherTimeWithinAvailability } from "@/utils/teacherAvailability";
 import {
   getSectionSubjectOfferingKey,
   getSectionSubjectOfferings,
+  optimizeTeacherOfferingAssignments,
   rankTeachersByScheduleConflicts,
+  type TeacherOfferingForMatching,
 } from "@/utils/autoScheduleTeacherAssignments";
 
 /** --- INTERFACES --- **/
@@ -286,9 +292,7 @@ export interface TeacherRecord {
   fcces?: unknown;
   preferences?: {
     preferred_rooms?: string[];
-    preferred_times?: Array<
-      string | { day: string; start_time: string; end_time: string }
-    >;
+    preferred_times?: TeacherTimePreference[];
     preferred_year?: string[];
     preferred_subjects?: string[];
   };
@@ -1888,6 +1892,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
   precomputedSubjects?: SubjectRequirementRecord[],
   shsTerm: string = "Term 1",
   testMode: boolean = false,
+  templateAssignments: { teacher_id: string; subject_id: string }[] = [],
 ): Promise<ScheduleAssignmentResult> {
   try {
     const needsAvailabilityLookup = teachersForGeneration.some(
@@ -1992,6 +1997,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
     const subjectTeacherMap = new Map<string, string>();
     const subjectTeacherNameMap = new Map<string, string>();
     const teacherLoad = new Map<string, number>();
+    const preassignedTeacherBySubject = buildTemplateTeacherBySubject(
+      templateAssignments,
+    );
+    const teacherCandidatesByOfferingKey = new Map<
+      string,
+      TeacherOfferingForMatching["candidates"]
+    >();
 
     // Fetch subjects for mapping
     let subjectsForMapping = precomputedSubjects;
@@ -2156,22 +2168,18 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         });
       }
 
-      function teacherPrefersSubject(
+      function teacherMatchesSelectedOfferingPreferences(
         teacher: TeacherRecord,
         courseName: string,
         courseCode: string,
+        yearTerm: string | null | undefined,
       ): boolean {
-        const normalized = (teacher.employment_type || "").toLowerCase();
-        const isPartTime = normalized.includes("part");
-        if (!isPartTime) return true;
-        const prefSubjects = teacher.preferences?.preferred_subjects;
-        if (!prefSubjects || prefSubjects.length === 0) return true;
-        const courseNameLower = courseName.trim().toLowerCase();
-        const courseCodeLower = courseCode.trim().toLowerCase();
-        return prefSubjects.some((pref) => {
-          const prefLower = pref.trim().toLowerCase();
-          return prefLower === courseNameLower || prefLower === courseCodeLower;
-        });
+        return matchesSelectedTeacherOfferingPreferences(
+          teacher.preferences,
+          courseName,
+          courseCode,
+          yearTerm,
+        );
       }
 
       // Assign teachers per section offering so parallel sections can use different instructors.
@@ -2186,7 +2194,20 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         const courseName = subject.course_name || "";
         const courseCode = subject.course_code || "";
         const requiredAqs = subject.required_aqs || [];
-        const preferenceRankedTeachers = [...activeTeachers].sort(
+        const preassignedTeacherId = preassignedTeacherBySubject.get(
+          subject.subject_id,
+        );
+        const offeringTeachers = preassignedTeacherId
+          ? activeTeachers.filter(
+              (teacher) => teacher.teacher_id === preassignedTeacherId,
+            )
+          : activeTeachers;
+        if (preassignedTeacherId && offeringTeachers.length === 0) {
+          throw new Error(
+            `The selected template assigns ${courseCode || courseName} to a teacher who is no longer active.`,
+          );
+        }
+        const preferenceRankedTeachers = [...offeringTeachers].sort(
           (a, b) =>
             getTeacherPreferenceMatchScore(
               b.preferences,
@@ -2207,6 +2228,46 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           teacherAssignedScheduleEntries,
         );
 
+        teacherCandidatesByOfferingKey.set(
+          offeringKey,
+          scheduleRankedTeachers.flatMap((teacher, scheduleRank) => {
+            if (
+              !preassignedTeacherId &&
+              !teacherMatchesSelectedOfferingPreferences(
+                teacher,
+                courseName,
+                courseCode,
+                subject.year_term,
+              )
+            ) {
+              return [];
+            }
+
+            const aqMatches = teacherAqMatches(teacher, requiredAqs);
+            const fcceMatches = teacherFcceMatches(teacher, courseName);
+            const matchTier =
+              preassignedTeacherId || (aqMatches && fcceMatches)
+                ? 0
+                : aqMatches
+                  ? 1
+                  : 2;
+
+            return [
+              {
+                teacherId: teacher.teacher_id,
+                matchTier,
+                scheduleRank,
+                preferenceScore: getTeacherPreferenceMatchScore(
+                  teacher.preferences,
+                  courseName,
+                  courseCode,
+                  subject.year_term,
+                ),
+              },
+            ];
+          }),
+        );
+
         let bestTeacher: TeacherRecord | null = null;
 
         // First pass: AQ + FCCE + preference match
@@ -2215,9 +2276,24 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           const absoluteMax = loadLimit + overloadMax;
           const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
           if (currentLoad + totalUnits > absoluteMax) continue;
-          if (!teacherPrefersSubject(teacher, courseName, courseCode)) continue;
-          if (!teacherAqMatches(teacher, requiredAqs)) continue;
-          if (!teacherFcceMatches(teacher, courseName)) continue;
+          if (
+            !preassignedTeacherId &&
+            !teacherMatchesSelectedOfferingPreferences(
+              teacher,
+              courseName,
+              courseCode,
+              subject.year_term,
+            )
+          ) {
+            continue;
+          }
+          if (
+            !preassignedTeacherId &&
+            (!teacherAqMatches(teacher, requiredAqs) ||
+              !teacherFcceMatches(teacher, courseName))
+          ) {
+            continue;
+          }
           bestTeacher = teacher;
           break;
         }
@@ -2229,9 +2305,21 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             const absoluteMax = loadLimit + overloadMax;
             const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
             if (currentLoad + totalUnits > absoluteMax) continue;
-            if (!teacherPrefersSubject(teacher, courseName, courseCode))
+            if (
+              !preassignedTeacherId &&
+              !teacherMatchesSelectedOfferingPreferences(
+                teacher,
+                courseName,
+                courseCode,
+                subject.year_term,
+              )
+            )
               continue;
-            if (!teacherAqMatches(teacher, requiredAqs)) continue;
+            if (
+              !preassignedTeacherId &&
+              !teacherAqMatches(teacher, requiredAqs)
+            )
+              continue;
             bestTeacher = teacher;
             break;
           }
@@ -2244,7 +2332,15 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             const absoluteMax = loadLimit + overloadMax;
             const currentLoad = teacherLoad.get(teacher.teacher_id) || 0;
             if (currentLoad + totalUnits > absoluteMax) continue;
-            if (!teacherPrefersSubject(teacher, courseName, courseCode))
+            if (
+              !preassignedTeacherId &&
+              !teacherMatchesSelectedOfferingPreferences(
+                teacher,
+                courseName,
+                courseCode,
+                subject.year_term,
+              )
+            )
               continue;
             bestTeacher = teacher;
             break;
@@ -2265,6 +2361,61 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           );
         }
       }
+
+      const offeringsForOptimization: TeacherOfferingForMatching[] =
+        getSectionSubjectOfferings(sectionAssignments).map(
+          ({ key: offeringKey, subject }) => ({
+            key: offeringKey,
+            units: (subject.lecture_units || 0) + (subject.lab_units || 0),
+            meetings: (seedScheduleEntriesByOfferingKey.get(offeringKey) ?? []).map(
+              ({ day, startTime, endTime }) => ({ day, startTime, endTime }),
+            ),
+            candidates: teacherCandidatesByOfferingKey.get(offeringKey) ?? [],
+          }),
+        );
+      const matchingOptimization = optimizeTeacherOfferingAssignments(
+        offeringsForOptimization,
+        activeTeachers.map((teacher) => ({
+          teacherId: teacher.teacher_id,
+          maxLoad:
+            getFacultyLoadLimit(teacher.employment_type) + overloadMax,
+        })),
+        subjectTeacherMap,
+      );
+
+      subjectTeacherMap.clear();
+      subjectTeacherNameMap.clear();
+      teacherLoad.clear();
+      teacherAssignedScheduleEntries.length = 0;
+
+      for (const [offeringKey, teacherId] of matchingOptimization.assignments) {
+        const teacher = activeTeachers.find(
+          (candidate) => candidate.teacher_id === teacherId,
+        );
+        if (!teacher) continue;
+
+        subjectTeacherMap.set(offeringKey, teacherId);
+        subjectTeacherNameMap.set(offeringKey, teacher.full_name);
+        teacherAssignedScheduleEntries.push(
+          ...(seedScheduleEntriesByOfferingKey.get(offeringKey) ?? []).map(
+            (entry) => ({ ...entry, teacherId }),
+          ),
+        );
+      }
+      for (const [teacherId, load] of matchingOptimization.loads) {
+        teacherLoad.set(teacherId, load);
+      }
+
+      console.info("[AutoScheduleGeneration] Teacher assignment optimization", {
+        offeringCount: offeringsForOptimization.length,
+        assignedOfferingCount: matchingOptimization.assignments.size,
+        unassignedOfferingCount:
+          matchingOptimization.unassignedOfferingKeys.length,
+        utilizedTeacherCount:
+          activeTeachers.length - matchingOptimization.unusedTeacherIds.length,
+        unusedTeacherCount: matchingOptimization.unusedTeacherIds.length,
+        reassignmentSearchNodes: matchingOptimization.reassignmentSearchNodes,
+      });
     }
 
     // 4. Now call the original generateRoomAndClassSchedules but with teacher-aware time constraints
@@ -2341,31 +2492,19 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       );
     }
 
-    // Helper: check if teacher prefers this time slot
+    // Check whether the selected teacher time preference permits this slot.
     function teacherPrefersTime(
       teacher: TeacherRecord,
       day: string,
       startTime: string,
       endTime: string,
     ): boolean {
-      const prefTimes = teacher.preferences?.preferred_times;
-      if (!prefTimes || prefTimes.length === 0) return true;
-      const slotRange = `${startTime}-${endTime}`;
-      return prefTimes.some((pref) => {
-        if (typeof pref !== "string") {
-          return (
-            pref.day.toLowerCase() === day.toLowerCase() &&
-            timeToMinutes(pref.start_time) <= timeToMinutes(startTime) &&
-            timeToMinutes(pref.end_time) >= timeToMinutes(endTime)
-          );
-        }
-        const prefLower = pref.toLowerCase();
-        return (
-          prefLower.includes(startTime.toLowerCase()) ||
-          prefLower.includes(endTime.toLowerCase()) ||
-          prefLower.includes(slotRange.toLowerCase())
-        );
-      });
+      return matchesSelectedTeacherTimePreference(
+        teacher.preferences?.preferred_times,
+        day,
+        startTime,
+        endTime,
+      );
     }
 
     // Re-process entries: if assigned teacher's constraints are violated, mark for re-scheduling
@@ -2419,20 +2558,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ) {
           valid = false;
         }
-        // Check preferred times
-        if (
-          !teacherPrefersTime(
-            teacher,
-            entry.day,
-            entry.startTime,
-            entry.endTime,
-          )
-        ) {
-          valid = false;
-        }
       }
 
-      // Part-Time Full Load: can handle evening, but prefer preferred times
+      // Part-Time Full Load: can handle evening times, subject to availability.
       if (category === "part_time_full_load") {
         if (
           !isTeacherWithinAvailability(
@@ -2444,22 +2572,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ) {
           valid = false;
         }
-        // Can handle 6PM-10PM, but respect preferred times if set
-        if (
-          !teacherPrefersTime(
-            teacher,
-            entry.day,
-            entry.startTime,
-            entry.endTime,
-          )
-        ) {
-          // For part-time full load, we still allow it but flag for potential re-scheduling
-          // Only block if there are preferred times and this doesn't match
-          const prefTimes = teacher.preferences?.preferred_times;
-          if (prefTimes && prefTimes.length > 0) {
-            valid = false;
-          }
-        }
+      }
+
+      if (
+        !teacherPrefersTime(teacher, entry.day, entry.startTime, entry.endTime)
+      ) {
+        valid = false;
       }
 
       const startsLate = timeToMinutes(entry.startTime) >= 19 * 60 + 30;
@@ -2494,11 +2612,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           const teacher = entry.teacherId
             ? teacherInfoMap.get(entry.teacherId)
             : undefined;
-          if (
-            teacher &&
-            getEmploymentCategory(teacher) === "full_time" &&
-            (teacher.preferences?.preferred_rooms?.length ?? 0) > 0
-          ) {
+          if (teacher && (teacher.preferences?.preferred_rooms?.length ?? 0) > 0) {
             needsReschedule.add(
               getSectionSubjectOfferingKey(entry.sectionCode, entry.subjectId),
             );
@@ -2571,7 +2685,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             roomId: preferredRoom.room_id,
             roomName: preferredRoom.room_name || entry.roomName,
           };
-        } else if (teacher && getEmploymentCategory(teacher) === "full_time") {
+        } else {
           needsReschedule.add(
             getSectionSubjectOfferingKey(entry.sectionCode, entry.subjectId),
           );
@@ -2792,17 +2906,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ) {
           return false;
         }
-        if (
-          category === "part_time" &&
-          !teacherPrefersTime(teacher, day, startTime, endTime)
-        ) {
-          return false;
-        }
-        if (
-          category === "part_time_full_load" &&
-          (teacher.preferences?.preferred_times?.length ?? 0) > 0 &&
-          !teacherPrefersTime(teacher, day, startTime, endTime)
-        ) {
+        if (!teacherPrefersTime(teacher, day, startTime, endTime)) {
           return false;
         }
         return true;
@@ -2860,20 +2964,11 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ? teacherInfoMap.get(entry.teacherId)
             : undefined;
           const preferredRooms = teacher?.preferences?.preferred_rooms || [];
-          const preferredRoomOptions = findPreferredRooms(
+          const preferredRoomOptions = filterRoomsByTeacherPreference(
             compatibleRooms,
             preferredRooms,
           );
-          const preferredRoomIds = new Set(
-            preferredRoomOptions.map((room) => room.room_id),
-          );
-          const orderedRooms = [
-            ...preferredRoomOptions,
-            ...compatibleRooms.filter(
-              (room) => !preferredRoomIds.has(room.room_id),
-            ),
-          ];
-          return orderedRooms.map((room) => ({
+          return preferredRoomOptions.map((room) => ({
             roomId: room.room_id,
             roomName: room.room_name || "Unassigned Room",
           }));

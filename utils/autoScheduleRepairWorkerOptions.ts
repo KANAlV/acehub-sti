@@ -5,15 +5,17 @@ import {
   type RepairScheduleOptions,
 } from "./autoScheduleRepair.ts";
 import type { GeneratedScheduleEntry } from "./autoScheduleValidation.ts";
+import {
+  matchesSelectedTeacherTimePreference,
+  type TeacherTimePreference,
+} from "./autoSchedulePreferences.ts";
 
 export type RepairWorkerConflictMode =
   | "same-subject"
   | "same-course-code"
   | "none";
 
-export type RepairWorkerPreferredTime =
-  | string
-  | { day: string; start_time: string; end_time: string };
+export type RepairWorkerPreferredTime = TeacherTimePreference;
 
 export interface RepairWorkerPreferenceRules {
   teachers: Array<{
@@ -200,23 +202,12 @@ function teacherPrefersTime(
   startTime: string,
   endTime: string,
 ): boolean {
-  if (!preferredTimes?.length) return true;
-  const slotRange = `${startTime}-${endTime}`;
-  return preferredTimes.some((preference) => {
-    if (typeof preference !== "string") {
-      return (
-        preference.day.toLowerCase() === day.toLowerCase() &&
-        timeToMinutes(preference.start_time) <= timeToMinutes(startTime) &&
-        timeToMinutes(preference.end_time) >= timeToMinutes(endTime)
-      );
-    }
-    const normalized = preference.toLowerCase();
-    return (
-      normalized.includes(startTime.toLowerCase()) ||
-      normalized.includes(endTime.toLowerCase()) ||
-      normalized.includes(slotRange.toLowerCase())
-    );
-  });
+  return matchesSelectedTeacherTimePreference(
+    preferredTimes,
+    day,
+    startTime,
+    endTime,
+  );
 }
 
 export function createRepairScheduleOptionsFromWorkerConfiguration<

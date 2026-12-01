@@ -73,6 +73,7 @@ import {
   fetchTeachersWithAqFcceAndPreferences,
   TeacherAqItem,
   TeacherFcceItem,
+  TeacherWithAqFcceAndPreferences,
   getTeachersWithoutPreassignmentCount,
   deletePreassignmentTemplate,
   PreassignmentTemplateConfig,
@@ -85,6 +86,7 @@ import {
   HiQuestionMarkCircle,
 } from "react-icons/hi2";
 import { useRouter } from "next/navigation";
+import { getTeacherPreferenceMatchScore } from "@/utils/autoSchedulePreferences";
 
 /* FETCH BY ID / CURRICULUM FORMAT */
 export interface CurriculumRecord {
@@ -124,6 +126,16 @@ interface TeacherPreassignmentManagementProps {
 interface DisplayWarningProps {
   count: number;
   dm: boolean;
+}
+
+interface AutoAssignProgressState {
+  status: string;
+  percentage: number;
+  completed: number;
+  total: number;
+  matched: number;
+  remaining: number;
+  finished: boolean;
 }
 
 export default function TeacherPreassignmentManagement({
@@ -199,6 +211,21 @@ export default function TeacherPreassignmentManagement({
     useState(false);
   const [openDeleteModal, setOpenDeleteModal] = useState(false);
   const [openTemplateDeleteModal, setOpenTemplateDeleteModal] = useState(false);
+  const [openAutoAssignConfirmModal, setOpenAutoAssignConfirmModal] =
+    useState(false);
+  const [openAutoAssignProgressModal, setOpenAutoAssignProgressModal] =
+    useState(false);
+  const [isAutoAssigning, setIsAutoAssigning] = useState(false);
+  const [autoAssignProgress, setAutoAssignProgress] =
+    useState<AutoAssignProgressState>({
+      status: "",
+      percentage: 0,
+      completed: 0,
+      total: 0,
+      matched: 0,
+      remaining: 0,
+      finished: false,
+    });
   const [subjectToDelete, setSubjectToDelete] =
     useState<TeacherPreassignmentRecord | null>(null);
   const [isSubmittingDelete, setIsSubmittingDelete] = useState(false);
@@ -234,6 +261,9 @@ export default function TeacherPreassignmentManagement({
     SubjectAQClusterRecord[]
   >([]);
   const [TeacherAQ, setTeacherAQ] = useState<TeacherAqItem[]>([]);
+  const [teacherPreferredSubjects, setTeacherPreferredSubjects] = useState<
+    string[]
+  >([]);
   const [isTeacherAQLoading, setIsTeacherAQLoading] = useState<boolean>(false);
   const [isAQLoading, setIsAQLoading] = useState<boolean>(false);
 
@@ -944,6 +974,8 @@ export default function TeacherPreassignmentManagement({
   // Helper to calculate subject load matching the database function (incorporating student scaling)
   const calculateSubjectLoad = (
     subject: SubjectRecord | TeacherPreassignmentRecord,
+    sourcePrograms: ProgramRecord[] = programs,
+    sourceConfig: Configuration | null = config,
   ) => {
     const isMerged =
       "merge_lec_lab" in subject ? Boolean(subject.merge_lec_lab) : false;
@@ -969,7 +1001,7 @@ export default function TeacherPreassignmentManagement({
           ? deptRaw.trim().toUpperCase()
           : "";
 
-    const prog = programs.find(
+    const prog = sourcePrograms.find(
       (p) => p.program_code?.trim().toUpperCase() === progCode,
     );
 
@@ -986,7 +1018,7 @@ export default function TeacherPreassignmentManagement({
       }
     }
 
-    const maxStudents = Number(config?.max_students ?? 40);
+    const maxStudents = Number(sourceConfig?.max_students ?? 40);
     const multiplier = Math.max(
       1,
       Math.ceil(studentCount / (maxStudents || 1)),
@@ -1315,6 +1347,7 @@ export default function TeacherPreassignmentManagement({
   ) {
     setIsTeacherAQLoading(true);
     setTeacherAQ([]);
+    setTeacherPreferredSubjects([]);
     setTeacherFcce([]);
     setSelectedAySem("");
     try {
@@ -1342,6 +1375,11 @@ export default function TeacherPreassignmentManagement({
 
       setTeacherAQ(
         selectedTeacher.aqs.filter((aq) => aq.approved === "Approved"),
+      );
+      setTeacherPreferredSubjects(
+        Array.isArray(selectedTeacher.preferences?.preferred_subjects)
+          ? selectedTeacher.preferences.preferred_subjects
+          : [],
       );
       const activeFcce = selectedTeacher.fcces.filter(
         (fcce) => fcce.archived !== true,
@@ -1482,6 +1520,438 @@ export default function TeacherPreassignmentManagement({
     }
 
     setIsSubmittingAddPreAssignment(false);
+  };
+
+  const handleAutoAssignSubjects = async () => {
+    if (isAutoAssigning) return;
+
+    setOpenAutoAssignConfirmModal(false);
+    setOpenAutoAssignProgressModal(true);
+    setIsAutoAssigning(true);
+    setAutoAssignProgress({
+      status: "Fetching current teacher, curriculum, and workload data...",
+      percentage: 5,
+      completed: 0,
+      total: 0,
+      matched: 0,
+      remaining: 0,
+      finished: false,
+    });
+
+    let matchedCount = 0;
+    let unassignedCount = 0;
+
+    try {
+      const [
+        teacherCountResponse,
+        qualificationResponse,
+        configResponse,
+        programsResponse,
+      ] = await Promise.all([
+        fetchTeachersCountWithPreassignment(
+          preassignmentName,
+          null,
+          "Active",
+          "All Departments",
+        ),
+        fetchTeachersWithAqFcceAndPreferences(),
+        fetchFacultyLoadConfig(),
+        fetchPrograms(null, "all", "program_code", "ASC", 0),
+      ]);
+
+      if (!teacherCountResponse.success) {
+        throw new Error(
+          teacherCountResponse.error || "Failed to fetch active teachers.",
+        );
+      }
+      if (!qualificationResponse.success) {
+        throw new Error(
+          qualificationResponse.error ||
+            "Failed to fetch teacher qualifications.",
+        );
+      }
+      if (!programsResponse.success) {
+        throw new Error(programsResponse.error || "Failed to fetch programs.");
+      }
+
+      const activeConfig = configResponse.data?.[0] ?? config;
+      if (!activeConfig) {
+        throw new Error("Faculty load configuration is unavailable.");
+      }
+
+      const teacherPageSize = 100;
+      const teacherPageCount = Math.ceil(
+        Number(teacherCountResponse.count) / teacherPageSize,
+      );
+      const teacherPages = await Promise.all(
+        Array.from({ length: teacherPageCount }, (_, index) =>
+          fetchTeachersWithPreassignment(
+            preassignmentName,
+            null,
+            "Active",
+            "All Departments",
+            "surname",
+            "ASC",
+            teacherPageSize,
+            index + 1,
+          ),
+        ),
+      );
+      const failedTeacherPage = teacherPages.find(
+        (response) => !response.success,
+      );
+      if (failedTeacherPage && !failedTeacherPage.success) {
+        throw new Error(
+          failedTeacherPage.error || "Failed to fetch current teacher loads.",
+        );
+      }
+
+      const teacherSummaries = teacherPages.flatMap((response) =>
+        response.success ? response.data : [],
+      );
+      const summaryByTeacherId = new Map(
+        teacherSummaries.map((teacher) => [teacher.teacher_id, teacher]),
+      );
+      const activeTeachers = qualificationResponse.data
+        .filter(
+          (teacher) =>
+            summaryByTeacherId.has(teacher.teacher_id) &&
+            (!teacher.status || teacher.status.toLowerCase() !== "inactive"),
+        )
+        .map((teacher) => {
+          const summary = summaryByTeacherId.get(teacher.teacher_id)!;
+          return {
+            ...teacher,
+            employment_type: teacher.employment_type || summary.employment_type,
+            currentLoad: Number(summary.total_load || 0),
+          };
+        });
+
+      if (activeTeachers.length === 0) {
+        throw new Error(
+          "No active teachers are available for auto-assignment.",
+        );
+      }
+
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status:
+          "Checking the latest preassignments and estimating subject units and preps...",
+        percentage: 25,
+      }));
+
+      const assignedSubjectIds = new Set<string>();
+      const teacherPreps = new Map<string, Set<string>>();
+      let offset = 0;
+      const assignmentPageSize = 100;
+      while (true) {
+        const response = await fetchTeacherPreassignments(
+          "",
+          preassignmentName,
+          assignmentPageSize,
+          offset,
+        );
+        if (!response.success || !response.data) {
+          throw new Error(
+            response.error || "Failed to fetch current preassignments.",
+          );
+        }
+
+        response.data.forEach((assignment) => {
+          assignedSubjectIds.add(assignment.subject_id);
+          const prepName = assignment.subject_name?.trim().toLowerCase();
+          if (!prepName) return;
+
+          const preps = teacherPreps.get(assignment.teacher_id) ?? new Set();
+          preps.add(prepName);
+          teacherPreps.set(assignment.teacher_id, preps);
+        });
+        if (response.data.length < assignmentPageSize) break;
+        offset += assignmentPageSize;
+      }
+
+      const subjectsToAssign = Array.from(
+        new Map(
+          unassignedSubjects
+            .filter(
+              (subject) =>
+                subject.subject_id &&
+                !assignedSubjectIds.has(subject.subject_id),
+            )
+            .map((subject) => [subject.subject_id, subject]),
+        ).values(),
+      );
+
+      const getTeacherLoadLimit = (employmentType: string | null) => {
+        const normalized = (employmentType || "full_time").toLowerCase();
+        if (
+          normalized.includes("part-time full load") ||
+          normalized.includes("part_time_full_load")
+        ) {
+          return Number(activeConfig.faculty_load?.part_time_full_load ?? 18);
+        }
+        if (normalized.includes("part")) {
+          return Number(activeConfig.faculty_load?.part_time ?? 12);
+        }
+        return Number(activeConfig.faculty_load?.full_time ?? 21);
+      };
+      const getTeacherPrepLimit = (employmentType: string | null) => {
+        const normalized = (employmentType || "full_time").toLowerCase();
+        if (
+          normalized.includes("part-time full load") ||
+          normalized.includes("part_time_full_load")
+        ) {
+          return Number(activeConfig.prep_limits?.part_time_full_load ?? 0);
+        }
+        if (normalized.includes("part")) {
+          return Number(activeConfig.prep_limits?.part_time ?? 0);
+        }
+        return Number(activeConfig.prep_limits?.full_time ?? 0);
+      };
+      const overloadLimit = Number(activeConfig.overload_max ?? 3);
+      const teacherLoads = new Map(
+        activeTeachers.map((teacher) => [
+          teacher.teacher_id,
+          teacher.currentLoad,
+        ]),
+      );
+      const teacherCapacity = new Map(
+        activeTeachers.map((teacher) => [
+          teacher.teacher_id,
+          getTeacherLoadLimit(teacher.employment_type) + overloadLimit,
+        ]),
+      );
+      const teacherPrepCapacity = new Map(
+        activeTeachers.map((teacher) => [
+          teacher.teacher_id,
+          getTeacherPrepLimit(teacher.employment_type),
+        ]),
+      );
+      const teacherPrefersSubject = (
+        teacher: TeacherWithAqFcceAndPreferences,
+        courseName: string,
+        courseCode: string,
+      ) => {
+        if (!(teacher.employment_type || "").toLowerCase().includes("part")) {
+          return true;
+        }
+
+        const preferredSubjects = teacher.preferences?.preferred_subjects;
+        if (!preferredSubjects || preferredSubjects.length === 0) return true;
+
+        const normalizedCourseName = courseName.trim().toLowerCase();
+        const normalizedCourseCode = courseCode.trim().toLowerCase();
+        return preferredSubjects.some((preferredSubject) => {
+          const normalizedPreference = preferredSubject.trim().toLowerCase();
+          return (
+            normalizedPreference === normalizedCourseName ||
+            normalizedPreference === normalizedCourseCode
+          );
+        });
+      };
+
+      const isAqMatch = (
+        teacher: TeacherWithAqFcceAndPreferences,
+        requiredAqs: string[],
+      ) => {
+        const normalizedRequirements = (
+          Array.isArray(requiredAqs) ? requiredAqs : []
+        )
+          .map((aq) => aq.trim().toLowerCase())
+          .filter((aq) => aq && aq !== "null");
+        if (normalizedRequirements.length === 0) return true;
+
+        const approvedAqs = teacher.aqs
+          .filter((aq) => aq.approved === "Approved")
+          .map((aq) => (aq.aq || "").trim().toLowerCase())
+          .filter(Boolean);
+        return normalizedRequirements.every((requiredAq) =>
+          approvedAqs.includes(requiredAq),
+        );
+      };
+      const isFcceMatch = (
+        teacher: TeacherWithAqFcceAndPreferences,
+        courseName: string,
+      ) => {
+        const normalizedCourseName = courseName.trim().toLowerCase();
+        if (!normalizedCourseName) return true;
+        return teacher.fcces.some(
+          (fcce) =>
+            fcce.archived !== true &&
+            fcce.pass === true &&
+            (fcce.course_name || "").trim().toLowerCase() ===
+              normalizedCourseName,
+        );
+      };
+
+      const subjectPlans = subjectsToAssign
+        .map((subject) => {
+          const requiredAqs = Array.isArray(
+            unassignedSubjectRequirementsById[subject.subject_id]?.required_aqs,
+          )
+            ? unassignedSubjectRequirementsById[subject.subject_id].required_aqs
+            : [];
+          const candidates = activeTeachers
+            .filter((teacher) =>
+              teacherPrefersSubject(
+                teacher,
+                subject.course_name,
+                subject.course_code,
+              ),
+            )
+            .map((teacher) => ({
+              teacher,
+              aqMatch: isAqMatch(teacher, requiredAqs),
+              fcceMatch: isFcceMatch(teacher, subject.course_name),
+              preferenceScore: getTeacherPreferenceMatchScore(
+                teacher.preferences,
+                subject.course_name,
+                subject.course_code,
+                null,
+              ),
+            }));
+
+          return {
+            subject,
+            units: calculateSubjectLoad(
+              subject,
+              programsResponse.data,
+              activeConfig,
+            ),
+            candidates,
+            fullMatchCount: candidates.filter(
+              (candidate) => candidate.aqMatch && candidate.fcceMatch,
+            ).length,
+            aqMatchCount: candidates.filter((candidate) => candidate.aqMatch)
+              .length,
+          };
+        })
+        .sort(
+          (first, second) =>
+            first.fullMatchCount - second.fullMatchCount ||
+            first.aqMatchCount - second.aqMatchCount ||
+            first.candidates.length - second.candidates.length ||
+            second.units - first.units,
+        );
+
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status:
+          "Matching subjects to teachers within projected load and prep limits...",
+        percentage: 45,
+        total: subjectPlans.length,
+      }));
+
+      const assignments: {
+        subject: SubjectRecord;
+        teacherId: string;
+      }[] = [];
+
+      subjectPlans.forEach((plan) => {
+        const sortedCandidates = [...plan.candidates].sort((first, second) => {
+          const preferenceDifference =
+            second.preferenceScore - first.preferenceScore;
+          if (preferenceDifference !== 0) return preferenceDifference;
+          return (
+            (teacherLoads.get(first.teacher.teacher_id) || 0) -
+            (teacherLoads.get(second.teacher.teacher_id) || 0)
+          );
+        });
+        const hasCapacity = (teacher: TeacherWithAqFcceAndPreferences) =>
+          (teacherLoads.get(teacher.teacher_id) || 0) + plan.units <=
+          (teacherCapacity.get(teacher.teacher_id) || 0);
+        const hasPrepCapacity = (teacher: TeacherWithAqFcceAndPreferences) => {
+          const prepName = plan.subject.course_name?.trim().toLowerCase();
+          if (!prepName) return true;
+
+          const preps = teacherPreps.get(teacher.teacher_id) ?? new Set();
+          return (
+            preps.has(prepName) ||
+            preps.size < (teacherPrepCapacity.get(teacher.teacher_id) || 0)
+          );
+        };
+        const isEligible = (teacher: TeacherWithAqFcceAndPreferences) =>
+          hasCapacity(teacher) && hasPrepCapacity(teacher);
+
+        // Match in the same preference/AQ/FCCE tiers used by full auto-generation.
+        const bestCandidate =
+          sortedCandidates.find(
+            (candidate) =>
+              candidate.aqMatch &&
+              candidate.fcceMatch &&
+              isEligible(candidate.teacher),
+          ) ||
+          sortedCandidates.find(
+            (candidate) => candidate.aqMatch && isEligible(candidate.teacher),
+          ) ||
+          sortedCandidates.find((candidate) =>
+            isEligible(candidate.teacher),
+          );
+
+        if (!bestCandidate) {
+          unassignedCount += 1;
+          return;
+        }
+
+        assignments.push({
+          subject: plan.subject,
+          teacherId: bestCandidate.teacher.teacher_id,
+        });
+        teacherLoads.set(
+          bestCandidate.teacher.teacher_id,
+          (teacherLoads.get(bestCandidate.teacher.teacher_id) || 0) +
+            plan.units,
+        );
+        const prepName = plan.subject.course_name?.trim().toLowerCase();
+        if (prepName) {
+          const preps =
+            teacherPreps.get(bestCandidate.teacher.teacher_id) ?? new Set();
+          preps.add(prepName);
+          teacherPreps.set(bestCandidate.teacher.teacher_id, preps);
+        }
+      });
+
+      matchedCount = assignments.length;
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status: "Estimate complete. No preassignments were changed.",
+        percentage: 100,
+        completed: subjectPlans.length,
+        total: subjectPlans.length,
+        matched: matchedCount,
+        remaining: unassignedCount,
+        finished: true,
+      }));
+
+      if (unassignedCount > 0) {
+        triggerToast(
+          `Estimated ${matchedCount} teacher match${matchedCount === 1 ? "" : "es"}; ${unassignedCount} subject${unassignedCount === 1 ? " has" : "s have"} no suitable match. Nothing was saved.`,
+          "warning",
+        );
+      } else {
+        triggerToast(
+          `Estimated teacher matches for ${matchedCount} subject${matchedCount === 1 ? "" : "s"}. Nothing was saved.`,
+          "success",
+        );
+      }
+    } catch (error) {
+      console.error("Auto-assignment estimate failed:", error);
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Auto-assignment estimate failed.";
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status: errorMessage,
+        percentage: 100,
+        matched: matchedCount,
+        remaining: unassignedCount,
+        finished: true,
+      }));
+      triggerToast(errorMessage, "error");
+    } finally {
+      setIsAutoAssigning(false);
+    }
   };
 
   // Handle checking limits and triggering warning modal or saving directly
@@ -1706,18 +2176,31 @@ export default function TeacherPreassignmentManagement({
               label=""
               dismissOnClick={true}
               renderTrigger={() => (
-                <button className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
+                <button className="cursor-pointer text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
                   <HiDotsVertical className="h-4 w-4" />
                 </button>
               )}
             >
+              <DropdownItem
+                disabled={
+                  isAutoAssigning ||
+                  constraintsLoading ||
+                  isLoadingUnassignedSubjects ||
+                  !preassignmentName ||
+                  unassignedSubjects.length === 0 ||
+                  Boolean(unassignedSubjectsError)
+                }
+                onClick={() => setOpenAutoAssignConfirmModal(true)}
+              >
+                Auto-assign Subjects
+              </DropdownItem>
               <DropdownItem
                 className="text-red-600 dark:text-red-400"
                 onClick={() => {
                   setOpenTemplateDeleteModal(true);
                 }}
               >
-                Remove Subject
+                Delete Pre-assignment
               </DropdownItem>
             </Dropdown>
           </div>
@@ -1749,7 +2232,7 @@ export default function TeacherPreassignmentManagement({
               }
             />
 
-            <div className="max-h-[calc(100vh-22rem)] min-h-48 overflow-auto rounded-lg border border-gray-200 p-2 shadow-sm scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent dark:border-gray-700">
+            <div className="max-h-[calc(100vh-22rem)] min-h-48 scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-auto rounded-lg border border-gray-200 p-2 shadow-sm dark:border-gray-700">
               {isLoadingUnassignedSubjects ? (
                 <div className="flex items-center justify-center gap-2 py-8 text-sm text-gray-500 dark:text-gray-400">
                   <Spinner size="sm" />
@@ -1772,16 +2255,17 @@ export default function TeacherPreassignmentManagement({
               ) : (
                 <Accordion collapseAll className="space-y-2 border-none">
                   {groupedUnassignedSubjects.map((group) => {
-                    const groupSubjects = Array.from(group.terms.values()).flat();
+                    const groupSubjects = Array.from(
+                      group.terms.values(),
+                    ).flat();
                     const qualificationCounts = isQualificationDataReady
                       ? groupSubjects.reduce(
                           (counts, subject) => {
                             const fccePassed =
                               getFCCEMatchStatus(subject).passed;
-                            const maqPassed =
-                              isSubjectRequirementAQQualified(
-                                getUnassignedSubjectRequiredAqs(subject),
-                              );
+                            const maqPassed = isSubjectRequirementAQQualified(
+                              getUnassignedSubjectRequiredAqs(subject),
+                            );
 
                             if (fccePassed && maqPassed) {
                               counts.viable += 1;
@@ -1819,7 +2303,10 @@ export default function TeacherPreassignmentManagement({
                           </div>
                         </AccordionTitle>
                         <AccordionContent className="bg-white p-2 dark:bg-gray-900">
-                          <Accordion collapseAll className="space-y-2 border-none">
+                          <Accordion
+                            collapseAll
+                            className="space-y-2 border-none"
+                          >
                             {Array.from(group.terms.entries()).map(
                               ([term, subjects]) => (
                                 <AccordionPanel key={term}>
@@ -1861,7 +2348,8 @@ export default function TeacherPreassignmentManagement({
                                                   {subject.course_name}
                                                 </div>
                                                 <div className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-                                                  {subject.lecture_units} Lec / {subject.lab_units} Lab
+                                                  {subject.lecture_units} Lec /{" "}
+                                                  {subject.lab_units} Lab
                                                 </div>
                                                 {fcceStatus && (
                                                   <div className="mt-1.5 flex flex-wrap gap-1">
@@ -1872,7 +2360,8 @@ export default function TeacherPreassignmentManagement({
                                                           : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
                                                       }`}
                                                     >
-                                                      FCCE: {fcceStatus.passed
+                                                      FCCE:{" "}
+                                                      {fcceStatus.passed
                                                         ? "Pass"
                                                         : fcceStatus.hasRecord
                                                           ? "Not passed"
@@ -1885,7 +2374,8 @@ export default function TeacherPreassignmentManagement({
                                                           : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
                                                       }`}
                                                     >
-                                                      MAQ: {maqPassed
+                                                      MAQ:{" "}
+                                                      {maqPassed
                                                         ? "Pass"
                                                         : "Not matched"}
                                                     </span>
@@ -2061,8 +2551,7 @@ export default function TeacherPreassignmentManagement({
                         colSpan={5}
                         className="py-8 text-center text-sm text-gray-500 dark:text-gray-400"
                       >
-                        {searchTerm ||
-                        departmentFilter !== "All Departments"
+                        {searchTerm || departmentFilter !== "All Departments"
                           ? `No matching teachers found for the current filters.`
                           : "No teacher records found."}
                       </TableCell>
@@ -2528,6 +3017,125 @@ export default function TeacherPreassignmentManagement({
         </div>
       </div>
 
+      {/* AUTO-ASSIGN MODALS */}
+      <Modal
+        show={openAutoAssignConfirmModal}
+        onClose={() => setOpenAutoAssignConfirmModal(false)}
+        size="lg"
+      >
+        <ModalHeader>Auto-assign Estimate</ModalHeader>
+        <ModalBody>
+          <div className="space-y-3 text-sm text-gray-600 dark:text-gray-300">
+            <p>
+              This will estimate each subject&apos;s units using the current
+              program student counts and maximum students per section, then
+              suggest active teachers using their current loads, preferences,
+              approved AQs, and passed FCCE records.
+            </p>
+            <p>
+              Prep limits are a hard restriction: a teacher will only be
+              suggested for a new prep when they are below their configured
+              limit.
+            </p>
+            <p>
+              This is a calculation only. Nothing will be saved or modified:
+              subjects will not be moved or removed, and no preassignments,
+              schedules, rooms, or timetable entries will be created. The
+              unassigned subjects will remain unassigned. Estimates use current
+              data and may change if that data changes.
+            </p>
+            <p className="font-medium text-gray-800 dark:text-gray-200">
+              {unassignedSubjects.length} currently unassigned subject
+              {unassignedSubjects.length === 1 ? "" : "s"} will be considered.
+            </p>
+          </div>
+        </ModalBody>
+        <ModalFooter className="flex justify-end gap-2">
+          <Button
+            color="alternative"
+            onClick={() => setOpenAutoAssignConfirmModal(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            onClick={() => void handleAutoAssignSubjects()}
+            disabled={isAutoAssigning || unassignedSubjects.length === 0}
+          >
+            Generate Estimate
+          </Button>
+        </ModalFooter>
+      </Modal>
+
+      <Modal
+        show={openAutoAssignProgressModal}
+        size="md"
+        popup
+        dismissible={false}
+      >
+        <ModalBody className="p-6 text-center">
+          <div className="space-y-4 py-4">
+            <div className="flex w-full justify-center text-blue-600 dark:text-blue-400">
+              {isAutoAssigning ? (
+                <Spinner size="xl" />
+              ) : (
+                <HiUserAdd className="h-12 w-12" />
+              )}
+            </div>
+            <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+              {isAutoAssigning
+                ? "Calculating Auto-assignment Estimate..."
+                : "Auto-assignment Estimate"}
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {autoAssignProgress.status}
+            </p>
+            <div className="space-y-2 pt-2">
+              <div className="flex justify-between text-xs font-medium text-blue-700 dark:text-blue-300">
+                <span>Progress</span>
+                <span>{autoAssignProgress.percentage}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Teacher assignment estimate progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={autoAssignProgress.percentage}
+                className="h-2.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+              >
+                <div
+                  className="relative h-full overflow-hidden rounded-full bg-blue-600 transition-[width] duration-300"
+                  style={{ width: `${autoAssignProgress.percentage}%` }}
+                >
+                  {isAutoAssigning && (
+                    <span
+                      aria-hidden="true"
+                      className="progress-glare absolute inset-y-0 left-[-25%] w-1/4 bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+            {autoAssignProgress.finished && (
+              <div className="space-y-1 text-sm text-gray-600 dark:text-gray-300">
+                <p>Suggested teacher matches: {autoAssignProgress.matched}</p>
+                <p>
+                  Subjects without a suitable match:{" "}
+                  {autoAssignProgress.remaining}
+                </p>
+                <p>No preassignment data was changed.</p>
+              </div>
+            )}
+            {autoAssignProgress.finished && !isAutoAssigning && (
+              <div className="flex justify-center pt-2">
+                <Button onClick={() => setOpenAutoAssignProgressModal(false)}>
+                  Close
+                </Button>
+              </div>
+            )}
+          </div>
+        </ModalBody>
+      </Modal>
+
       {/* CONFIG MODAL */}
       <Modal show={openConfigModal} onClose={closeConfigModal}>
         <ModalHeader>
@@ -2537,7 +3145,7 @@ export default function TeacherPreassignmentManagement({
             this list
           </span>
         </ModalHeader>
-        <ModalBody className="max-h-[70vh] space-y-4 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
+        <ModalBody className="max-h-[70vh] scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent space-y-4 overflow-y-auto">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="preassignment-tertiary-term">
@@ -2923,62 +3531,6 @@ export default function TeacherPreassignmentManagement({
               </div>
             </div>
 
-            {/* TEACHER PREFERENCES */}
-            <div>
-              <Label>Teaching Preferences (Subjects):</Label>
-              <div className="flex w-full gap-2 overflow-x-auto pt-1">
-                {(() => {
-                  const teacherObj = teachers.find(
-                    (t) => t.teacher_id === selectedTeacherID,
-                  );
-                  const prefsRaw = teacherObj?.preferences;
-
-                  let prefSubjects: string[] = [];
-
-                  if (prefsRaw) {
-                    try {
-                      let parsed =
-                        typeof prefsRaw === "string"
-                          ? JSON.parse(prefsRaw)
-                          : prefsRaw;
-
-                      if (typeof parsed === "string") {
-                        parsed = JSON.parse(parsed);
-                      }
-
-                      if (parsed && typeof parsed === "object") {
-                        const subjectsArr =
-                          parsed.preferred_subjects ||
-                          parsed.PreferredSubjects ||
-                          parsed.preferredSubjects;
-
-                        if (Array.isArray(subjectsArr)) {
-                          prefSubjects = subjectsArr;
-                        }
-                      }
-                    } catch (e) {
-                      console.error("Error parsing teacher preferences:", e);
-                      prefSubjects = [];
-                    }
-                  }
-
-                  if (prefSubjects.length === 0) {
-                    return (
-                      <span className="text-xs text-gray-400 italic">
-                        No preferred subjects set.
-                      </span>
-                    );
-                  }
-
-                  return prefSubjects.map((subj, sIdx) => (
-                    <Badge key={sIdx} color="purple" size="sm">
-                      {subj}
-                    </Badge>
-                  ));
-                })()}
-              </div>
-            </div>
-
             <div>
               <Label>Academic Qualifications:</Label>
               <div className={`flex w-full gap-2 overflow-x-auto`}>
@@ -2993,6 +3545,25 @@ export default function TeacherPreassignmentManagement({
                         <Badge key={taq.aq}>{taq.aq}</Badge>
                       ),
                   )
+                )}
+              </div>
+            </div>
+
+            <div>
+              <Label>Preferred Subjects:</Label>
+              <div className="flex w-full gap-2 overflow-x-auto">
+                {isTeacherAQLoading ? (
+                  <span className="dark:text-white">
+                    Teacher preferences loading...
+                  </span>
+                ) : teacherPreferredSubjects.length > 0 ? (
+                  teacherPreferredSubjects.map((subject, index) => (
+                    <Badge key={`${subject}-${index}`}>{subject}</Badge>
+                  ))
+                ) : (
+                  <span className="text-xs text-gray-400 italic">
+                    No preferred subjects set.
+                  </span>
                 )}
               </div>
             </div>

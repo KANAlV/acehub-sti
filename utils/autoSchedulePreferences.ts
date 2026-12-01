@@ -2,6 +2,21 @@ export interface AutoScheduleTeacherPreferences {
   preferred_rooms?: string[];
   preferred_year?: string[];
   preferred_subjects?: string[];
+  preferred_times?: TeacherTimePreference[];
+}
+
+export type TeacherTimePreference =
+  string | { day: string; start_time: string; end_time: string };
+
+function parsePreferenceTime(value: string): number | null {
+  const match = value.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+
+  return hours * 60 + minutes;
 }
 
 function normalizeText(value: string): string {
@@ -63,6 +78,86 @@ export function getTeacherPreferenceMatchScore(
   return score;
 }
 
+export function matchesSelectedTeacherOfferingPreferences(
+  preferences: AutoScheduleTeacherPreferences | undefined,
+  courseName: string,
+  courseCode: string,
+  yearTerm: string | null | undefined,
+): boolean {
+  const subjectPreferences = (preferences?.preferred_subjects ?? [])
+    .map(normalizeText)
+    .filter(Boolean);
+  const normalizedCourseName = normalizeText(courseName);
+  const normalizedCourseCode = normalizeText(courseCode);
+  if (
+    subjectPreferences.length > 0 &&
+    !subjectPreferences.some(
+      (preference) =>
+        preference === normalizedCourseName ||
+        preference === normalizedCourseCode,
+    )
+  ) {
+    return false;
+  }
+
+  const yearPreferences = (preferences?.preferred_year ?? [])
+    .map(normalizeTeachingYear)
+    .filter(Boolean);
+  if (yearPreferences.length > 0) {
+    if (!yearTerm) return false;
+
+    const normalizedYearTerm = normalizeTeachingYear(yearTerm);
+    if (!yearPreferences.includes(normalizedYearTerm)) return false;
+  }
+
+  return true;
+}
+
+export function matchesSelectedTeacherTimePreference(
+  preferredTimes: readonly TeacherTimePreference[] | undefined,
+  day: string,
+  startTime: string,
+  endTime: string,
+): boolean {
+  if (!preferredTimes?.length) return true;
+
+  const start = parsePreferenceTime(startTime);
+  const end = parsePreferenceTime(endTime);
+  if (start === null || end === null || end <= start) return false;
+
+  return preferredTimes.some((preference) => {
+    let preferenceDay: string;
+    let preferenceStart: number | null;
+    let preferenceEnd: number | null;
+
+    if (typeof preference === "string") {
+      const normalized = normalizeText(preference);
+      if (!normalized.includes(normalizeText(day))) return false;
+
+      const range = normalized.match(
+        /(\d{1,2}:\d{2})\s*(?:-|–|to)\s*(\d{1,2}:\d{2})/,
+      );
+      if (!range) return false;
+
+      preferenceDay = day;
+      preferenceStart = parsePreferenceTime(range[1]);
+      preferenceEnd = parsePreferenceTime(range[2]);
+    } else {
+      preferenceDay = preference.day;
+      preferenceStart = parsePreferenceTime(preference.start_time);
+      preferenceEnd = parsePreferenceTime(preference.end_time);
+    }
+
+    return (
+      normalizeText(preferenceDay) === normalizeText(day) &&
+      preferenceStart !== null &&
+      preferenceEnd !== null &&
+      preferenceStart <= start &&
+      preferenceEnd >= end
+    );
+  });
+}
+
 export function findPreferredRoom<
   Room extends { room_id: string; room_name: string | null },
 >(rooms: Room[], preferredRooms: string[] | undefined): Room | undefined {
@@ -90,4 +185,15 @@ export function findPreferredRooms<
   }
 
   return matchedRooms;
+}
+
+export function filterRoomsByTeacherPreference<
+  Room extends { room_id: string; room_name: string | null },
+>(rooms: Room[], preferredRooms: readonly string[] | undefined): Room[] {
+  const selectedPreferences = (preferredRooms ?? []).filter((preference) =>
+    normalizeText(preference),
+  );
+  return selectedPreferences.length > 0
+    ? findPreferredRooms(rooms, selectedPreferences)
+    : rooms;
 }

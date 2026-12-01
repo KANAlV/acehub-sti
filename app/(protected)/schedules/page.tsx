@@ -59,6 +59,10 @@ import {
   TimetableEntryRecord,
   fetchTeachersWithAqFcceAndPreferences,
   TimePreference,
+  fetchPreassignmentTemplates,
+  fetchTeacherPreassignments,
+  PreassignmentTemplateRecord,
+  TeacherPreassignmentRecord,
 } from "@/app/actions/system";
 import {
   assignSubjectsToSections,
@@ -74,7 +78,10 @@ import {
   type CurriculumGenerationSelection,
 } from "@/app/actions/AutoScheduleGeneration";
 import Image from "next/image";
-import { getTeacherPreferenceMatchScore } from "@/utils/autoSchedulePreferences";
+import {
+  getTeacherPreferenceMatchScore,
+  matchesSelectedTeacherTimePreference,
+} from "@/utils/autoSchedulePreferences";
 import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage";
 import { getAssignmentsWithSharedCrossTrackSubjects } from "@/utils/crossTrackSchedules";
 import {
@@ -86,6 +93,7 @@ import {
   type ScheduleCopyProgramNode,
 } from "@/utils/scheduleCopySelection";
 import { getFriendlyScheduleGenerationError } from "@/utils/scheduleGenerationErrors";
+import { parsePreassignmentGenerationConfig } from "@/utils/preassignmentTemplate";
 
 // For Debugging Only (Developer-controlled code flag)
 const testMode = false;
@@ -221,6 +229,14 @@ export default function ScheduleManagement() {
   const [addScheduleName, setAddScheduleName] = useState("");
   const [addScheduleDescription, setAddScheduleDescription] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("");
+  const [selectedPreassignmentTemplate, setSelectedPreassignmentTemplate] =
+    useState<PreassignmentTemplateRecord | null>(null);
+  const [templateSearch, setTemplateSearch] = useState("");
+  const [templateOptions, setTemplateOptions] = useState<
+    PreassignmentTemplateRecord[]
+  >([]);
+  const [isLoadingTemplateOptions, setIsLoadingTemplateOptions] =
+    useState(false);
 
   // Auto Assign / Generation Specific State
   const [selectedTertiaryTerm, setSelectedTertiaryTerm] = useState("Semester 1");
@@ -343,6 +359,8 @@ export default function ScheduleManagement() {
     setSelectedTertiaryTerm("Semester 1");
     setSelectedShsTerm("Term 1");
     setSelectedTemplate("");
+    setSelectedPreassignmentTemplate(null);
+    setTemplateSearch("");
     setCurriculumAdd([]);
     setCurriculumYearSelections({});
     setCurriculaSearch("");
@@ -406,6 +424,41 @@ export default function ScheduleManagement() {
     }
   }, [curriculaSearch]);
 
+  useEffect(() => {
+    if (creationMode !== "template") {
+      setIsLoadingTemplateOptions(false);
+      return;
+    }
+
+    let isCurrent = true;
+    const timer = setTimeout(async () => {
+      setIsLoadingTemplateOptions(true);
+      const response = await fetchPreassignmentTemplates(
+        templateSearch.trim() || null,
+        "preassignment_name",
+        "ASC",
+        100,
+        1,
+      );
+
+      if (!isCurrent) return;
+      setTemplateOptions(response.success ? response.data || [] : []);
+      if (!response.success) {
+        setToastMessage(
+          response.error || "Failed to search pre-assignment templates.",
+        );
+        setToastType("error");
+        setShowToast(true);
+      }
+      setIsLoadingTemplateOptions(false);
+    }, 250);
+
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
+    };
+  }, [creationMode, templateSearch]);
+
   const handleAddCurriculum = (input: CurriculumRecord) => {
     setCurriculaSearch("");
     setCurricula([]);
@@ -448,6 +501,7 @@ export default function ScheduleManagement() {
     curriculumSelections: CurriculumGenerationSelection[] =
       getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
+    templateAssignments: TeacherPreassignmentRecord[] = [],
   ) {
     try {
       await executeAutoGenerationPipeline(
@@ -457,9 +511,115 @@ export default function ScheduleManagement() {
         teachersForGeneration,
         curriculumSelections,
         shsTerm,
+        templateAssignments,
       );
     } catch (error) {
       console.error("Unexpected schedule generation failure:", error);
+      setGenerationProgress(100);
+      setGenerationStatusText("Schedule generation couldn't finish.");
+      setIsSubmittingAutoGeneration(false);
+      setOpenLoadingModal(false);
+      showScheduleGenerationError(error);
+    }
+  }
+
+  async function handleTemplateScheduleSubmit() {
+    if (
+      !addScheduleName.trim() ||
+      !!scheduleNameError ||
+      !selectedTemplate ||
+      !selectedPreassignmentTemplate
+    ) {
+      return;
+    }
+
+    const templateName = selectedTemplate;
+    const templateConfig = parsePreassignmentGenerationConfig(
+      selectedPreassignmentTemplate.config,
+    );
+    if (!templateConfig) {
+      showScheduleGenerationError(
+        "The selected pre-assignment template has no valid curriculum configuration.",
+      );
+      return;
+    }
+
+    setOpenAddModal(false);
+    setOpenLoadingModal(true);
+    setIsSubmittingAutoGeneration(true);
+    setGenerationProgress(10);
+    setGenerationStatusText("Loading the selected pre-assignment template...");
+
+    try {
+      const templateAssignments: TeacherPreassignmentRecord[] = [];
+      const assignmentPageSize = 100;
+      let offset = 0;
+      while (true) {
+        const response = await fetchTeacherPreassignments(
+          "",
+          templateName,
+          assignmentPageSize,
+          offset,
+        );
+        if (!response.success || !response.data) {
+          throw new Error(
+            response.error || "Failed to load template assignments.",
+          );
+        }
+
+        templateAssignments.push(...response.data);
+        if (response.data.length < assignmentPageSize) break;
+        offset += assignmentPageSize;
+      }
+
+      setGenerationProgress(20);
+      setGenerationStatusText(
+        "Loading teachers for the template assignments...",
+      );
+      const teachersResponse = await fetchTeachersWithAqFcceAndPreferences(null);
+      if (!teachersResponse.success) {
+        throw new Error(teachersResponse.error || "Failed to load teachers.");
+      }
+
+      const teachersForGeneration = teachersResponse.data.map((teacher) => {
+        const preferences = teacher.preferences || {};
+        return {
+          ...teacher,
+          preferences: {
+            preferred_rooms: Array.isArray(preferences.preferred_rooms)
+              ? preferences.preferred_rooms
+              : [],
+            preferred_times: Array.isArray(preferences.preferred_times)
+              ? preferences.preferred_times
+              : [],
+            preferred_year: Array.isArray(preferences.preferred_year)
+              ? preferences.preferred_year
+              : [],
+            preferred_subjects: Array.isArray(preferences.preferred_subjects)
+              ? preferences.preferred_subjects
+              : [],
+          },
+        } as GenerationTeacherRecord;
+      });
+      const curriculumSelections = templateConfig.curricula.map(
+        (curriculum) => ({
+          curriculumId: curriculum.curriculumId,
+          curriculumVersion: curriculum.curriculumVersion,
+          selectedYearLevels: curriculum.selectedYearLevels,
+        }),
+      );
+
+      await executeAutoGenerationSafely(
+        addScheduleName.trim(),
+        curriculumSelections.map((curriculum) => curriculum.curriculumId),
+        templateConfig.tertiaryTerm,
+        teachersForGeneration,
+        curriculumSelections,
+        templateConfig.shsTerm,
+        templateAssignments,
+      );
+    } catch (error) {
+      console.error("Failed to generate schedule from template:", error);
       setGenerationProgress(100);
       setGenerationStatusText("Schedule generation couldn't finish.");
       setIsSubmittingAutoGeneration(false);
@@ -600,6 +760,7 @@ export default function ScheduleManagement() {
     curriculumSelections: CurriculumGenerationSelection[] =
       getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
+    templateAssignments: TeacherPreassignmentRecord[] = [],
   ) {
     setOpenAqWarningModal(false);
     setOpenLoadingModal(true);
@@ -719,7 +880,10 @@ export default function ScheduleManagement() {
       );
     };
 
-    if (autoAssignRoom && creationMode === "auto") {
+    if (
+      (autoAssignRoom && creationMode === "auto") ||
+      creationMode === "template"
+    ) {
       setGenerationStatusText(
         `Generated ${sectionRes.sections.length} sections. Running room allocation and timetable generation...`,
       );
@@ -733,6 +897,7 @@ export default function ScheduleManagement() {
         allSubjects,
         shsTerm,
         testMode,
+        templateAssignments,
       );
       console.log(
         "=== ROOM & CLASS SCHEDULE ENTRIES (WITH TEACHERS) ===",
@@ -750,11 +915,6 @@ export default function ScheduleManagement() {
         );
         const normalizePreference = (value: string) =>
           value.trim().toLowerCase().replace(/\s+/g, " ");
-        const timeToMinutes = (time: string) => {
-          const [hours, minutes] = time.split(":").map(Number);
-          return hours * 60 + minutes;
-        };
-
         const preferenceAudit = roomScheduleRes.scheduleEntries.map((entry) => {
           const teacher = entry.teacherId
             ? teachersById.get(entry.teacherId)
@@ -768,25 +928,12 @@ export default function ScheduleManagement() {
           const actualRoomValues = [entry.roomId, entry.roomName]
             .filter((value): value is string => Boolean(value))
             .map(normalizePreference);
-          const timeMatches = preferredTimes.some((preference) => {
-            if (typeof preference !== "string") {
-              return (
-                preference.day.toLowerCase() === entry.day.toLowerCase() &&
-                timeToMinutes(preference.start_time) <=
-                  timeToMinutes(entry.startTime) &&
-                timeToMinutes(preference.end_time) >=
-                  timeToMinutes(entry.endTime)
-              );
-            }
-            const normalizedPreference = preference.toLowerCase();
-            const slotRange =
-              `${entry.startTime}-${entry.endTime}`.toLowerCase();
-            return (
-              normalizedPreference.includes(entry.startTime.toLowerCase()) ||
-              normalizedPreference.includes(entry.endTime.toLowerCase()) ||
-              normalizedPreference.includes(slotRange)
-            );
-          });
+          const timeMatches = matchesSelectedTeacherTimePreference(
+            preferredTimes,
+            entry.day,
+            entry.startTime,
+            entry.endTime,
+          );
           const subjectMatches = preferredSubjects.some((preference) => {
             const normalizedPreference = normalizePreference(preference);
             return (
@@ -842,7 +989,7 @@ export default function ScheduleManagement() {
         console.log("=== TEACHER PREFERENCE AUDIT (WITH TEACHERS) ===");
         console.table(preferenceAudit);
         console.log(
-          "Preference matches compare selected values with each generated assignment; they do not imply every preference is a hard constraint. Full-time preferred rooms are strictly enforced, while room and subject/year preference behavior varies by teacher category.",
+          "Enabled teacher subject, year, time, and room preferences are enforced as hard constraints; unchecked preferences are ignored.",
         );
       }
 
@@ -1056,7 +1203,9 @@ export default function ScheduleManagement() {
       const savePayload = {
         scheduleName,
         generationConfig: {
-          description: addScheduleDescription.trim() || `Generated for ${tertiaryTerm} (Auto Room: ${autoAssignRoom})`,
+          description:
+            addScheduleDescription.trim() ||
+            `Generated for ${tertiaryTerm} (Auto Room: ${autoAssignRoom || creationMode === "template"})`,
         },
         entries: entriesPayload,
       };
@@ -1082,7 +1231,7 @@ export default function ScheduleManagement() {
       }
 
       if (testMode && !isCopyFlow) {
-        if (autoAssignRoom) {
+        if (autoAssignRoom || creationMode === "template") {
           setOpenTimetableModal(true);
         } else {
           setOpenResultsModal(true);
@@ -1090,7 +1239,7 @@ export default function ScheduleManagement() {
       }
 
       setToastMessage(
-        autoAssignRoom
+        autoAssignRoom || creationMode === "template"
           ? "Rooms and class schedules generated successfully!"
           : "Program sections and subject assignments generated successfully!",
       );
@@ -1134,16 +1283,6 @@ export default function ScheduleManagement() {
     }
 
     setLoading(false);
-  }
-
-  async function handleTemplateScheduleSubmit() {
-    if (isTemplateFormInvalid) return;
-
-    setToastMessage("Schedule created successfully");
-    setToastType("success");
-    toastTimer();
-    handleCloseModals();
-    void getScheduleRecords();
   }
 
   /** --- Toast Timers --- **/
@@ -1193,7 +1332,10 @@ export default function ScheduleManagement() {
   }, [searchTerm]);
 
   const isTemplateFormInvalid =
-    !addScheduleName.trim() || !!scheduleNameError || !selectedTemplate;
+    !addScheduleName.trim() ||
+    !!scheduleNameError ||
+    !selectedTemplate ||
+    !selectedPreassignmentTemplate;
   const isAutoFormInvalid =
     !addScheduleName.trim() ||
     !!scheduleNameError ||
@@ -1780,6 +1922,8 @@ export default function ScheduleManagement() {
     setSelectedTertiaryTerm("Semester 1");
     setSelectedShsTerm("Term 1");
     setSelectedTemplate("");
+    setSelectedPreassignmentTemplate(null);
+    setTemplateSearch("");
     setCurriculumAdd([]);
     setCurriculumYearSelections({});
     setCurriculaSearch("");
@@ -2779,28 +2923,10 @@ export default function ScheduleManagement() {
           ) : (
             <div className="space-y-4">
               <div>
-                <Label htmlFor="template-select">Select Template *</Label>
-                <Select
-                  id="template-select"
-                  value={selectedTemplate}
-                  onChange={(e) => setSelectedTemplate(e.target.value)}
-                >
-                  <option value="" disabled>
-                    -- Choose a template --
-                  </option>
-                  <option value="standard-shs">
-                    Standard Senior High School Template
-                  </option>
-                  <option value="stem-track">STEM Track Master Template</option>
-                  <option value="abm-track">ABM Track Master Template</option>
-                </Select>
-              </div>
-
-              <div>
                 <Label htmlFor="template-schedule-name">Schedule Name *</Label>
                 <TextInput
                   id="template-schedule-name"
-                  placeholder="e.g. SHS Term 1 Master Schedule"
+                  placeholder="e.g. First Semester Master Schedule"
                   value={addScheduleName}
                   onChange={handleAddScheduleNameChange}
                   color={scheduleNameError ? "failure" : undefined}
@@ -2811,7 +2937,9 @@ export default function ScheduleManagement() {
               </div>
 
               <div>
-                <Label htmlFor="template-schedule-description">Description</Label>
+                <Label htmlFor="template-schedule-description">
+                  Description
+                </Label>
                 <textarea
                   id="template-schedule-description"
                   className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
@@ -2820,6 +2948,65 @@ export default function ScheduleManagement() {
                   value={addScheduleDescription}
                   onChange={(e) => setAddScheduleDescription(e.target.value)}
                 />
+              </div>
+
+              <div>
+                <Label htmlFor="template-search">
+                  Search Pre-assignment Templates
+                </Label>
+                <TextInput
+                  id="template-search"
+                  placeholder="Search templates..."
+                  value={templateSearch}
+                  onChange={(e) => setTemplateSearch(e.target.value)}
+                  icon={HiSearch}
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="template-select">Select Template *</Label>
+                <Select
+                  id="template-select"
+                  value={selectedTemplate}
+                  onChange={(e) => {
+                    const templateName = e.target.value;
+                    setSelectedTemplate(templateName);
+                    setSelectedPreassignmentTemplate(
+                      templateOptions.find(
+                        (template) =>
+                          template.preassignment_name === templateName,
+                      ) || null,
+                    );
+                  }}
+                >
+                  <option value="" disabled>
+                    {isLoadingTemplateOptions
+                      ? "Loading templates..."
+                      : "-- Choose a template --"}
+                  </option>
+                  {selectedTemplate &&
+                    !templateOptions.some(
+                      (template) =>
+                        template.preassignment_name === selectedTemplate,
+                    ) && (
+                      <option value={selectedTemplate}>
+                        {selectedTemplate}
+                      </option>
+                    )}
+                  {templateOptions.map((template) => (
+                    <option
+                      key={template.preassignment_name}
+                      value={template.preassignment_name}
+                    >
+                      {template.preassignment_name}
+                    </option>
+                  ))}
+                </Select>
+                {!isLoadingTemplateOptions && templateOptions.length === 0 && (
+                  <HelperText>
+                    No matching pre-assignment templates found.
+                  </HelperText>
+                )}
               </div>
             </div>
           )}
@@ -2916,7 +3103,7 @@ export default function ScheduleManagement() {
                 Back
               </Button>
               <Button
-                disabled={isTemplateFormInvalid}
+                disabled={isTemplateFormInvalid || isSubmittingAutoGeneration}
                 onClick={handleTemplateScheduleSubmit}
               >
                 Save Schedule
