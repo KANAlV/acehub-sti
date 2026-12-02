@@ -3254,7 +3254,7 @@ export default function ScheduleManagement() {
                       className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
                         teacherPreferenceTab === tab.key
                           ? "border-blue-500 text-blue-600 dark:text-blue-400"
-                          : "border-transparent text-gray-500 hover:text-gray-700"
+                          : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
                       }`}
                     >
                       {tab.label}
@@ -3283,7 +3283,7 @@ export default function ScheduleManagement() {
                             <div className="flex items-center gap-2">
                               {/* 3-state category checkbox */}
                               <div
-                                className="w-5 h-5 rounded border-2 flex items-center justify-center cursor-pointer"
+                                className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
                                 onClick={() => togglePreferenceCategory(selectedTeacherForDetail, pref.key)}
                               >
                                 {state === "checked" && (
@@ -3344,7 +3344,7 @@ export default function ScheduleManagement() {
                           {/* Category-level checkbox */}
                           <div className="flex items-center gap-2 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
                             <div
-                              className="w-5 h-5 rounded border-2 flex items-center justify-center cursor-pointer"
+                              className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
                               onClick={() => togglePreferenceCategory(selectedTeacherForDetail, prefKey)}
                             >
                               {state === "checked" && (
@@ -3372,7 +3372,7 @@ export default function ScheduleManagement() {
                                   className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-700"
                                 >
                                   <div
-                                    className="w-5 h-5 rounded border-2 flex items-center justify-center cursor-pointer"
+                                    className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
                                     onClick={() =>
                                       togglePreferenceOverride(
                                         selectedTeacherForDetail.teacher_id,
@@ -3391,12 +3391,12 @@ export default function ScheduleManagement() {
                                       );
                                     })()}
                                   </div>
-                                  <span className="text-sm">{itemStr}</span>
+                                  <span className="text-sm text-gray-900 dark:text-gray-100">{itemStr}</span>
                                 </div>
                               );
                             })
                           ) : (
-                            <div className="text-center py-8 text-sm italic">
+                            <div className="text-center py-8 text-sm italic text-gray-500 dark:text-gray-400">
                               No preferences set for this category.
                             </div>
                           )}

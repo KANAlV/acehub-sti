@@ -65,7 +65,7 @@ export default function ScheduleDashboard() {
   const [scheduleCreated, setScheduleCreated] = useState<string | null>(null);
   const [totalEntries, setTotalEntries] = useState<number | null>(null);
   const [activeTeachers, setActiveTeachers] = useState<number | null>(null);
-  const [overloaded, setOverloaded] = useState<number | null>(null)
+  const [overloaded, setOverloaded] = useState<number | null>(null);
   const [subjectsCount, setSubjectsCount] = useState<number | null>(null);
   const [totalUnits, setTotalUnits] = useState<number | null>(null);
   const [dailyAverage, setDailyAverage] = useState<number | null>(null);
@@ -183,7 +183,6 @@ export default function ScheduleDashboard() {
     } else {
       setScheduleExists(false);
       setIsLoading(false);
-      triggerToast(res.error || "Failed to load Schedule Data.", "error");
     }
   }
 
@@ -262,7 +261,7 @@ export default function ScheduleDashboard() {
           utilization: teacher.utilization,
         }));
 
-        setOverloaded(res.data.overloaded)
+        setOverloaded(res.data.overloaded);
         setTeachersList(formattedTeachers);
       } else {
         triggerToast(res.error || "Failed to load teachers metrics.", "error");
@@ -366,7 +365,9 @@ export default function ScheduleDashboard() {
             No Active Schedule Available
           </h2>
           <p className="mb-6 text-xs text-gray-500 dark:text-gray-400">
-            There is currently no active schedule published for your account. Please check back later or contact your department administrator once class assignments are finalized.
+            There is currently no active schedule published for your account.
+            Please check back later or contact your department administrator
+            once class assignments are finalized.
           </p>
           <Button
             size="sm"
@@ -382,7 +383,7 @@ export default function ScheduleDashboard() {
   }
 
   return (
-    <div className="m-6 min-h-screen font-sans text-gray-900 dark:text-gray-100 scrollbar-thumb-gray-400 scrollbar-track-transparent">
+    <div className="m-6 min-h-screen scrollbar-thumb-gray-400 scrollbar-track-transparent font-sans text-gray-900 dark:text-gray-100">
       {/* Header Banner */}
       <div className="mb-6 flex flex-col justify-between rounded-2xl border border-gray-200 bg-white p-6 shadow-sm md:flex-row md:items-center dark:border-gray-800 dark:bg-gray-800">
         <div>
@@ -403,7 +404,7 @@ export default function ScheduleDashboard() {
         <div className="mt-4 flex items-center gap-3 md:mt-0">
           <Button
             size="sm"
-            className="bg-cyan-600 font-medium text-white hover:bg-cyan-700 cursor-pointer"
+            className="cursor-pointer bg-cyan-600 font-medium text-white hover:bg-cyan-700"
             onClick={() => router.push("/timetable")}
           >
             <HiCalendar className="mr-2 h-4 w-4" /> Open Timetable
@@ -657,7 +658,7 @@ export default function ScheduleDashboard() {
                   {dailyAverage !== null ? dailyAverage : "-"}
                 </span>
               </div>
-              <div className="flex justify-between border-b border-gray-100 pb-2 pt-1 dark:border-gray-700/60">
+              <div className="flex justify-between border-b border-gray-100 pt-1 pb-2 dark:border-gray-700/60">
                 <span className="text-gray-500 dark:text-gray-400">
                   Avg Class Duration:
                 </span>
@@ -685,7 +686,11 @@ export default function ScheduleDashboard() {
                         : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
-                    {teacherConflicts !== null ? teacherConflicts : <Spinner size="sm" />}
+                    {teacherConflicts !== null ? (
+                      teacherConflicts
+                    ) : (
+                      <Spinner size="sm" />
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between border-b border-gray-100 pb-2 dark:border-gray-700/60">
@@ -700,7 +705,11 @@ export default function ScheduleDashboard() {
                         : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
-                    {roomConflicts !== null ? roomConflicts : <Spinner size="sm" />}
+                    {roomConflicts !== null ? (
+                      roomConflicts
+                    ) : (
+                      <Spinner size="sm" />
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between border-b border-gray-100 pb-2 dark:border-gray-700/60">
@@ -715,7 +724,11 @@ export default function ScheduleDashboard() {
                         : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
-                    {sectionConflicts !== null ? sectionConflicts : <Spinner size="sm" />}
+                    {sectionConflicts !== null ? (
+                      sectionConflicts
+                    ) : (
+                      <Spinner size="sm" />
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between pt-1">
@@ -730,7 +743,11 @@ export default function ScheduleDashboard() {
                         : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
-                    {totalConflicts !== null ? totalConflicts : <Spinner size="sm" />}
+                    {totalConflicts !== null ? (
+                      totalConflicts
+                    ) : (
+                      <Spinner size="sm" />
+                    )}
                   </span>
                 </div>
               </div>
@@ -780,7 +797,9 @@ export default function ScheduleDashboard() {
             <p className="mb-1 text-[11px] font-medium tracking-wider text-gray-500 uppercase dark:text-gray-400">
               Overloaded
             </p>
-            <p className={`text-2xl font-bold ${overloaded === null || overloaded === 0 ? "text-gray-600 dark:text-gray-500" : "text-red-600 dark:text-red-500"}`}>
+            <p
+              className={`text-2xl font-bold ${overloaded === null || overloaded === 0 ? "text-gray-600 dark:text-gray-500" : "text-red-600 dark:text-red-500"}`}
+            >
               {overloaded !== null ? overloaded : <Spinner size="sm" />}
             </p>
           </div>
@@ -797,8 +816,8 @@ export default function ScheduleDashboard() {
 
         {/* Teacher Cards Grid */}
         <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">
-          Each card shows a teacher’s assigned units, limits, available capacity,
-          and utilization.
+          Each card shows a teacher’s assigned units, limits, available
+          capacity, and utilization.
         </p>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {teachersList !== null && teachersList.length > 0 ? (
@@ -813,9 +832,7 @@ export default function ScheduleDashboard() {
                   }
                   className="relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition-all hover:border-gray-300 dark:border-gray-800 dark:bg-gray-800 dark:hover:border-gray-700"
                 >
-                  <div
-                    className="pointer-events-none absolute inset-0 bg-gray-400 opacity-0 transition-opacity duration-200 hover:opacity-10"
-                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gray-400 opacity-0 transition-opacity duration-200 hover:opacity-10" />
                   <div>
                     <div className="mb-2 flex items-start justify-between">
                       <div>
@@ -892,7 +909,6 @@ export default function ScheduleDashboard() {
                   </div>
                 </div>
               ))}
-
             </>
           ) : (
             <div className="col-span-full flex items-center justify-center p-8 text-sm text-gray-500 dark:text-gray-400">
