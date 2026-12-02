@@ -7,6 +7,8 @@ import {
   Spinner,
   Toast,
   ToastToggle,
+  Tooltip,
+  useThemeMode,
 } from "flowbite-react";
 import {
   HiCalendar,
@@ -50,11 +52,14 @@ interface TeacherCardData {
 
 export default function ScheduleDashboard() {
   const router = useRouter();
+  const { computedMode } = useThemeMode();
+  const isDarkMode = computedMode === "dark";
 
   const [scheduleName, setScheduleName] = useState<string | null>(null);
 
   // Loading/data state hooks
   const [isLoading, setIsLoading] = useState(true);
+  const [scheduleExists, setScheduleExists] = useState(true);
   const [isDisplayed, SetIsDisplayed] = useState<boolean | null>(null);
   const [scheduleID, setScheduleID] = useState<string | null>(null);
   const [scheduleCreated, setScheduleCreated] = useState<string | null>(null);
@@ -167,6 +172,7 @@ export default function ScheduleDashboard() {
     const res = await fetchScheduleByName(scheduleName);
 
     if (res.success && res.data) {
+      setScheduleExists(true);
       const formattedDate = res.data.created_at
         ? new Date(res.data.created_at).toLocaleString()
         : "";
@@ -175,6 +181,8 @@ export default function ScheduleDashboard() {
       setScheduleCreated(formattedDate);
       SetIsDisplayed(res.data.is_active);
     } else {
+      setScheduleExists(false);
+      setIsLoading(false);
       triggerToast(res.error || "Failed to load Schedule Data.", "error");
     }
   }
@@ -320,6 +328,31 @@ export default function ScheduleDashboard() {
       : "text-emerald-500 dark:text-emerald-400";
   }
 
+  if (!isLoading && scheduleName && !scheduleExists) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center font-sans text-gray-900 dark:text-gray-100">
+        <div className="mx-auto max-w-md rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm dark:border-gray-800 dark:bg-gray-800">
+          <HiExclamationCircle className="mx-auto mb-4 h-10 w-10 text-red-500" />
+          <h2 className="mb-2 text-xl font-bold tracking-tight text-gray-900 dark:text-white">
+            Schedule Not Found
+          </h2>
+          <p className="mb-6 text-sm text-gray-500 dark:text-gray-400">
+            The active schedule could not be loaded. It may have been deleted or
+            replaced. Refresh the page or contact your schedule administrator.
+          </p>
+          <Button
+            size="sm"
+            color="alternative"
+            className="w-full border-gray-300 bg-white text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700"
+            onClick={() => router.refresh()}
+          >
+            Refresh Status
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   // --- Empty State Screen (No Active Schedule Assigned for Teacher) ---
   // Only show empty state after loading is complete to prevent flash
   if (!isLoading && !scheduleName) {
@@ -409,8 +442,21 @@ export default function ScheduleDashboard() {
               {activeTeachers !== null ? activeTeachers : <Spinner size="sm" />}
             </h3>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800/40 dark:bg-emerald-950/60 dark:text-emerald-400">
-            <HiUserGroup className="h-5 w-5" />
+          <div className="flex items-center gap-2">
+            {teacherConflicts !== null && teacherConflicts > 0 && (
+              <Tooltip
+                content={`${teacherConflicts} teacher conflict${teacherConflicts > 1 ? "s" : ""}`}
+                placement="bottom"
+                style={isDarkMode ? "dark" : "light"}
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 dark:border-red-800/40 dark:bg-red-950/60 dark:text-red-400">
+                  <HiExclamationCircle className="h-5 w-5" />
+                </div>
+              </Tooltip>
+            )}
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800/40 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <HiUserGroup className="h-5 w-5" />
+            </div>
           </div>
         </div>
 
@@ -441,8 +487,21 @@ export default function ScheduleDashboard() {
               {subjectsCount !== null ? subjectsCount : <Spinner size="sm" />}
             </h3>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-purple-200 bg-purple-50 text-purple-600 dark:border-purple-800/40 dark:bg-purple-950/60 dark:text-purple-400">
-            <HiBookOpen className="h-5 w-5" />
+          <div className="flex items-center gap-2">
+            {sectionConflicts !== null && sectionConflicts > 0 && (
+              <Tooltip
+                content={`${sectionConflicts} section conflict${sectionConflicts > 1 ? "s" : ""}`}
+                placement="bottom"
+                style={isDarkMode ? "dark" : "light"}
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 dark:border-red-800/40 dark:bg-red-950/60 dark:text-red-400">
+                  <HiExclamationCircle className="h-5 w-5" />
+                </div>
+              </Tooltip>
+            )}
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-purple-200 bg-purple-50 text-purple-600 dark:border-purple-800/40 dark:bg-purple-950/60 dark:text-purple-400">
+              <HiBookOpen className="h-5 w-5" />
+            </div>
           </div>
         </div>
 
@@ -458,8 +517,21 @@ export default function ScheduleDashboard() {
               {totalUnits !== null ? totalUnits : <Spinner size="sm" />}
             </h3>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-800/40 dark:bg-amber-950/60 dark:text-amber-500">
-            <HiClock className="h-5 w-5" />
+          <div className="flex items-center gap-2">
+            {totalConflicts !== null && totalConflicts > 0 && (
+              <Tooltip
+                content={`${totalConflicts} total conflict${totalConflicts > 1 ? "s" : ""}`}
+                placement="bottom"
+                style={isDarkMode ? "dark" : "light"}
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 dark:border-red-800/40 dark:bg-red-950/60 dark:text-red-400">
+                  <HiExclamationCircle className="h-5 w-5" />
+                </div>
+              </Tooltip>
+            )}
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-800/40 dark:bg-amber-950/60 dark:text-amber-500">
+              <HiClock className="h-5 w-5" />
+            </div>
           </div>
         </div>
       </div>
@@ -585,7 +657,7 @@ export default function ScheduleDashboard() {
                   {dailyAverage !== null ? dailyAverage : "-"}
                 </span>
               </div>
-              <div className="flex justify-between pt-1">
+              <div className="flex justify-between border-b border-gray-100 pb-2 pt-1 dark:border-gray-700/60">
                 <span className="text-gray-500 dark:text-gray-400">
                   Avg Class Duration:
                 </span>
@@ -680,6 +752,9 @@ export default function ScheduleDashboard() {
             Click on a teacher to view detailed analysis
           </span>
         </div>
+        <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">
+          Review teacher availability, workload, and capacity for this schedule.
+        </p>
 
         {/* Teacher Workload Summary Banner */}
         <div className="mb-6 grid grid-cols-2 gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm md:grid-cols-4 dark:border-gray-800 dark:bg-gray-800">
@@ -709,17 +784,22 @@ export default function ScheduleDashboard() {
               {overloaded !== null ? overloaded : <Spinner size="sm" />}
             </p>
           </div>
-          <div>
-            <p className="mb-1 text-[11px] font-medium tracking-wider text-gray-500 uppercase dark:text-gray-400">
-              Total Units Assigned
-            </p>
-            <p className="text-2xl font-bold text-blue-600 dark:text-blue-400">
-              {totalUnits !== null ? totalUnits : <Spinner size="sm" />}
-            </p>
+          <div className="flex items-center">
+            <Button
+              size="sm"
+              onClick={() => router.push(`/schedules/${scheduleName}/teachers`)}
+              className="w-full bg-cyan-600 font-medium text-white hover:bg-cyan-700"
+            >
+              View All Teachers
+            </Button>
           </div>
         </div>
 
         {/* Teacher Cards Grid */}
+        <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">
+          Each card shows a teacher’s assigned units, limits, available capacity,
+          and utilization.
+        </p>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {teachersList !== null && teachersList.length > 0 ? (
             <>
@@ -813,17 +893,6 @@ export default function ScheduleDashboard() {
                 </div>
               ))}
 
-              {/* View All Teachers Card rendered properly as a sibling */}
-              <div
-                onClick={() =>
-                  router.push(`/schedules/${scheduleName}/teachers`)
-                }
-                className="flex cursor-pointer items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50/50 p-6 text-center transition-colors hover:border-gray-400 dark:border-gray-800 dark:bg-gray-800/40 dark:hover:border-gray-700"
-              >
-                <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  View All Teachers
-                </span>
-              </div>
             </>
           ) : (
             <div className="col-span-full flex items-center justify-center p-8 text-sm text-gray-500 dark:text-gray-400">
