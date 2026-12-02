@@ -53,6 +53,7 @@ import {
 } from "@/app/actions/system";
 import { HiChevronRight } from "react-icons/hi2";
 import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage";
+import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
 
 export default function PreassignmentTemplatesManagement() {
   const router = useRouter();
@@ -241,12 +242,18 @@ export default function PreassignmentTemplatesManagement() {
   };
 
   const getCurriculaForProgram = (programCode: string) => {
-    if (programCode === "ALL") return selectedCurricula;
-    const codeUpper = programCode.trim().toUpperCase();
-    return selectedCurricula.filter((curriculum) =>
-      curriculum.curriculum_version.trim().toUpperCase().includes(codeUpper),
-    );
+    return filterCurriculaByProgram(selectedCurricula, programCode);
   };
+
+  const availableCurriculumSearchResults = filterCurriculaByProgram(
+    curricula,
+    selectedCurriculumFilter,
+  ).filter(
+    (curriculum) =>
+      !selectedCurricula.some(
+        (selected) => selected.curriculum_id === curriculum.curriculum_id,
+      ),
+  );
 
   const getProgramCurriculumStatus = (program: ProgramRecord) => {
     const assignedCurricula = getCurriculaForProgram(program.program_code);
@@ -635,33 +642,17 @@ export default function PreassignmentTemplatesManagement() {
                             <Spinner size="sm" />
                             <span>Searching curricula...</span>
                           </div>
-                        ) : curricula.filter(
-                            (curriculum) =>
-                              !selectedCurricula.some(
-                                (selected) =>
-                                  selected.curriculum_id ===
-                                  curriculum.curriculum_id,
-                              ),
-                          ).length > 0 ? (
-                          curricula
-                            .filter(
-                              (curriculum) =>
-                                !selectedCurricula.some(
-                                  (selected) =>
-                                    selected.curriculum_id ===
-                                    curriculum.curriculum_id,
-                                ),
-                            )
-                            .map((curriculum) => (
-                              <button
-                                key={curriculum.curriculum_id}
-                                type="button"
-                                onClick={() => handleAddCurriculum(curriculum)}
-                                className="block w-full cursor-pointer bg-black/5 p-2 text-left text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
-                              >
-                                {curriculum.curriculum_version}
-                              </button>
-                            ))
+                        ) : availableCurriculumSearchResults.length > 0 ? (
+                          availableCurriculumSearchResults.map((curriculum) => (
+                            <button
+                              key={curriculum.curriculum_id}
+                              type="button"
+                              onClick={() => handleAddCurriculum(curriculum)}
+                              className="block w-full cursor-pointer bg-black/5 p-2 text-left text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                            >
+                              {curriculum.curriculum_version}
+                            </button>
+                          ))
                         ) : (
                           <div className="p-3 text-center text-xs text-gray-400 italic">
                             No match found
