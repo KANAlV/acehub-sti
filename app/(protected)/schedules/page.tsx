@@ -49,6 +49,7 @@ import {
 import { HiChevronRight } from "react-icons/hi2";
 import { useRouter } from "next/navigation";
 import {
+  checkScheduleNameAvailability,
   fetchSchedules,
   fetchCurricula,
   fetchPrograms,
@@ -64,6 +65,7 @@ import {
   PreassignmentTemplateRecord,
   TeacherPreassignmentRecord,
 } from "@/app/actions/system";
+import { getScheduleNameValidationError } from "@/utils/scheduleNameValidation";
 import {
   assignSubjectsToSections,
   SectionSubjectAssignment,
@@ -82,6 +84,7 @@ import {
   getTeacherPreferenceMatchScore,
   matchesSelectedTeacherTimePreference,
 } from "@/utils/autoSchedulePreferences";
+import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
 import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage";
 import { getAssignmentsWithSharedCrossTrackSubjects } from "@/utils/crossTrackSchedules";
 import {
@@ -224,6 +227,7 @@ export default function ScheduleManagement() {
 
   // --- Form & Validation States --- //
   const [scheduleNameError, setScheduleNameError] = useState("");
+  const [isScheduleNameChecking, setIsScheduleNameChecking] = useState(false);
 
   // Add Form State (Common / Template mode)
   const [addScheduleName, setAddScheduleName] = useState("");
@@ -289,11 +293,7 @@ export default function ScheduleManagement() {
 
   /** --- Validation Helpers --- **/
   const validateScheduleName = (val: string): string => {
-    const trimmed = val.trim();
-    if (!trimmed) return "Schedule name is required.";
-    if (trimmed.length < 3)
-      return "Schedule name must be at least 3 characters.";
-    return "";
+    return getScheduleNameValidationError(val);
   };
 
   /** --- Input Handlers using utils/validation.ts --- **/
@@ -302,8 +302,51 @@ export default function ScheduleManagement() {
       e.target.value,
     ).slice(0, 150);
     setAddScheduleName(sanitized);
-    setScheduleNameError(validateScheduleName(sanitized));
+    const validationError = validateScheduleName(sanitized);
+    setScheduleNameError(validationError);
+    setIsScheduleNameChecking(!validationError);
   };
+
+  useEffect(() => {
+    const scheduleName = addScheduleName.trim();
+    if (getScheduleNameValidationError(addScheduleName)) {
+      setIsScheduleNameChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timeout = setTimeout(() => {
+      void checkScheduleNameAvailability(scheduleName)
+        .then((result) => {
+          if (cancelled) return;
+
+          setIsScheduleNameChecking(false);
+          if (!result.success) {
+            setScheduleNameError(
+              "Could not verify this schedule name. Please try again.",
+            );
+            return;
+          }
+
+          setScheduleNameError(
+            getScheduleNameValidationError(scheduleName, result.data),
+          );
+        })
+        .catch(() => {
+          if (cancelled) return;
+
+          setIsScheduleNameChecking(false);
+          setScheduleNameError(
+            "Could not verify this schedule name. Please try again.",
+          );
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [addScheduleName]);
 
   const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
     const sanitized = filterAlphanumericDashUnderscore(e.target.value);
@@ -355,6 +398,7 @@ export default function ScheduleManagement() {
     setCreationMode("auto");
     setAutoAssignRoom(false);
     setAddScheduleName("");
+    setIsScheduleNameChecking(false);
     setAddScheduleDescription("");
     setSelectedTertiaryTerm("Semester 1");
     setSelectedShsTerm("Term 1");
@@ -527,6 +571,7 @@ export default function ScheduleManagement() {
     if (
       !addScheduleName.trim() ||
       !!scheduleNameError ||
+      isScheduleNameChecking ||
       !selectedTemplate ||
       !selectedPreassignmentTemplate
     ) {
@@ -635,6 +680,7 @@ export default function ScheduleManagement() {
     if (
       !addScheduleName.trim() ||
       !!scheduleNameError ||
+      isScheduleNameChecking ||
       (curriculumAdd.length === 0 && !canCopyWithoutNewCurricula) ||
       (curriculumAdd.length > 0 && !hasSelectedCurriculumYear)
     )
@@ -1334,11 +1380,13 @@ export default function ScheduleManagement() {
   const isTemplateFormInvalid =
     !addScheduleName.trim() ||
     !!scheduleNameError ||
+    isScheduleNameChecking ||
     !selectedTemplate ||
     !selectedPreassignmentTemplate;
   const isAutoFormInvalid =
     !addScheduleName.trim() ||
     !!scheduleNameError ||
+    isScheduleNameChecking ||
     (curriculumAdd.length === 0 &&
       !(isCopyFlow && copyEntriesToCarry.length > 0));
 
@@ -1458,24 +1506,25 @@ export default function ScheduleManagement() {
       selectedYearLevels: getSelectedCurriculumYears(curriculum),
     }));
 
-  // Helper to count how many curricula are assigned to a program (by checking if curriculum_version contains program_code)
+  // Helper to count curricula assigned to a program, excluding its cross-track curricula.
   const programCurriculumCount = (programCode: string): number => {
-    const codeUpper = programCode.trim().toUpperCase();
-    return curriculumAdd.filter((curriculum) => {
-      const versionUpper = curriculum.curriculum_version?.trim().toUpperCase();
-      return versionUpper && versionUpper.includes(codeUpper);
-    }).length;
+    return filterCurriculaByProgram(curriculumAdd, programCode).length;
   };
 
-  // Helper to get curricula filtered by program code
+  // Helper to get curricula filtered by program code, excluding cross-track curricula.
   const getCurriculaForProgram = (programCode: string): CurriculumRecord[] => {
-    if (programCode === "ALL") return curriculumAdd;
-    const codeUpper = programCode.trim().toUpperCase();
-    return curriculumAdd.filter((curriculum) => {
-      const versionUpper = curriculum.curriculum_version?.trim().toUpperCase();
-      return versionUpper && versionUpper.includes(codeUpper);
-    });
+    return filterCurriculaByProgram(curriculumAdd, programCode);
   };
+
+  const availableCurriculumSearchResults = filterCurriculaByProgram(
+    curricula,
+    selectedCurriculumFilter,
+  ).filter(
+    (item) =>
+      !curriculumAdd.some(
+        (added) => added.curriculum_id === item.curriculum_id,
+      ),
+  );
 
   const getProgramCurriculumStatus = (program: ProgramRecord) => {
     const assignedCurricula = getCurriculaForProgram(program.program_code);
@@ -1917,6 +1966,7 @@ export default function ScheduleManagement() {
     setAutoStep("setup");
     setAutoAssignRoom(true);
     setAddScheduleName("");
+    setIsScheduleNameChecking(false);
     setScheduleNameError("");
     setAddScheduleDescription("");
     setSelectedTertiaryTerm("Semester 1");
@@ -2542,6 +2592,9 @@ export default function ScheduleManagement() {
                 {scheduleNameError && (
                   <HelperText color="failure">{scheduleNameError}</HelperText>
                 )}
+                {!scheduleNameError && isScheduleNameChecking && (
+                  <HelperText>Checking schedule name...</HelperText>
+                )}
               </div>
 
               <div>
@@ -2643,30 +2696,16 @@ export default function ScheduleManagement() {
                               <Spinner size="sm" />
                               <span>Searching curricula...</span>
                             </div>
-                          ) : curricula.filter(
-                            (item: CurriculumRecord) =>
-                              !curriculumAdd.some(
-                                (added: CurriculumRecord) =>
-                                  added.curriculum_id === item.curriculum_id,
-                              ),
-                          ).length > 0 ? (
-                            curricula
-                              .filter(
-                                (item: CurriculumRecord) =>
-                                  !curriculumAdd.some(
-                                    (added: CurriculumRecord) =>
-                                      added.curriculum_id === item.curriculum_id,
-                                  ),
-                              )
-                              .map((item: CurriculumRecord) => (
-                                <div
-                                  key={item.curriculum_id}
-                                  onClick={() => handleAddCurriculum(item)}
-                                  className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
-                                >
-                                  {item.curriculum_version}
-                                </div>
-                              ))
+                          ) : availableCurriculumSearchResults.length > 0 ? (
+                            availableCurriculumSearchResults.map((item) => (
+                              <div
+                                key={item.curriculum_id}
+                                onClick={() => handleAddCurriculum(item)}
+                                className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                              >
+                                {item.curriculum_version}
+                              </div>
+                            ))
                           ) : (
                             <div className="p-3 text-center text-xs text-gray-400 italic">
                               No match found
@@ -2933,6 +2972,9 @@ export default function ScheduleManagement() {
                 />
                 {scheduleNameError && (
                   <HelperText color="failure">{scheduleNameError}</HelperText>
+                )}
+                {!scheduleNameError && isScheduleNameChecking && (
+                  <HelperText>Checking schedule name...</HelperText>
                 )}
               </div>
 

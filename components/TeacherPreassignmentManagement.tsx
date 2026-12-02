@@ -87,6 +87,7 @@ import {
 } from "react-icons/hi2";
 import { useRouter } from "next/navigation";
 import { getTeacherPreferenceMatchScore } from "@/utils/autoSchedulePreferences";
+import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
 
 /* FETCH BY ID / CURRICULUM FORMAT */
 export interface CurriculumRecord {
@@ -2073,24 +2074,25 @@ export default function TeacherPreassignmentManagement({
     }
   };
 
-  // Helper to count how many curricula are assigned to a program
+  // Helper to count curricula assigned to a program, excluding its cross-track curricula.
   const programCurriculumCount = (programCode: string): number => {
-    const codeUpper = programCode.trim().toUpperCase();
-    return curriculumAdd.filter((curriculum) => {
-      const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
-      return versionUpper.includes(codeUpper);
-    }).length;
+    return filterCurriculaByProgram(curriculumAdd, programCode).length;
   };
 
-  // Helper to get curricula filtered by program code
+  // Helper to get curricula filtered by program code, excluding cross-track curricula.
   const getCurriculaForProgram = (programCode: string): CurriculumRecord[] => {
-    if (programCode === "ALL") return curriculumAdd;
-    const codeUpper = programCode.trim().toUpperCase();
-    return curriculumAdd.filter((curriculum) => {
-      const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
-      return versionUpper.includes(codeUpper);
-    });
+    return filterCurriculaByProgram(curriculumAdd, programCode);
   };
+
+  const availableCurriculumSearchResults = filterCurriculaByProgram(
+    curricula,
+    selectedCurriculumFilter,
+  ).filter(
+    (item) =>
+      !curriculumAdd.some(
+        (added) => added.curriculum_id === item.curriculum_id,
+      ),
+  );
 
   const filteredUnassignedSubjects = unassignedSubjects.filter((subject) => {
     const search = unassignedSubjectsSearch.trim().toLowerCase();
@@ -3216,30 +3218,16 @@ export default function TeacherPreassignmentManagement({
                   />
                   {curriculaSearch.length >= 2 && (
                     <div className="absolute z-10 mt-1 max-h-24 w-full scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto rounded border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-                      {curricula.filter(
-                        (item) =>
-                          !curriculumAdd.some(
-                            (added) =>
-                              added.curriculum_id === item.curriculum_id,
-                          ),
-                      ).length > 0 ? (
-                        curricula
-                          .filter(
-                            (item) =>
-                              !curriculumAdd.some(
-                                (added) =>
-                                  added.curriculum_id === item.curriculum_id,
-                              ),
-                          )
-                          .map((item) => (
-                            <div
-                              key={item.curriculum_id}
-                              onClick={() => handleAddCurriculum(item)}
-                              className="cursor-pointer bg-black/5 p-2 py-1 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
-                            >
-                              {item.curriculum_version}
-                            </div>
-                          ))
+                      {availableCurriculumSearchResults.length > 0 ? (
+                        availableCurriculumSearchResults.map((item) => (
+                          <div
+                            key={item.curriculum_id}
+                            onClick={() => handleAddCurriculum(item)}
+                            className="cursor-pointer bg-black/5 p-2 py-1 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                          >
+                            {item.curriculum_version}
+                          </div>
+                        ))
                       ) : (
                         <div className="p-3 text-center text-xs text-gray-400 italic">
                           No match found

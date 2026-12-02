@@ -531,6 +531,29 @@ export async function fetchSchedules(params: {
   }
 }
 
+export async function checkScheduleNameAvailability(scheduleName: string) {
+  const trimmedName = scheduleName.trim();
+  if (!trimmedName) return { success: true, data: false };
+
+  try {
+    const result = await sql`
+      SELECT EXISTS (
+        SELECT 1 FROM schedules WHERE schedule_name = ${trimmedName}
+      ) AS is_taken;
+    `;
+    const rows = result as unknown as Array<{ is_taken: boolean }>;
+
+    return { success: true, data: Boolean(rows[0]?.is_taken) };
+  } catch (error) {
+    console.error("Failed to check schedule name availability:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to check schedule name.",
+      data: false,
+    };
+  }
+}
+
 /* --- AUTO-GENERATE SCHED FETCH FUNCTIONS --- */
 export interface RoomForGeneration {
   room_id: string;
