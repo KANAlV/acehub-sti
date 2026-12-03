@@ -34,6 +34,7 @@ const tableGroups = [
       "programs",
       "subject_aq",
       "subjects",
+      "fcce",
     ],
   },
   {
@@ -47,16 +48,22 @@ const tableGroups = [
       "schedules",
       "teacher_preassignment",
       "teachers",
+      "reservations",
     ],
   },
   {
     name: "Operations",
-    tables: ["configuration", "fcce", "logs", "reservations"],
+    tables: ["configuration", "logs"],
   },
 ];
 
 export default function DatabaseFunctions() {
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
+  const [isBulkSelectionOpen, setIsBulkSelectionOpen] = useState(false);
+  const [bulkSelection, setBulkSelection] = useState<Set<string>>(new Set());
+  const [bulkConfirmationTables, setBulkConfirmationTables] = useState<
+    string[] | null
+  >(null);
   const [confirmCooldown, setConfirmCooldown] = useState(0);
   const [isExecuting, setIsExecuting] = useState(false);
   const [toast, setToast] = useState<{
@@ -91,17 +98,63 @@ export default function DatabaseFunctions() {
   }, [toast]);
 
   useEffect(() => {
-    if (!selectedTable || confirmCooldown === 0) return;
+    if ((!selectedTable && !bulkConfirmationTables) || confirmCooldown === 0)
+      return;
 
     const timeout = window.setTimeout(() => {
       setConfirmCooldown((seconds) => Math.max(0, seconds - 1));
     }, 1000);
 
     return () => window.clearTimeout(timeout);
-  }, [selectedTable, confirmCooldown]);
+  }, [selectedTable, bulkConfirmationTables, confirmCooldown]);
 
   function openConfirmation(table: string) {
+    setBulkConfirmationTables(null);
     setSelectedTable(table);
+    setConfirmCooldown(3);
+    setActionResult(null);
+  }
+
+  function openBulkSelection() {
+    setBulkSelection(new Set());
+    setIsBulkSelectionOpen(true);
+  }
+
+  function toggleBulkTable(table: string, checked: boolean) {
+    setBulkSelection((current) => {
+      const next = new Set(current);
+      if (checked) {
+        next.add(table);
+      } else {
+        next.delete(table);
+      }
+      return next;
+    });
+  }
+
+  function toggleBulkGroup(tables: string[], checked: boolean) {
+    setBulkSelection((current) => {
+      const next = new Set(current);
+      for (const table of tables) {
+        if (checked) {
+          next.add(table);
+        } else {
+          next.delete(table);
+        }
+      }
+      return next;
+    });
+  }
+
+  function proceedWithBulkSelection() {
+    if (bulkSelection.size === 0 || isExecuting) return;
+
+    const tables = tableGroups.flatMap((group) =>
+      group.tables.filter((table) => bulkSelection.has(table)),
+    );
+    setSelectedTable(null);
+    setBulkConfirmationTables(tables);
+    setIsBulkSelectionOpen(false);
     setConfirmCooldown(3);
     setActionResult(null);
   }
@@ -125,6 +178,7 @@ export default function DatabaseFunctions() {
     if (isExecuting) return;
 
     setSelectedTable(null);
+    setBulkConfirmationTables(null);
     setConfirmCooldown(0);
     setActionResult(null);
   }
@@ -164,6 +218,47 @@ export default function DatabaseFunctions() {
     } finally {
       setIsExecuting(false);
     }
+  }
+
+  async function confirmBulkAction() {
+    const tables = bulkConfirmationTables;
+    if (!tables?.length || confirmCooldown > 0 || isExecuting) return;
+
+    setIsExecuting(true);
+    setActionResult(null);
+
+    const results: { table: string; success: boolean }[] = [];
+    for (const table of tables) {
+      try {
+        const result = await executeDatabaseFunction(table);
+        results.push({ table, success: result.success });
+      } catch {
+        results.push({ table, success: false });
+      }
+    }
+
+    const failedTables = results
+      .filter((result) => !result.success)
+      .map((result) => result.table);
+    const completedCount = results.length - failedTables.length;
+    const success = failedTables.length === 0;
+    const message = success
+      ? `All ${results.length} selected database actions completed.`
+      : `${completedCount} of ${results.length} actions completed. Failed actions: ${failedTables.join(", ")}. Only the failed actions are selected for retry.`;
+
+    reportActionResult(success, message);
+
+    if (success) {
+      setSelectedTable(null);
+      setBulkConfirmationTables(null);
+      setConfirmCooldown(0);
+      setActionResult(null);
+    } else {
+      setBulkConfirmationTables(failedTables);
+      setConfirmCooldown(3);
+    }
+
+    setIsExecuting(false);
   }
 
   return (
@@ -262,6 +357,182 @@ export default function DatabaseFunctions() {
             </div>
           </section>
         ))}
+
+        <div className="flex justify-end border-t border-gray-200 pt-6 dark:border-gray-700">
+          <Button type="button" color="red" onClick={openBulkSelection}>
+            Run multiple database actions
+          </Button>
+        </div>
+
+        <Modal
+          show={isBulkSelectionOpen}
+          onClose={() => setIsBulkSelectionOpen(false)}
+          size="4xl"
+        >
+          <ModalHeader>Select database actions</ModalHeader>
+          <ModalBody>
+            <div className="max-h-[65vh] space-y-5 overflow-y-auto dark:text-white">
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Choose individual actions or select a whole category. Selected
+                actions will run one at a time after confirmation.
+              </p>
+              {tableGroups.map((group) => {
+                const selectedCount = group.tables.filter((table) =>
+                  bulkSelection.has(table),
+                ).length;
+                const allSelected = selectedCount === group.tables.length;
+
+                return (
+                  <section
+                    key={group.name}
+                    className="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+                  >
+                    <label className="flex cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        ref={(element) => {
+                          if (element) {
+                            element.indeterminate =
+                              selectedCount > 0 && !allSelected;
+                          }
+                        }}
+                        onChange={(event) =>
+                          toggleBulkGroup(
+                            group.tables,
+                            event.currentTarget.checked,
+                          )
+                        }
+                        className="h-4 w-4 cursor-pointer accent-blue-600"
+                        aria-label={`Select all ${group.name} actions`}
+                      />
+                      <span className="font-semibold">{group.name}</span>
+                      <span className="ml-auto text-sm text-gray-500 dark:text-gray-400">
+                        {selectedCount} / {group.tables.length} selected
+                      </span>
+                    </label>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {group.tables.map((table) => (
+                        <label
+                          key={table}
+                          className="flex cursor-pointer items-center gap-2 text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={bulkSelection.has(table)}
+                            onChange={(event) =>
+                              toggleBulkTable(
+                                table,
+                                event.currentTarget.checked,
+                              )
+                            }
+                            className="h-4 w-4 cursor-pointer accent-blue-600"
+                          />
+                          <code>{table}</code>
+                        </label>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </ModalBody>
+          <ModalFooter className="justify-end">
+            <Button
+              type="button"
+              color="red"
+              disabled={bulkSelection.size === 0 || isExecuting}
+              onClick={proceedWithBulkSelection}
+            >
+              Proceed with {bulkSelection.size} selected
+            </Button>
+            <Button
+              type="button"
+              color="alternative"
+              disabled={isExecuting}
+              onClick={() => setIsBulkSelectionOpen(false)}
+            >
+              Cancel
+            </Button>
+          </ModalFooter>
+        </Modal>
+
+        <Modal
+          show={bulkConfirmationTables !== null}
+          onClose={closeConfirmation}
+          size="lg"
+        >
+          <ModalHeader>Confirm database actions</ModalHeader>
+          <ModalBody>
+            {bulkConfirmationTables && (
+              <div className="space-y-4 dark:text-white">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
+                >
+                  <p className="font-semibold">
+                    Warning: these actions may permanently delete data.
+                  </p>
+                  <p className="mt-1">
+                    Truncation actions can also remove rows from referencing
+                    tables through CASCADE. Role and user actions have
+                    additional effects. Review the selected actions carefully;
+                    this cannot be undone.
+                  </p>
+                </div>
+                <p>
+                  You are about to run {bulkConfirmationTables.length} database
+                  action{bulkConfirmationTables.length === 1 ? "" : "s"}:
+                </p>
+                <ul className="max-h-48 list-inside list-disc space-y-1 overflow-y-auto text-sm">
+                  {bulkConfirmationTables.map((table) => (
+                    <li key={table}>
+                      <code>{table}</code>
+                    </li>
+                  ))}
+                </ul>
+                {actionResult && (
+                  <p
+                    role={actionResult.success ? "status" : "alert"}
+                    className={
+                      actionResult.success
+                        ? "text-sm text-green-700 dark:text-green-400"
+                        : "text-sm text-red-700 dark:text-red-400"
+                    }
+                  >
+                    {actionResult.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </ModalBody>
+          <ModalFooter className="justify-end">
+            <Button
+              type="button"
+              color="red"
+              disabled={
+                confirmCooldown > 0 || isExecuting || actionResult?.success
+              }
+              onClick={confirmBulkAction}
+            >
+              {isExecuting
+                ? "Running..."
+                : confirmCooldown > 0
+                  ? `Confirm in ${confirmCooldown}s`
+                  : actionResult?.success
+                    ? "Completed"
+                    : "Run selected actions"}
+            </Button>
+            <Button
+              type="button"
+              color="alternative"
+              disabled={isExecuting}
+              onClick={closeConfirmation}
+            >
+              Cancel
+            </Button>
+          </ModalFooter>
+        </Modal>
 
         <Modal
           show={selectedTable !== null}
