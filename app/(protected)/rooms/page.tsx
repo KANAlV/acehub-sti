@@ -644,7 +644,8 @@ export default function RoomsManagement() {
 
             let successCount = 0;
             let failCount = 0;
-            const logs: string[] = [];
+            const appendImportLog = (message: string) =>
+                setImportLogs((prev) => [...prev, message]);
 
             const typeNameToIdMap = new Map<string, string>();
             roomTypes.forEach((rt) => {
@@ -672,14 +673,14 @@ export default function RoomsManagement() {
                 const rawFloor = Number(row.getCell(floorCol).value || 1);
 
                 if (!rawName) {
-                    logs.push(`Row ${rowNumber}: Skipped. Room Name is empty.`);
+                    appendImportLog(`Row ${rowNumber}: Skipped. Room Name is empty.`);
                     failCount++;
                     return;
                 }
 
                 const matchedTypeId = typeNameToIdMap.get(rawType.toLowerCase());
                 if (!matchedTypeId) {
-                    logs.push(`Row ${rowNumber} (${rawName}): Failed. Room type "${rawType}" not found.`);
+                    appendImportLog(`Row ${rowNumber} (${rawName}): Failed. Room type "${rawType}" not found.`);
                     failCount++;
                     return;
                 }
@@ -702,6 +703,8 @@ export default function RoomsManagement() {
                 });
             });
 
+            appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
             for (const item of rowsToProcess) {
                 const payload: RoomInput = {
                     room_name: filterAlphanumericDashUnderscore(item.name).slice(0, 50),
@@ -712,19 +715,14 @@ export default function RoomsManagement() {
                 const res = await createRoom(username ?? "system", payload);
                 if (res?.success) {
                     successCount++;
-                    logs.push(`Row ${item.rowNum} (${item.name}): Imported successfully.`);
+                    appendImportLog(`Row ${item.rowNum} (${item.name}): Imported successfully.`);
                 } else {
-                    logs.push(`Row ${item.rowNum} (${item.name}): ${res?.error || "Creation failed."}`);
+                    appendImportLog(`Row ${item.rowNum} (${item.name}): ${res?.error || "Creation failed."}`);
                     failCount++;
                 }
             }
 
-            logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-            setImportLogs((prev) => [
-                ...prev,
-                `Import Completed: ${successCount} successful, ${failCount} failed.`,
-                ...logs,
-            ]);
+            appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
             if (successCount > 0) {
                 triggerToast(`Imported ${successCount} rooms successfully.`, "success");
@@ -948,14 +946,14 @@ export default function RoomsManagement() {
             </div>
 
             {/* Modal: Consolidated Excel Operations */}
-            <Modal show={openExcelModal} onClose={handleCloseModals} size="lg">
+            <Modal show={openExcelModal} onClose={handleCloseModals} dismissible={!isImporting} size="lg">
                 <ModalHeader>
                     <div className="flex items-center gap-2">
                         <FaFileExcel className="text-green-600 h-5 w-5" />
                         <span>Excel Operations & Data Management</span>
                     </div>
                 </ModalHeader>
-                <ModalBody>
+                <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
                     <div className="flex flex-col gap-5">
                         {/* Action Switcher Cards */}
                         <div className="grid grid-cols-3 gap-3">

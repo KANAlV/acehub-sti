@@ -161,6 +161,7 @@ export default function SubjectAqManagement() {
   const [isDragging, setIsDragging] = useState(false);
   const [formatError, setFormatError] = useState("");
   const [importResults, setImportResults] = useState<SubjectAqImportResult[]>([]);
+  const importResultsContainerRef = useRef<HTMLDivElement>(null);
   const [importStatus, setImportStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1028,6 +1029,13 @@ export default function SubjectAqManagement() {
     (result) => result.status === "failed",
   );
 
+  useEffect(() => {
+    const resultsContainer = importResultsContainerRef.current;
+    if (resultsContainer) {
+      resultsContainer.scrollTop = resultsContainer.scrollHeight;
+    }
+  }, [importResults]);
+
   return (
     <div className="w-full min-w-0 space-y-4 p-4">
       {/* Page Header & Filters Bar */}
@@ -1287,6 +1295,7 @@ export default function SubjectAqManagement() {
       <Modal
         show={openExcelModal}
         onClose={() => setOpenExcelModal(false)}
+        dismissible={!isImporting}
         size="lg"
         theme={{
           content: {
@@ -1302,7 +1311,7 @@ export default function SubjectAqManagement() {
             </span>
           </div>
         </ModalHeader>
-        <ModalBody className="space-y-5 overflow-y-auto bg-slate-700 p-6 text-white">
+        <ModalBody className="space-y-5 overflow-y-auto scrollbar-track-transparent scrollbar-thumb-gray-400 bg-slate-700 p-6 text-white">
           <div className="space-y-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {([
@@ -1414,7 +1423,7 @@ export default function SubjectAqManagement() {
                       </p>
                     )}
 
-                    <div className="max-h-64 space-y-4 overflow-y-auto pr-1 text-xs">
+                    <div ref={importResultsContainerRef} className="max-h-64 space-y-4 overflow-y-auto scrollbar-track-transparent scrollbar-thumb-gray-400 pr-1 text-xs">
                       <div>
                         <h4 className="mb-2 font-semibold text-emerald-300">
                           Successful rows ({successfulImportResults.length})

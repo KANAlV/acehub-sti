@@ -1144,7 +1144,8 @@ export default function TeacherAQs() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -1251,7 +1252,7 @@ export default function TeacherAQs() {
           const status = "Approved"; // Default status for template imports
 
           if (!teacherCode) {
-            logs.push(`Row ${rowNumber}: Skipped. Teacher Code is required.`);
+            appendImportLog(`Row ${rowNumber}: Skipped. Teacher Code is required.`);
             failCount++;
             return;
           }
@@ -1260,7 +1261,7 @@ export default function TeacherAQs() {
           const lookupKey = `${teacherCode}|||${teacherName}`;
           const pscsId = teacherLookupMap.get(lookupKey);
           if (!pscsId) {
-            logs.push(
+            appendImportLog(
               `Row ${rowNumber} (${teacherCode}): Skipped. Teacher not found in system (code: ${teacherCode}, name: ${teacherName}).`,
             );
             failCount++;
@@ -1286,7 +1287,7 @@ export default function TeacherAQs() {
           let rowHasError = false;
           for (const clusterName of clusterNames) {
             if (!validClusterSet.has(clusterName)) {
-              logs.push(
+              appendImportLog(
                 `Row ${rowNumber} (${teacherCode}): Skipped. "${clusterName}" is not a valid cluster.`,
               );
               failCount++;
@@ -1296,7 +1297,7 @@ export default function TeacherAQs() {
             // Expand cluster into its entry AQs
             const entryAqs = clusterEntriesMap.get(clusterName) || [];
             if (entryAqs.length === 0) {
-              logs.push(
+              appendImportLog(
                 `Row ${rowNumber} (${teacherCode}): Skipped. Cluster "${clusterName}" has no entries.`,
               );
               failCount++;
@@ -1306,7 +1307,7 @@ export default function TeacherAQs() {
             for (const entryAq of entryAqs) {
               const key = `${pscsId}|||${entryAq.toUpperCase()}`;
               if (existingAqSet.has(key)) {
-                logs.push(
+                appendImportLog(
                   `Row ${rowNumber} (${teacherCode}, ${entryAq}): Skipped duplicate. Teacher already has this AQ.`,
                 );
                 duplicateSkipped++;
@@ -1320,7 +1321,7 @@ export default function TeacherAQs() {
           // Process each individual AQ
           for (const individualAqName of individualAqNames) {
             if (!validMaqSet.has(individualAqName)) {
-              logs.push(
+              appendImportLog(
                 `Row ${rowNumber} (${teacherCode}): Skipped. "${individualAqName}" is not a valid individual Academic Qualification.`,
               );
               failCount++;
@@ -1329,7 +1330,7 @@ export default function TeacherAQs() {
             }
             const key = `${pscsId}|||${individualAqName.toUpperCase()}`;
             if (existingAqSet.has(key)) {
-              logs.push(
+              appendImportLog(
                 `Row ${rowNumber} (${teacherCode}, ${individualAqName}): Skipped duplicate. Teacher already has this AQ.`,
               );
               duplicateSkipped++;
@@ -1349,7 +1350,7 @@ export default function TeacherAQs() {
           let status = String(row.getCell(statusCol).value || "Approved").trim();
 
           if (!teacherCode || !aqName) {
-            logs.push(
+            appendImportLog(
               `Row ${rowNumber}: Skipped. Teacher Code and Academic Qualification are required.`,
             );
             failCount++;
@@ -1360,7 +1361,7 @@ export default function TeacherAQs() {
           const lookupKey = `${teacherCode}|||${teacherName}`;
           const pscsId = teacherLookupMap.get(lookupKey);
           if (!pscsId) {
-            logs.push(
+            appendImportLog(
               `Row ${rowNumber} (${teacherCode}): Skipped. Teacher not found in system (code: ${teacherCode}, name: ${teacherName}).`,
             );
             failCount++;
@@ -1376,7 +1377,7 @@ export default function TeacherAQs() {
           // Check for duplicates before adding
           const key = `${pscsId}|||${aqName.toUpperCase()}`;
           if (existingAqSet.has(key)) {
-            logs.push(
+            appendImportLog(
               `Row ${rowNumber} (${teacherCode}, ${aqName}): Skipped duplicate. Teacher already has this AQ.`,
             );
             duplicateSkipped++;
@@ -1386,6 +1387,9 @@ export default function TeacherAQs() {
           }
         }
       });
+
+      const readyRowCount = new Set(rowsToProcess.map((item) => item.rowNumber)).size;
+      appendImportLog(`${readyRowCount} row(s) ready to import.`);
 
       // Process each row asynchronously
       for (const item of rowsToProcess) {
@@ -1397,12 +1401,12 @@ export default function TeacherAQs() {
         const res = await createTeacherAQ(item.pscsId, item.aqName, aqContents, item.status);
         if (res?.success) {
           successCount++;
-          logs.push(`Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): Imported successfully.`);
           // Add newly created AQ to the existing set to prevent duplicates within the same import batch
           const key = `${item.pscsId}|||${item.aqName.toUpperCase()}`;
           existingAqSet.add(key);
         } else {
-          logs.push(
+          appendImportLog(
             `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${res?.error || "Creation failed."}`,
           );
           failCount++;
@@ -1411,16 +1415,10 @@ export default function TeacherAQs() {
 
       // Report duplicates skipped
       if (duplicateSkipped > 0) {
-        logs.push(`${duplicateSkipped} duplicate(s) skipped — teacher(s) already have these AQ(s).`);
+        appendImportLog(`${duplicateSkipped} duplicate(s) skipped — teacher(s) already have these AQ(s).`);
       }
 
-      const readyRowCount = new Set(rowsToProcess.map((item) => item.rowNumber)).size;
-      logs.unshift(`${readyRowCount} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         triggerToast("success", `Imported ${successCount} AQ records successfully.`);
@@ -2167,14 +2165,14 @@ export default function TeacherAQs() {
       </Modal>
 
       {/* --- MODAL: EXCEL OPERATIONS --- */}
-      <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} size="lg">
+      <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} dismissible={!isImporting} size="lg">
         <ModalHeader>
           <div className="flex items-center gap-2">
             <FaFileExcel className="text-green-600 h-5 w-5" />
             <span>Excel Operations & Teacher AQ Management</span>
           </div>
         </ModalHeader>
-        <ModalBody>
+        <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
           <div className="flex flex-col gap-5">
             <div className="grid grid-cols-3 gap-3">
               <button

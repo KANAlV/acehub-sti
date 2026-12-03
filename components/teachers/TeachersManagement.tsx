@@ -631,7 +631,8 @@ export default function TeachersManagement() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -736,14 +737,14 @@ export default function TeachersManagement() {
                 const startTime = timeMatch[1].trim();
                 const endTime = timeMatch[2].trim();
                 if (day === "Saturday" && isPTFL) {
-                  logs.push(`Row ${rowNumber} (${teacher_code}): Skipped Saturday availability. Part-Time Full Load teachers cannot have Saturday classes.`);
+                  appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped Saturday availability. Part-Time Full Load teachers cannot have Saturday classes.`);
                 } else if (validDays.includes(day)) {
                   parsedAvailability.push({ day, startTime, endTime });
                 } else {
-                  logs.push(`Row ${rowNumber} (${teacher_code}): Skipped invalid availability day "${day}". Valid days: ${validDays.join(", ")}.`);
+                  appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped invalid availability day "${day}". Valid days: ${validDays.join(", ")}.`);
                 }
               } else {
-                logs.push(`Row ${rowNumber} (${teacher_code}): Skipped malformed availability slot "${slot}". Format: "Day StartTime-EndTime".`);
+                appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped malformed availability slot "${slot}". Format: "Day StartTime-EndTime".`);
               }
             } else {
               // Fallback: "Day: StartTime - EndTime" (colon after day)
@@ -753,29 +754,29 @@ export default function TeachersManagement() {
                 const startTime = match[2].trim();
                 const endTime = match[3].trim();
                 if (day === "Saturday" && isPTFL) {
-                  logs.push(`Row ${rowNumber} (${teacher_code}): Skipped Saturday availability. Part-Time Full Load teachers cannot have Saturday classes.`);
+                  appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped Saturday availability. Part-Time Full Load teachers cannot have Saturday classes.`);
                 } else if (validDays.includes(day)) {
                   parsedAvailability.push({ day, startTime, endTime });
                 } else {
-                  logs.push(`Row ${rowNumber} (${teacher_code}): Skipped invalid availability day "${day}". Valid days: ${validDays.join(", ")}.`);
+                  appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped invalid availability day "${day}". Valid days: ${validDays.join(", ")}.`);
                 }
               } else {
-                logs.push(`Row ${rowNumber} (${teacher_code}): Skipped malformed availability slot "${slot}". Format: "Day StartTime-EndTime".`);
+                appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped malformed availability slot "${slot}". Format: "Day StartTime-EndTime".`);
               }
             }
           }
         } else if (!isPartTime && availRaw) {
-          logs.push(`Row ${rowNumber} (${teacher_code}): Availability ignored for Full-Time teacher. Full-Time teachers cannot have Saturday classes.`);
+          appendImportLog(`Row ${rowNumber} (${teacher_code}): Availability ignored for Full-Time teacher. Full-Time teachers cannot have Saturday classes.`);
         }
 
         if (!pscs_id || !teacher_code || !f_name || !surname || !email) {
-          logs.push(`Row ${rowNumber}: Skipped. Mandatory fields are missing.`);
+          appendImportLog(`Row ${rowNumber}: Skipped. Mandatory fields are missing.`);
           failCount++;
           return;
         }
 
         if (!email.toLowerCase().endsWith("@alabang.sti.edu.ph")) {
-          logs.push(`Row ${rowNumber} (${teacher_code}): Skipped. Email must use domain @alabang.sti.edu.ph`);
+          appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped. Email must use domain @alabang.sti.edu.ph`);
           failCount++;
           return;
         }
@@ -795,6 +796,8 @@ export default function TeachersManagement() {
           availability: parsedAvailability,
         });
       });
+
+      appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
       for (const item of rowsToProcess) {
         const availabilityPayload =
@@ -821,19 +824,14 @@ export default function TeachersManagement() {
         const res = await createTeacher(username ?? "system", payload);
         if (res?.success) {
           successCount++;
-          logs.push(`Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`);
         } else {
-          logs.push(`Row ${item.rowNum} (${item.teacher_code}): ${res?.error || "Creation failed."}`);
+          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): ${res?.error || "Creation failed."}`);
           failCount++;
         }
       }
 
-      logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         setToastMessage(`Imported ${successCount} teacher records successfully.`);
@@ -1965,14 +1963,14 @@ export default function TeachersManagement() {
       />
 
       {/* MODAL: EXCEL OPERATIONS */}
-      <Modal show={openExcelModal} onClose={handleCloseTeacherModals} size="lg">
+      <Modal show={openExcelModal} onClose={handleCloseTeacherModals} dismissible={!isImporting} size="lg">
         <ModalHeader>
           <div className="flex items-center gap-2">
             <FaFileExcel className="h-5 w-5 text-green-600" />
             <span>Excel Operations & Data Management</span>
           </div>
         </ModalHeader>
-        <ModalBody>
+        <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
           <div className="flex flex-col gap-5">
             <div className="grid grid-cols-3 gap-3">
               <button

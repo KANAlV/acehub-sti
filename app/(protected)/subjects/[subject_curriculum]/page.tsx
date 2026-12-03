@@ -857,7 +857,8 @@ export default function CurriculumSubjectsPage() {
 
             let successCount = 0;
             let failCount = 0;
-            const logs: string[] = [];
+            const appendImportLog = (message: string) =>
+                setImportLogs((prev) => [...prev, message]);
 
             const headerIndexMap: Record<string, number> = {};
             headerRow.eachCell((cell, colNumber) => {
@@ -906,25 +907,25 @@ export default function CurriculumSubjectsPage() {
                 const rawLabType = String(row.getCell(labTypeCol).value || "").trim();
 
                 if (rawCurr.toLowerCase() !== curriculumVersion.toLowerCase()) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Blocked. Curriculum version "${rawCurr}" does not match active target curriculum "${curriculumVersion}".`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Blocked. Curriculum version "${rawCurr}" does not match active target curriculum "${curriculumVersion}".`);
                     failCount++;
                     return;
                 }
 
                 if (!rawCode || !rawName) {
-                    logs.push(`Row ${rowNumber}: Skipped. Course Code or Course Name is missing.`);
+                    appendImportLog(`Row ${rowNumber}: Skipped. Course Code or Course Name is missing.`);
                     failCount++;
                     return;
                 }
 
                 // Validate Program: must be a valid program code in the system
                 if (!rawProg) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Program is required.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Program is required.`);
                     failCount++;
                     return;
                 }
                 if (!validProgramCodes.has(rawProg)) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Program "${rawProg}" is not recognized. Please use a valid program code.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Program "${rawProg}" is not recognized. Please use a valid program code.`);
                     failCount++;
                     return;
                 }
@@ -932,7 +933,7 @@ export default function CurriculumSubjectsPage() {
                 // Validate Year/Semester format
                 const yearSemValidation = validateYearSemester(rawYearSem);
                 if (!yearSemValidation.isValid) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. ${yearSemValidation.error}`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. ${yearSemValidation.error}`);
                     failCount++;
                     return;
                 }
@@ -942,7 +943,7 @@ export default function CurriculumSubjectsPage() {
                 // Validate Course Code: alphanumeric only, no spaces or symbols
                 const filteredCode = filterCourseCode(rawCode);
                 if (filteredCode !== rawCode) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Course code contains invalid characters (symbols or spaces). Only letters and numbers are allowed.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Course code contains invalid characters (symbols or spaces). Only letters and numbers are allowed.`);
                     failCount++;
                     return;
                 }
@@ -958,7 +959,7 @@ export default function CurriculumSubjectsPage() {
                     .trim();
                 const filteredName = filterSubjectCourseName(normalizedRawName);
                 if (filteredName !== normalizedRawName) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Course name contains invalid characters. Only letters, numbers, spaces, and common symbols (-, (), ., ,, :, &, /, [], ') are allowed.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Course name contains invalid characters. Only letters, numbers, spaces, and common symbols (-, (), ., ,, :, &, /, [], ') are allowed.`);
                     failCount++;
                     return;
                 }
@@ -966,7 +967,7 @@ export default function CurriculumSubjectsPage() {
                 // Validate Lecture Units: must be non-negative
                 const lecUnitsNum = isNaN(rawLec) ? 3 : rawLec;
                 if (lecUnitsNum < 0) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Lecture units cannot be negative.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Lecture units cannot be negative.`);
                     failCount++;
                     return;
                 }
@@ -974,7 +975,7 @@ export default function CurriculumSubjectsPage() {
                 // Validate Lab Units: must be non-negative
                 const labUnitsNum = isNaN(rawLab) ? 0 : rawLab;
                 if (labUnitsNum < 0) {
-                    logs.push(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units cannot be negative.`);
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units cannot be negative.`);
                     failCount++;
                     return;
                 }
@@ -983,13 +984,13 @@ export default function CurriculumSubjectsPage() {
 
                 if (labUnitsNum > 0) {
                     if (!rawLabType) {
-                        logs.push(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units are > 0 but Laboratory Type is missing.`);
+                        appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units are > 0 but Laboratory Type is missing.`);
                         failCount++;
                         return;
                     }
                     matchedLabTypeId = roomTypeNameToIdMap.get(rawLabType.toLowerCase()) || null;
                     if (!matchedLabTypeId) {
-                        logs.push(`Row ${rowNumber} (${rawCode}): Failed. Laboratory type "${rawLabType}" not recognized.`);
+                        appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Laboratory type "${rawLabType}" not recognized.`);
                         failCount++;
                         return;
                     }
@@ -1009,6 +1010,8 @@ export default function CurriculumSubjectsPage() {
                 });
             });
 
+            appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
             for (const item of rowsToProcess) {
                 const payload: SubjectInput = {
                     curriculum: curriculumVersion,
@@ -1024,24 +1027,19 @@ export default function CurriculumSubjectsPage() {
                 const res = await createSubject(actor, payload);
                 if (res?.success) {
                     successCount++;
-                    logs.push(`Row ${item.rowNum} (${item.name} / ${item.code}): Imported successfully.`);
+                    appendImportLog(`Row ${item.rowNum} (${item.name} / ${item.code}): Imported successfully.`);
                 } else {
                     const errorMsg = res?.error || "Creation failed.";
                     if (errorMsg.includes("duplicate key") || errorMsg.includes("subjects_cur_sub_constraint")) {
-                        logs.push(`Row ${item.rowNum} (${item.code}): Skipped. Subject already exists in the system.`);
+                        appendImportLog(`Row ${item.rowNum} (${item.code}): Skipped. Subject already exists in the system.`);
                     } else {
-                        logs.push(`Row ${item.rowNum} (${item.code}): Failed to create subject: ${errorMsg}`);
+                        appendImportLog(`Row ${item.rowNum} (${item.code}): Failed to create subject: ${errorMsg}`);
                         failCount++;
                     }
                 }
             }
 
-            logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-            setImportLogs((prev) => [
-                ...prev,
-                `Import Completed: ${successCount} successful, ${failCount} failed.`,
-                ...logs,
-            ]);
+            appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
             if (successCount > 0) {
                 triggerToast(`Imported ${successCount} subjects successfully under ${curriculumVersion}.`, "success");
@@ -1293,14 +1291,14 @@ export default function CurriculumSubjectsPage() {
             />
 
             {/* --- MODAL: EXCEL OPERATIONS --- */}
-            <Modal show={openExcelModal} onClose={handleCloseModals} size="lg">
+            <Modal show={openExcelModal} onClose={handleCloseModals} dismissible={!isImporting} size="lg">
                 <ModalHeader>
                     <div className="flex items-center gap-2">
                         <FaFileExcel className="text-green-600 h-5 w-5" />
                         <span>Excel Operations for <span className="font-mono text-blue-600">{curriculumVersion}</span></span>
                     </div>
                 </ModalHeader>
-                <ModalBody>
+                <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
                     <div className="flex flex-col gap-5">
                         <div className="grid grid-cols-3 gap-3">
                             <button

@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
 interface ImportResultsPanelProps {
   logs: string[];
   ariaLabel?: string;
@@ -7,6 +11,13 @@ export default function ImportResultsPanel({
   logs,
   ariaLabel = "Import summary and results",
 }: ImportResultsPanelProps) {
+  const logContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const logContainer = logContainerRef.current;
+    if (logContainer) logContainer.scrollTop = logContainer.scrollHeight;
+  }, [logs]);
+
   if (logs.length === 0) return null;
 
   const completionLog = [...logs]
@@ -26,6 +37,25 @@ export default function ImportResultsPanel({
       !log.startsWith("Import Completed:") &&
       !/\d+ row\(s\) ready to import\./i.test(log),
   );
+  const successfulResultLogs = resultLogs.filter((log) =>
+    /Imported successfully|Created successfully|Updated existing program/i.test(
+      log,
+    ),
+  );
+  const failedResultLogs = resultLogs.filter(
+    (log) =>
+      /^(Row|Workbook)\b/i.test(log) &&
+      !/Imported successfully|Created successfully|Updated existing program/i.test(
+        log,
+      ) &&
+      !/\bSkipped\b/i.test(log),
+  );
+  const successfulCount = completionMatch
+    ? Number(completionMatch[1])
+    : successfulResultLogs.length;
+  const failedCount = completionMatch
+    ? Number(completionMatch[2])
+    : failedResultLogs.length;
   const visibleLogs = resultLogs.length > 0 ? resultLogs : logs.slice(-1);
 
   return (
@@ -34,22 +64,20 @@ export default function ImportResultsPanel({
       aria-live="polite"
       className="space-y-3 rounded-xl border border-slate-600 bg-slate-900 p-3"
     >
-      {completionMatch && (
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3">
-            <p className="text-xs text-emerald-300">Successful</p>
-            <p className="text-xl font-bold text-emerald-200">
-              {completionMatch[1]}
-            </p>
-          </div>
-          <div className="rounded-lg border border-red-900 bg-red-950/40 p-3">
-            <p className="text-xs text-red-300">Failed</p>
-            <p className="text-xl font-bold text-red-200">
-              {completionMatch[2]}
-            </p>
-          </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3">
+          <p className="text-xs text-emerald-300">Successful</p>
+          <p className="text-xl font-bold text-emerald-200">
+            {successfulCount}
+          </p>
         </div>
-      )}
+        <div className="rounded-lg border border-red-900 bg-red-950/40 p-3">
+          <p className="text-xs text-red-300">Failed</p>
+          <p className="text-xl font-bold text-red-200">
+            {failedCount}
+          </p>
+        </div>
+      </div>
 
       {readyMatch && (
         <p role="status" className="text-xs text-slate-300">
@@ -57,7 +85,10 @@ export default function ImportResultsPanel({
         </p>
       )}
 
-      <div className="max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
+      <div
+        ref={logContainerRef}
+        className="max-h-64 space-y-2 overflow-y-auto scrollbar-track-transparent scrollbar-thumb-gray-400 pr-1 text-xs"
+      >
         {visibleLogs.map((log, index) => {
           const isSuccess =
             /Imported successfully|Created successfully|Updated existing program/i.test(

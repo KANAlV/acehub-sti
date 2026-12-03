@@ -365,7 +365,8 @@ export default function SHSProgramsManagement() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -395,7 +396,7 @@ export default function SHSProgramsManagement() {
         const rawG12 = Number(row.getCell(g12Col).value) || 0;
 
         if (!rawCode) {
-          logs.push(`Row ${rowNumber}: Skipped. Program Code is missing.`);
+          appendImportLog(`Row ${rowNumber}: Skipped. Program Code is missing.`);
           failCount++;
           return;
         }
@@ -413,6 +414,8 @@ export default function SHSProgramsManagement() {
         });
       });
 
+      appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
       for (const item of rowsToProcess) {
         const payload: ProgramInput = {
           program_code: item.code,
@@ -426,7 +429,7 @@ export default function SHSProgramsManagement() {
 
         // Validate that the imported record matches the expected year level
         if (payload.year_level !== YEAR_LEVEL) {
-          logs.push(`Row ${item.rowNum} (${item.code}): Skipped. Year level mismatch — expected "${YEAR_LEVEL}".`);
+          appendImportLog(`Row ${item.rowNum} (${item.code}): Skipped. Year level mismatch — expected "${YEAR_LEVEL}".`);
           failCount++;
           continue;
         }
@@ -434,7 +437,7 @@ export default function SHSProgramsManagement() {
         const createRes = await createProgram(activeUser, payload);
         if (createRes.success) {
           successCount++;
-          logs.push(`Row ${item.rowNum} (${item.code}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNum} (${item.code}): Imported successfully.`);
         } else {
           // If creation fails, try updating the existing program instead
           const updatePayload = {
@@ -448,20 +451,15 @@ export default function SHSProgramsManagement() {
           const updateRes = await updateProgram(activeUser, item.code, updatePayload);
           if (updateRes.success) {
             successCount++;
-            logs.push(`Row ${item.rowNum} (${item.code}): Updated existing program.`);
+            appendImportLog(`Row ${item.rowNum} (${item.code}): Updated existing program.`);
           } else {
-            logs.push(`Row ${item.rowNum} (${item.code}): ${createRes.error || "Creation failed."}`);
+            appendImportLog(`Row ${item.rowNum} (${item.code}): ${createRes.error || "Creation failed."}`);
             failCount++;
           }
         }
       }
 
-      logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         triggerToast("success", `Imported ${successCount} SHS program records successfully.`);
@@ -886,14 +884,14 @@ export default function SHSProgramsManagement() {
       </div>
 
       {/* --- MODAL: EXCEL OPERATIONS --- */}
-      <Modal show={openExcelModal} onClose={handleCloseProgramModals} size="lg">
+      <Modal show={openExcelModal} onClose={handleCloseProgramModals} dismissible={!isImporting} size="lg">
         <ModalHeader>
           <div className="flex items-center gap-2">
             <FaFileExcel className="h-5 w-5 text-green-600" />
             <span>Excel Operations & Data Management</span>
           </div>
         </ModalHeader>
-        <ModalBody>
+        <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
           <div className="flex flex-col gap-5">
             <div className="grid grid-cols-3 gap-3">
               <button

@@ -731,7 +731,8 @@ export default function FcceManagement() {
             let successCount = 0;
             let failCount = 0;
             let skippedCount = 0;
-            const logs: string[] = [];
+            const appendImportLog = (message: string) =>
+                setImportLogs((prev) => [...prev, message]);
 
             const headerIndexMap: Record<string, number> = {};
             headerRow.eachCell((cell, colNumber) => {
@@ -762,19 +763,19 @@ export default function FcceManagement() {
 
                 if (rawStatus === "na" || rawStatus === "n/a" || rawStatus === "na/" || rawStatus === "not applicable") {
                     const skippedStatus = rawStatus === "not applicable" ? "Not applicable" : "N/A";
-                    logs.push(`Row ${rowNumber} (${rawPscs || "unknown"}): Skipped. Status is ${skippedStatus}.`);
+                    appendImportLog(`Row ${rowNumber} (${rawPscs || "unknown"}): Skipped. Status is ${skippedStatus}.`);
                     skippedCount++;
                     return;
                 }
 
                 if (!rawPscs || !rawCourse || !rawAySem) {
-                    logs.push(`Row ${rowNumber}: Skipped. Essential information (PSCS ID, Course Name, or AY/Sem) is missing.`);
+                    appendImportLog(`Row ${rowNumber}: Skipped. Essential information (PSCS ID, Course Name, or AY/Sem) is missing.`);
                     failCount++;
                     return;
                 }
 
                 if (rawStatus !== "passed" && rawStatus !== "failed" && rawStatus !== "pass" && rawStatus !== "fail") {
-                    logs.push(`Row ${rowNumber} (${rawPscs}): Failed. Status must be either Passed or Failed.`);
+                    appendImportLog(`Row ${rowNumber} (${rawPscs}): Failed. Status must be either Passed or Failed.`);
                     failCount++;
                     return;
                 }
@@ -790,6 +791,8 @@ export default function FcceManagement() {
                 });
             });
 
+            appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
             for (const item of rowsToProcess) {
                 const payload: FcceInput = {
                     pscs_id: item.pscsId,
@@ -802,19 +805,16 @@ export default function FcceManagement() {
                 const res = await createFcce(username ?? "system", payload);
                 if (res?.success) {
                     successCount++;
-                    logs.push(`Row ${item.rowNum} (${item.pscsId}): Imported successfully.`);
+                    appendImportLog(`Row ${item.rowNum} (${item.pscsId}): Imported successfully.`);
                 } else {
-                    logs.push(`Row ${item.rowNum} (${item.pscsId}): ${res?.error || "Creation failed."}`);
+                    appendImportLog(`Row ${item.rowNum} (${item.pscsId}): ${res?.error || "Creation failed."}`);
                     failCount++;
                 }
             }
 
-            logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-            setImportLogs((prev) => [
-                ...prev,
+            appendImportLog(
                 `Import Completed: ${successCount} successful, ${failCount} failed, ${skippedCount} skipped.`,
-                ...logs,
-            ]);
+            );
 
             if (successCount > 0) {
                 setToastMessage(`Imported ${successCount} records successfully.`);
@@ -1066,14 +1066,14 @@ export default function FcceManagement() {
             </div>
 
             {/* --- MODAL: EXCEL OPERATIONS --- */}
-            <Modal show={openExcelModal} onClose={handleCloseModals} size="lg">
+            <Modal show={openExcelModal} onClose={handleCloseModals} dismissible={!isImporting} size="lg">
                 <ModalHeader>
                     <div className="flex items-center gap-2">
                         <FaFileExcel className="text-green-600 h-5 w-5" />
                         <span>Excel Operations & Data Management</span>
                     </div>
                 </ModalHeader>
-                <ModalBody>
+                <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
                     <div className="flex flex-col gap-5">
                         <div className="grid grid-cols-3 gap-3">
                             <button

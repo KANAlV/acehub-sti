@@ -605,7 +605,8 @@ export default function MaqClusterPage() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -643,7 +644,7 @@ export default function MaqClusterPage() {
         }
 
         if (hasInvalidAq || validAqs.length === 0) {
-          logs.push(`Row ${rowNumber} (${rawClusterName || "Individual MAQ"}): Failed. Invalid or empty Academic Qualifications formatting.`);
+          appendImportLog(`Row ${rowNumber} (${rawClusterName || "Individual MAQ"}): Failed. Invalid or empty Academic Qualifications formatting.`);
           failCount++;
           return;
         }
@@ -655,15 +656,17 @@ export default function MaqClusterPage() {
         });
       });
 
+      appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
       for (const item of rowsToProcess) {
         if (!item.clusterName) {
           for (const aq of item.aqs) {
             const createRes = await createMaq(actor, aq);
             if (createRes?.success) {
               successCount++;
-              logs.push(`Row ${item.rowNum} (${aq}): Imported successfully.`);
+              appendImportLog(`Row ${item.rowNum} (${aq}): Imported successfully.`);
             } else {
-              logs.push(`Row ${item.rowNum} (${aq}): ${createRes?.error || "Import failed."}`);
+              appendImportLog(`Row ${item.rowNum} (${aq}): ${createRes?.error || "Import failed."}`);
               failCount++;
             }
           }
@@ -675,19 +678,14 @@ export default function MaqClusterPage() {
 
         if (createRes?.success || syncRes?.success) {
           successCount++;
-          logs.push(`Row ${item.rowNum} (${item.clusterName}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNum} (${item.clusterName}): Imported successfully.`);
         } else {
-          logs.push(`Row ${item.rowNum} (${item.clusterName}): ${syncRes?.error || createRes?.error || "Import failed."}`);
+          appendImportLog(`Row ${item.rowNum} (${item.clusterName}): ${syncRes?.error || createRes?.error || "Import failed."}`);
           failCount++;
         }
       }
 
-      logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         triggerToast(`Imported ${successCount} MAQ items successfully.`, "success");
@@ -895,14 +893,14 @@ export default function MaqClusterPage() {
         )}
 
         {/* MODAL: EXCEL OPERATIONS */}
-        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} size="lg">
+        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} dismissible={!isImporting} size="lg">
           <ModalHeader>
             <div className="flex items-center gap-2">
               <FaFileExcel className="text-green-600 h-5 w-5" />
               <span>Excel Operations & Data Management</span>
             </div>
           </ModalHeader>
-          <ModalBody>
+          <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-3 gap-3">
                 <button

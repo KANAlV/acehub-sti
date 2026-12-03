@@ -531,6 +531,16 @@ export default function ProtectedLayout({
                     <Button
                       outline
                       color="alternative"
+                      onClick={() => redirectPage("/maq")}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/maq") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.maq ? "" : "hidden"}`}
+                    >
+                      <HiDocumentCheck className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      {!collapsed && <span className="ml-2">MAQ</span>}
+                    </Button>
+
+                    <Button
+                      outline
+                      color="alternative"
                       onClick={() => redirectPage("/subjects")}
                       className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/subjects") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.subjects ? "" : "hidden"}`}
                     >
@@ -546,16 +556,6 @@ export default function ProtectedLayout({
                     >
                       <HiUsers className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && <span className="ml-2">Teachers</span>}
-                    </Button>
-
-                    <Button
-                      outline
-                      color="alternative"
-                      onClick={() => redirectPage("/maq")}
-                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/maq") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.maq ? "" : "hidden"}`}
-                    >
-                      <HiDocumentCheck className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      {!collapsed && <span className="ml-2">MAQ</span>}
                     </Button>
 
                     <Button
@@ -683,6 +683,17 @@ export default function ProtectedLayout({
                       </Button>
                     </Tooltip>
 
+                    <Tooltip content={"MAQ"} placement={"right"}>
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/maq")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/maq") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.maq ? "" : "hidden"}`}
+                      >
+                        <HiDocumentCheck className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+
                     <Tooltip content={"Subjects"} placement={"right"}>
                       <Button
                         outline
@@ -702,17 +713,6 @@ export default function ProtectedLayout({
                         className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/teachers") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.teachers ? "" : "hidden"}`}
                       >
                         <HiUsers className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      </Button>
-                    </Tooltip>
-
-                    <Tooltip content={"MAQ"} placement={"right"}>
-                      <Button
-                        outline
-                        color="alternative"
-                        onClick={() => redirectPage("/maq")}
-                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/maq") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.maq ? "" : "hidden"}`}
-                      >
-                        <HiDocumentCheck className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>
                     </Tooltip>
 

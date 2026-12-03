@@ -336,7 +336,8 @@ export default function FcceTermDetailPage() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -366,19 +367,19 @@ export default function FcceTermDetailPage() {
         const rawStatus = String(row.getCell(statusCol).value || "").trim().toLowerCase();
 
         if (rawAySem.toLowerCase() !== aySemParam.toLowerCase()) {
-          logs.push(`Row ${rowNumber} (${rawPscs}): Blocked. AY/Sem "${rawAySem}" does not match active term "${aySemParam}".`);
+          appendImportLog(`Row ${rowNumber} (${rawPscs}): Blocked. AY/Sem "${rawAySem}" does not match active term "${aySemParam}".`);
           failCount++;
           return;
         }
 
         if (!rawPscs || !rawCourse) {
-          logs.push(`Row ${rowNumber}: Skipped. PSCS ID or Course Name is missing.`);
+          appendImportLog(`Row ${rowNumber}: Skipped. PSCS ID or Course Name is missing.`);
           failCount++;
           return;
         }
 
         if (rawStatus !== "passed" && rawStatus !== "failed" && rawStatus !== "pass" && rawStatus !== "fail") {
-          logs.push(`Row ${rowNumber} (${rawPscs}): Failed. Status must be either Passed or Failed.`);
+          appendImportLog(`Row ${rowNumber} (${rawPscs}): Failed. Status must be either Passed or Failed.`);
           failCount++;
           return;
         }
@@ -394,6 +395,8 @@ export default function FcceTermDetailPage() {
         });
       });
 
+      appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
       for (const item of rowsToProcess) {
         const payload: FcceInput = {
           pscs_id: item.pscsId,
@@ -406,19 +409,14 @@ export default function FcceTermDetailPage() {
         const res = await createFcce(actor, payload);
         if (res?.success) {
           successCount++;
-          logs.push(`Row ${item.rowNum} (${item.courseName} / ${item.pscsId}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNum} (${item.courseName} / ${item.pscsId}): Imported successfully.`);
         } else {
-          logs.push(`Row ${item.rowNum} (${item.pscsId}): ${res?.error || "Creation failed."}`);
+          appendImportLog(`Row ${item.rowNum} (${item.pscsId}): ${res?.error || "Creation failed."}`);
           failCount++;
         }
       }
 
-      logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         triggerToast(`Imported ${successCount} records successfully under ${aySemParam}.`, "success");
@@ -599,14 +597,14 @@ export default function FcceTermDetailPage() {
         />
 
         {/* --- MODAL: EXCEL OPERATIONS --- */}
-        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} size="lg">
+        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} dismissible={!isImporting} size="lg">
           <ModalHeader>
             <div className="flex items-center gap-2">
               <FaFileExcel className="text-green-600 h-5 w-5" />
               <span>Excel Operations for <span className="font-mono text-blue-600">{aySemParam}</span></span>
             </div>
           </ModalHeader>
-          <ModalBody>
+          <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-3 gap-3">
                 <button

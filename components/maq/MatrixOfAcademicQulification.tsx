@@ -433,7 +433,8 @@ export default function MatrixOfAcademicQualificationPage() {
 
       let successCount = 0;
       let failCount = 0;
-      const logs: string[] = [];
+      const appendImportLog = (message: string) =>
+        setImportLogs((prev) => [...prev, message]);
 
       const headerIndexMap: Record<string, number> = {};
       headerRow.eachCell((cell, colNumber) => {
@@ -449,7 +450,7 @@ export default function MatrixOfAcademicQualificationPage() {
         if (rowNumber === 1) return;
         const rawVal = String(row.getCell(aqCol).value || "").trim();
         if (!isValidMAQQualification(rawVal)) {
-          logs.push(`Row ${rowNumber} (${rawVal}): Failed. Invalid or empty Academic Qualification.`);
+          appendImportLog(`Row ${rowNumber} (${rawVal}): Failed. Invalid or empty Academic Qualification.`);
           failCount++;
           return;
         }
@@ -460,23 +461,20 @@ export default function MatrixOfAcademicQualificationPage() {
         });
       });
 
+      appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
+
       for (const item of rowsToProcess) {
         const res = await createMaq(actor, item.aqVal);
         if (res?.success) {
           successCount++;
-          logs.push(`Row ${item.rowNum} (${item.aqVal}): Imported successfully.`);
+          appendImportLog(`Row ${item.rowNum} (${item.aqVal}): Imported successfully.`);
         } else {
-          logs.push(`Row ${item.rowNum} (${item.aqVal}): ${res?.error || "Creation failed."}`);
+          appendImportLog(`Row ${item.rowNum} (${item.aqVal}): ${res?.error || "Creation failed."}`);
           failCount++;
         }
       }
 
-      logs.unshift(`${rowsToProcess.length} row(s) ready to import.`);
-      setImportLogs((prev) => [
-        ...prev,
-        `Import Completed: ${successCount} successful, ${failCount} failed.`,
-        ...logs,
-      ]);
+      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
 
       if (successCount > 0) {
         triggerToast(`Imported ${successCount} qualifications successfully.`, "success");
@@ -629,14 +627,14 @@ export default function MatrixOfAcademicQualificationPage() {
         )}
 
         {/* MODAL: EXCEL OPERATIONS */}
-        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} size="lg">
+        <Modal show={openExcelModal} onClose={() => setOpenExcelModal(false)} dismissible={!isImporting} size="lg">
           <ModalHeader>
             <div className="flex items-center gap-2">
               <FaFileExcel className="text-green-600 h-5 w-5" />
               <span>Excel Operations & Data Management</span>
             </div>
           </ModalHeader>
-          <ModalBody>
+          <ModalBody className="scrollbar-track-transparent scrollbar-thumb-gray-400">
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-3 gap-3">
                 <button
