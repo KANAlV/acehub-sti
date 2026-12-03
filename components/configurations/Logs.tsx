@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Button,
   Card,
   Progress,
   Spinner,
@@ -17,7 +18,7 @@ import {
 import TablePaginationFooter from "@/components/TablePaginationFooter";
 import { useEffect, useState } from "react";
 import { FaSortDown, FaSortUp } from "react-icons/fa6";
-import { HiCheck, HiMagnifyingGlass } from "react-icons/hi2";
+import { HiArrowPath, HiCheck, HiMagnifyingGlass } from "react-icons/hi2";
 import { HiExclamation, HiX } from "react-icons/hi";
 import { fetchLogList, fetchLogsCount, SystemLog } from "@/app/actions/system";
 
@@ -183,15 +184,29 @@ export default function AuditLogs() {
           </p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="w-full sm:w-64">
-            <TextInput
-              id="log_search"
-              type="text"
-              icon={HiMagnifyingGlass}
-              placeholder="Search logs..."
-              value={searchQuery}
-              onChange={handleSearch}
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="w-full sm:w-64">
+              <TextInput
+                id="log_search"
+                type="text"
+                icon={HiMagnifyingGlass}
+                placeholder="Search logs..."
+                value={searchQuery}
+                onChange={handleSearch}
+              />
+            </div>
+            <Button
+              color="light"
+              disabled={isLoading}
+              onClick={() =>
+                getLogs(searchQuery, sortBy, sortDir, maxRows, currentPage)
+              }
+            >
+              <HiArrowPath
+                className={`mr-2 h-4 w-4 ${isLoading ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </Button>
           </div>
         </div>
       </div>
