@@ -139,11 +139,15 @@ export default function DatabaseFunctions() {
     try {
       const result = await executeDatabaseFunction(table);
       const message = result.success
-        ? table === "roles"
-          ? "Default role definitions were restored. Custom roles and their assignments were removed; built-in role assignments were preserved."
-          : table === "users"
-            ? "Users without the superadmin role and their role assignments were removed. Superadmin users remain."
-            : `The ${table} table and its cascading references were truncated.`
+        ? table === "configuration"
+          ? result.inserted
+            ? "The default configuration was restored."
+            : "A configuration already exists, so it was left unchanged."
+          : table === "roles"
+            ? "Default role definitions were restored. Custom roles and their assignments were removed; built-in role assignments were preserved."
+            : table === "users"
+              ? "Users without the superadmin role and their role assignments were removed. Superadmin users remain."
+              : `The ${table} table and its cascading references were truncated.`
         : (result.error ?? "The database action failed.");
       reportActionResult(result.success, message);
 
@@ -224,7 +228,9 @@ export default function DatabaseFunctions() {
                         ? "Remove custom roles and restore built-in definitions."
                         : table === "users"
                           ? "Remove users without the superadmin role."
-                          : "Remove all rows from this table."}
+                          : table === "configuration"
+                            ? "Restore the default if no configuration exists."
+                            : "Remove all rows from this table."}
                     </p>
                   </div>
                   <Button
@@ -233,19 +239,23 @@ export default function DatabaseFunctions() {
                     size="sm"
                     onClick={() => openConfirmation(table)}
                     aria-label={
-                      table === "roles"
-                        ? "Reset roles to default"
-                        : table === "users"
-                          ? "Remove non-superadmin users"
-                          : `Truncate ${table}`
+                      table === "configuration"
+                        ? "Restore configuration to default"
+                        : table === "roles"
+                          ? "Reset roles to default"
+                          : table === "users"
+                            ? "Remove non-superadmin users"
+                            : `Truncate ${table}`
                     }
                     title="Open database action confirmation"
                   >
-                    {table === "roles"
-                      ? "Reset to default"
-                      : table === "users"
-                        ? "Keep superadmins"
-                        : "Truncate"}
+                    {table === "configuration"
+                      ? "Restore to default"
+                      : table === "roles"
+                        ? "Reset to default"
+                        : table === "users"
+                          ? "Keep superadmins"
+                          : "Truncate"}
                   </Button>
                 </Card>
               ))}
@@ -264,19 +274,25 @@ export default function DatabaseFunctions() {
               <div className="space-y-3 dark:text-white">
                 <p>
                   Are you sure you want to{" "}
-                  {selectedTable === "roles"
-                    ? "reset"
-                    : selectedTable === "users"
-                      ? "remove every user without the superadmin role from the"
-                      : "truncate"}{" "}
-                  <code className="text-base font-semibold">
-                    {selectedTable}
-                  </code>
-                  {selectedTable === "roles"
-                    ? " to its defaults?"
-                    : selectedTable === "users"
-                      ? " table? Superadmin users will remain."
-                      : "?"}
+                  {selectedTable === "configuration"
+                    ? "restore the default configuration?"
+                    : selectedTable === "roles"
+                      ? "reset"
+                      : selectedTable === "users"
+                        ? "remove every user without the superadmin role from the"
+                        : "truncate"}{" "}
+                  {selectedTable !== "configuration" && (
+                    <>
+                      <code className="text-base font-semibold">
+                        {selectedTable}
+                      </code>
+                      {selectedTable === "roles"
+                        ? " to its defaults?"
+                        : selectedTable === "users"
+                          ? " table? Superadmin users will remain."
+                          : "?"}
+                    </>
+                  )}
                 </p>
                 {selectedTable === "roles" ? (
                   <div
@@ -305,6 +321,17 @@ export default function DatabaseFunctions() {
                       assigned role is superadmin will be kept. Related rows
                       configured to cascade on user deletion may also be
                       removed. This cannot be undone.
+                    </p>
+                  </div>
+                ) : selectedTable === "configuration" ? (
+                  <div
+                    role="note"
+                    className="rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-700 dark:bg-blue-900/20 dark:text-blue-200"
+                  >
+                    <p>
+                      Default values are inserted only if the configuration
+                      table is empty. An existing configuration will not be
+                      changed.
                     </p>
                   </div>
                 ) : (

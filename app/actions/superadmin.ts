@@ -27,7 +27,7 @@ const databaseFunctions = {
   schedules: "truncate_schedules",
   teacher_preassignment: "truncate_teacher_preassignment",
   teachers: "truncate_teachers",
-  configuration: "truncate_configuration",
+  configuration: "configuration_seed_default",
   fcce: "truncate_fcce",
   logs: "truncate_logs",
   reservations: "truncate_reservations",
@@ -55,7 +55,7 @@ async function isSuperadmin() {
 
 export async function executeDatabaseFunction(
   table: string,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; inserted?: boolean }> {
   const functionName = Object.prototype.hasOwnProperty.call(
     databaseFunctions,
     table,
@@ -73,6 +73,13 @@ export async function executeDatabaseFunction(
         success: false,
         error: "Only superadmins can perform this action.",
       };
+    }
+
+    if (table === "configuration") {
+      const [result] = await sql.unsafe<{ inserted: boolean }[]>(
+        `SELECT public.${functionName}() AS inserted;`,
+      );
+      return { success: true, inserted: result?.inserted ?? false };
     }
 
     await sql.unsafe(`SELECT public.${functionName}();`);
