@@ -1592,7 +1592,11 @@ export default function SubjectsManagement() {
           </div>
         </ModalBody>
         <ModalFooter className="flex justify-end">
-          <Button color="alternative" onClick={handleCloseModals}>
+          <Button
+            color="alternative"
+            onClick={handleCloseModals}
+            disabled={isImporting}
+          >
             Close Window
           </Button>
         </ModalFooter>

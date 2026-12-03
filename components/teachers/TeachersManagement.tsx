@@ -2112,7 +2112,11 @@ export default function TeachersManagement() {
           </div>
         </ModalBody>
         <ModalFooter className="flex justify-end">
-          <Button color="alternative" onClick={handleCloseTeacherModals}>
+          <Button
+            color="alternative"
+            onClick={handleCloseTeacherModals}
+            disabled={isImporting}
+          >
             Close Window
           </Button>
         </ModalFooter>

@@ -1537,6 +1537,7 @@ export default function SubjectAqManagement() {
             color="alternative"
             className="border border-slate-600 bg-slate-800 text-slate-300 hover:bg-slate-600 focus:ring-slate-500"
             onClick={() => setOpenExcelModal(false)}
+            disabled={isImporting}
           >
             Close Window
           </Button>

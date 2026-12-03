@@ -98,6 +98,7 @@ export default function ProtectedLayout({
 
   const { mode, toggleMode } = useThemeMode();
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+  const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
 
   const [collapsed, setCollapsed] = useState(false);
   const [dropdownCourses, setDropdownCourses] = useState(false);
@@ -109,6 +110,17 @@ export default function ProtectedLayout({
   const [toastMessage, setToastMessage] = useState("");
 
   const [checkingPermission, setCheckingPermission] = useState(true);
+
+  useEffect(() => {
+    if (!showLogoutConfirmation) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setShowLogoutConfirmation(false);
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showLogoutConfirmation]);
 
   // Fetch permissions safely ONCE when username changes
   useEffect(() => {
@@ -384,7 +396,7 @@ export default function ProtectedLayout({
               )}
               Toggle Dark Mode
             </DropdownItem>
-            <DropdownItem onClick={() => router.push("/logout")}>
+            <DropdownItem onClick={() => setShowLogoutConfirmation(true)}>
               <HiLogout className="mr-2 h-5 w-5 shrink-0 text-gray-500 dark:text-gray-400" />
               Sign out
             </DropdownItem>
@@ -872,6 +884,55 @@ export default function ProtectedLayout({
           </main>
         </ProtectedRoute>
       </div>
+      {showLogoutConfirmation && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-gray-950/60 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowLogoutConfirmation(false);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-confirmation-title"
+            aria-describedby="logout-confirmation-description"
+            className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl dark:bg-gray-800"
+          >
+            <h2
+              id="logout-confirmation-title"
+              className="text-lg font-semibold text-gray-900 dark:text-white"
+            >
+              Sign out?
+            </h2>
+            <p
+              id="logout-confirmation-description"
+              className="mt-2 text-sm text-gray-600 dark:text-gray-300"
+            >
+              Are you sure you want to sign out of your account?
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setShowLogoutConfirmation(false)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 focus:ring-2 focus:ring-gray-400 focus:outline-none dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/logout")}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 focus:ring-2 focus:ring-red-500 focus:ring-offset-2 focus:outline-none dark:focus:ring-offset-gray-800"
+              >
+                Sign out
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

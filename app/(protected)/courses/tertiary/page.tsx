@@ -1083,7 +1083,11 @@ export default function TertiaryProgramsManagement() {
             </div>
           </ModalBody>
           <ModalFooter className="flex justify-end">
-            <Button color="alternative" onClick={handleCloseProgramModals}>
+            <Button
+              color="alternative"
+              onClick={handleCloseProgramModals}
+              disabled={isImporting}
+            >
               Close Window
             </Button>
           </ModalFooter>

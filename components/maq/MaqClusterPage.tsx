@@ -1041,7 +1041,11 @@ export default function MaqClusterPage() {
             </div>
           </ModalBody>
           <ModalFooter className="flex justify-end">
-            <Button color="alternative" onClick={() => setOpenExcelModal(false)}>
+            <Button
+              color="alternative"
+              onClick={() => setOpenExcelModal(false)}
+              disabled={isImporting}
+            >
               Close Window
             </Button>
           </ModalFooter>
