@@ -66,6 +66,7 @@ import {
   SubjectRecord,
   SubjectRequirementRecord,
   createTeacherPreassignment,
+  createTeacherPreassignments,
   updateTeacherPreassignment,
   deleteTeacherPreassignment,
   fetchSubjectsAQClusters,
@@ -136,6 +137,7 @@ interface AutoAssignProgressState {
   total: number;
   matched: number;
   remaining: number;
+  saved: boolean;
   finished: boolean;
 }
 
@@ -225,6 +227,7 @@ export default function TeacherPreassignmentManagement({
       total: 0,
       matched: 0,
       remaining: 0,
+      saved: false,
       finished: false,
     });
   const [subjectToDelete, setSubjectToDelete] =
@@ -1536,11 +1539,13 @@ export default function TeacherPreassignmentManagement({
       total: 0,
       matched: 0,
       remaining: 0,
+      saved: false,
       finished: false,
     });
 
     let matchedCount = 0;
     let unassignedCount = 0;
+    let assignmentsSaved = false;
 
     try {
       const [
@@ -1915,41 +1920,92 @@ export default function TeacherPreassignmentManagement({
       matchedCount = assignments.length;
       setAutoAssignProgress((previous) => ({
         ...previous,
-        status: "Estimate complete. No preassignments were changed.",
-        percentage: 100,
+        status: `Matched ${matchedCount} subject${matchedCount === 1 ? "" : "s"}. Saving assignments...`,
+        percentage: 75,
         completed: subjectPlans.length,
         total: subjectPlans.length,
         matched: matchedCount,
         remaining: unassignedCount,
+      }));
+
+      if (assignments.length > 0) {
+        const saveResponse = await createTeacherPreassignments(
+          preassignmentName,
+          assignments.map(({ subject, teacherId }) => ({
+            teacherId,
+            subjectId: subject.subject_id,
+          })),
+        );
+        if (!saveResponse.success) {
+          throw new Error(
+            saveResponse.error || "Failed to save teacher preassignments.",
+          );
+        }
+        assignmentsSaved = true;
+      }
+
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status: "Refreshing teacher and subject data...",
+        percentage: 90,
+        saved: assignmentsSaved,
+      }));
+      await Promise.all([
+        loadData(),
+        loadUnassignedSubjects(),
+        selectedTeacherID
+          ? loadTeacherData(selectedTeacherID, selectedTeacherName)
+          : Promise.resolve(),
+      ]);
+      router.refresh();
+
+      setAutoAssignProgress((previous) => ({
+        ...previous,
+        status: assignmentsSaved
+          ? `Saved ${matchedCount} teacher preassignment${matchedCount === 1 ? "" : "s"}; data refreshed.`
+          : "No suitable teacher matches were found; data refreshed.",
+        percentage: 100,
+        matched: matchedCount,
+        remaining: unassignedCount,
+        saved: assignmentsSaved,
         finished: true,
       }));
 
       if (unassignedCount > 0) {
         triggerToast(
-          `Estimated ${matchedCount} teacher match${matchedCount === 1 ? "" : "es"}; ${unassignedCount} subject${unassignedCount === 1 ? " has" : "s have"} no suitable match. Nothing was saved.`,
+          matchedCount > 0
+            ? `Saved ${matchedCount} teacher preassignment${matchedCount === 1 ? "" : "s"}; ${unassignedCount} subject${unassignedCount === 1 ? " remains" : "s remain"} unassigned because no suitable match was found.`
+            : `${unassignedCount} subject${unassignedCount === 1 ? " had" : "s had"} no suitable teacher match, so no preassignments were saved.`,
+          "warning",
+        );
+      } else if (matchedCount === 0) {
+        triggerToast(
+          "No eligible teacher matches were found. No preassignments were saved.",
           "warning",
         );
       } else {
         triggerToast(
-          `Estimated teacher matches for ${matchedCount} subject${matchedCount === 1 ? "" : "s"}. Nothing was saved.`,
+          `Saved teacher preassignments for ${matchedCount} subject${matchedCount === 1 ? "" : "s"}.`,
           "success",
         );
       }
     } catch (error) {
-      console.error("Auto-assignment estimate failed:", error);
+      console.error("Auto-assignment failed:", error);
       const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Auto-assignment estimate failed.";
+        error instanceof Error ? error.message : "Auto-assignment failed.";
+      const status = assignmentsSaved
+        ? `Assignments were saved, but refreshing data failed: ${errorMessage}`
+        : errorMessage;
       setAutoAssignProgress((previous) => ({
         ...previous,
-        status: errorMessage,
+        status,
         percentage: 100,
         matched: matchedCount,
         remaining: unassignedCount,
+        saved: assignmentsSaved,
         finished: true,
       }));
-      triggerToast(errorMessage, "error");
+      triggerToast(status, assignmentsSaved ? "warning" : "error");
     } finally {
       setIsAutoAssigning(false);
     }
@@ -3025,26 +3081,25 @@ export default function TeacherPreassignmentManagement({
         onClose={() => setOpenAutoAssignConfirmModal(false)}
         size="lg"
       >
-        <ModalHeader>Auto-assign Estimate</ModalHeader>
+        <ModalHeader>Auto-assign Subjects</ModalHeader>
         <ModalBody>
           <div className="space-y-3 text-sm text-gray-600 dark:text-gray-300">
             <p>
               This will estimate each subject&apos;s units using the current
               program student counts and maximum students per section, then
-              suggest active teachers using their current loads, preferences,
-              approved AQs, and passed FCCE records.
+              assign eligible subjects to active teachers using their current
+              loads, preferences, approved AQs, and passed FCCE records.
             </p>
             <p>
               Prep limits are a hard restriction: a teacher will only be
-              suggested for a new prep when they are below their configured
-              limit.
+              assigned a new prep when they are below their configured limit.
             </p>
             <p>
-              This is a calculation only. Nothing will be saved or modified:
-              subjects will not be moved or removed, and no preassignments,
-              schedules, rooms, or timetable entries will be created. The
-              unassigned subjects will remain unassigned. Estimates use current
-              data and may change if that data changes.
+              Eligible teacher-subject matches will be saved as preassignments.
+              Subjects without a suitable match will remain unassigned. This
+              will not create schedules, rooms, or timetable entries. The
+              assignments are based on current data and may change if that data
+              changes.
             </p>
             <p className="font-medium text-gray-800 dark:text-gray-200">
               {unassignedSubjects.length} currently unassigned subject
@@ -3063,7 +3118,7 @@ export default function TeacherPreassignmentManagement({
             onClick={() => void handleAutoAssignSubjects()}
             disabled={isAutoAssigning || unassignedSubjects.length === 0}
           >
-            Generate Estimate
+            Auto-assign Subjects
           </Button>
         </ModalFooter>
       </Modal>
@@ -3076,17 +3131,15 @@ export default function TeacherPreassignmentManagement({
       >
         <ModalBody className="p-6 text-center">
           <div className="space-y-4 py-4">
-            <div className="flex w-full justify-center text-blue-600 dark:text-blue-400">
-              {isAutoAssigning ? (
-                <Spinner size="xl" />
-              ) : (
+            {!isAutoAssigning && (
+              <div className="flex w-full justify-center text-blue-600 dark:text-blue-400">
                 <HiUserAdd className="h-12 w-12" />
-              )}
-            </div>
+              </div>
+            )}
             <h3 className="text-lg font-medium text-gray-900 dark:text-white">
               {isAutoAssigning
-                ? "Calculating Auto-assignment Estimate..."
-                : "Auto-assignment Estimate"}
+                ? "Auto-assigning Subjects..."
+                : "Auto-assignment Complete"}
             </h3>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {autoAssignProgress.status}
@@ -3098,7 +3151,7 @@ export default function TeacherPreassignmentManagement({
               </div>
               <div
                 role="progressbar"
-                aria-label="Teacher assignment estimate progress"
+                aria-label="Teacher assignment progress"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={autoAssignProgress.percentage}
@@ -3119,12 +3172,16 @@ export default function TeacherPreassignmentManagement({
             </div>
             {autoAssignProgress.finished && (
               <div className="space-y-1 text-sm text-gray-600 dark:text-gray-300">
-                <p>Suggested teacher matches: {autoAssignProgress.matched}</p>
+                <p>Matched subjects: {autoAssignProgress.matched}</p>
                 <p>
                   Subjects without a suitable match:{" "}
                   {autoAssignProgress.remaining}
                 </p>
-                <p>No preassignment data was changed.</p>
+                <p>
+                  {autoAssignProgress.saved
+                    ? "Teacher preassignments were saved."
+                    : "No teacher preassignments were saved."}
+                </p>
               </div>
             )}
             {autoAssignProgress.finished && !isAutoAssigning && (

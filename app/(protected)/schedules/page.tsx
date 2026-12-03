@@ -926,10 +926,12 @@ export default function ScheduleManagement() {
       );
     };
 
-    if (
-      (autoAssignRoom && creationMode === "auto") ||
-      creationMode === "template"
-    ) {
+    const willAssignRooms =
+      creationMode === "auto" ||
+      creationMode === "template" ||
+      (creationMode === "semi-auto" && autoAssignRoom);
+
+    if (creationMode === "auto" || creationMode === "template") {
       setGenerationStatusText(
         `Generated ${sectionRes.sections.length} sections. Running room allocation and timetable generation...`,
       );
@@ -1251,7 +1253,7 @@ export default function ScheduleManagement() {
         generationConfig: {
           description:
             addScheduleDescription.trim() ||
-            `Generated for ${tertiaryTerm} (Auto Room: ${autoAssignRoom || creationMode === "template"})`,
+            `Generated for ${tertiaryTerm} (Auto Room: ${willAssignRooms})`,
         },
         entries: entriesPayload,
       };
@@ -1277,7 +1279,7 @@ export default function ScheduleManagement() {
       }
 
       if (testMode && !isCopyFlow) {
-        if (autoAssignRoom || creationMode === "template") {
+        if (willAssignRooms) {
           setOpenTimetableModal(true);
         } else {
           setOpenResultsModal(true);
@@ -1285,7 +1287,7 @@ export default function ScheduleManagement() {
       }
 
       setToastMessage(
-        autoAssignRoom || creationMode === "template"
+        willAssignRooms
           ? "Rooms and class schedules generated successfully!"
           : "Program sections and subject assignments generated successfully!",
       );

@@ -3139,6 +3139,75 @@ export async function createTeacherPreassignment(
   }
 }
 
+export async function createTeacherPreassignments(
+  preassignmentName: string,
+  assignments: { teacherId: string; subjectId: string }[],
+) {
+  const normalizedName = preassignmentName.trim();
+  if (!normalizedName) {
+    return { success: false, error: "Preassignment name is required." };
+  }
+  if (assignments.length === 0) {
+    return {
+      success: false,
+      error: "No teacher preassignments were provided.",
+    };
+  }
+
+  const normalizedAssignments = assignments.map((assignment) => ({
+    teacherId: assignment.teacherId.trim(),
+    subjectId: assignment.subjectId.trim(),
+  }));
+  if (
+    normalizedAssignments.some(
+      (assignment) => !assignment.teacherId || !assignment.subjectId,
+    )
+  ) {
+    return {
+      success: false,
+      error: "Every preassignment must include a teacher and subject.",
+    };
+  }
+  if (
+    new Set(normalizedAssignments.map((assignment) => assignment.subjectId))
+      .size !== normalizedAssignments.length
+  ) {
+    return {
+      success: false,
+      error: "A subject cannot be assigned more than once in the same batch.",
+    };
+  }
+
+  try {
+    await sql.begin(async (transaction) => {
+      for (const assignment of normalizedAssignments) {
+        await transaction`
+          SELECT teacher_preassignment_create(
+            ${normalizedName},
+            ${assignment.teacherId},
+            ${assignment.subjectId},
+            false
+          );
+        `;
+      }
+    });
+
+    await createLog(
+      "",
+      "create_teacher_pre-assignment_batch",
+      `pre-assignment_name: ${normalizedName}, assignment_count: ${normalizedAssignments.length}`,
+    );
+    return { success: true, count: normalizedAssignments.length };
+  } catch (error) {
+    console.error("Failed to create teacher preassignment batch:", error);
+    return {
+      success: false,
+      error:
+        (error as Error).message || "Failed to create teacher preassignments.",
+    };
+  }
+}
+
 /* READ */
 export async function fetchTeacherPreassignments(
   teacherId: string,
