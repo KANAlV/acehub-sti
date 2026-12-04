@@ -11,11 +11,23 @@ import {
 } from "./autoSchedulePreferences.ts";
 
 export type RepairWorkerConflictMode =
-  | "same-subject"
-  | "same-course-code"
-  | "none";
+  "same-subject" | "same-course-code" | "none";
 
 export type RepairWorkerPreferredTime = TeacherTimePreference;
+
+export function getRepairPlacementPriority(
+  employmentCategory:
+    "full_time" | "part_time_full_load" | "part_time" | undefined,
+): number {
+  if (employmentCategory === "full_time") return 0;
+  if (employmentCategory === "part_time_full_load") return 1;
+  if (employmentCategory === "part_time") return 2;
+  return 3;
+}
+
+export function isMondayToFriday(day: string): boolean {
+  return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].includes(day);
+}
 
 export interface RepairWorkerPreferenceRules {
   teachers: Array<{
@@ -49,8 +61,7 @@ export interface RepairWorkerRequest<T extends GeneratedScheduleEntry> {
 }
 
 export type RepairWorkerResponse<T> =
-  | { success: true; result: T }
-  | { success: false; error: string };
+  { success: true; result: T } | { success: false; error: string };
 
 function parseTime(value: string): number | null {
   const match = value.match(/^(\d{1,2}):(\d{2})$/);
@@ -84,7 +95,9 @@ function getDuration<T extends GeneratedScheduleEntry>(
   const prototype = requiredByKey.get(getRepairWorkerComponentKey(entry));
   const prototypeStart = prototype ? parseTime(prototype.startTime) : null;
   const prototypeEnd = prototype ? parseTime(prototype.endTime) : null;
-  return prototypeStart !== null && prototypeEnd !== null && prototypeEnd > prototypeStart
+  return prototypeStart !== null &&
+    prototypeEnd !== null &&
+    prototypeEnd > prototypeStart
     ? prototypeEnd - prototypeStart
     : 30;
 }
@@ -98,7 +111,11 @@ function getSlotKey(
   return `${componentKey}|${duration}|${day}|${startTime}`;
 }
 
-function getBreakSlotKey(duration: number, day: string, startTime: string): string {
+function getBreakSlotKey(
+  duration: number,
+  day: string,
+  startTime: string,
+): string {
   return `${duration}|${day}|${startTime}`;
 }
 
@@ -239,14 +256,20 @@ export function createRepairScheduleOptionsFromWorkerConfiguration<
     isTimeAllowed: (entry, day, startTime) => {
       const duration = getDuration(entry, requiredByKey);
       return allowedSlots.has(
-        getSlotKey(getRepairWorkerComponentKey(entry), duration, day, startTime),
+        getSlotKey(
+          getRepairWorkerComponentKey(entry),
+          duration,
+          day,
+          startTime,
+        ),
       );
     },
     isBreakTime: (day, startTime, endTime) => {
       const duration = (parseTime(endTime) ?? 0) - (parseTime(startTime) ?? 0);
       return breakBlockedSlots.has(getBreakSlotKey(duration, day, startTime));
     },
-    getRooms: (entry) => roomOptions.get(getRepairWorkerComponentKey(entry)) ?? [],
+    getRooms: (entry) =>
+      roomOptions.get(getRepairWorkerComponentKey(entry)) ?? [],
     hasAdditionalConflict: (first, second) => {
       if (configuration.additionalConflictMode === "same-subject") {
         return first.subjectId === second.subjectId;
@@ -268,6 +291,12 @@ export function createRepairScheduleOptionsFromWorkerConfiguration<
     forceMoveOfferingKeys: configuration.forceMoveOfferingKeys
       ? new Set(configuration.forceMoveOfferingKeys)
       : undefined,
+    getPlacementPriority: (entry) =>
+      getRepairPlacementPriority(
+        entry.teacherId
+          ? teachers.get(entry.teacherId)?.employmentCategory
+          : undefined,
+      ),
     localSearchIterations: configuration.localSearchIterations,
     getPreferencePenalty: configuration.preferenceRules
       ? (entry) => {

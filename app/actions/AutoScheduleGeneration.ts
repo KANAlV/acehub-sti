@@ -39,6 +39,10 @@ import {
 } from "@/utils/autoScheduleRepair";
 import { repairGeneratedScheduleInWorker } from "@/utils/autoScheduleRepairInWorker";
 import {
+  getRepairPlacementPriority,
+  isMondayToFriday,
+} from "@/utils/autoScheduleRepairWorkerOptions";
+import {
   getCrossTrackAssignmentsToInherit,
   getAssignmentsWithSharedCrossTrackSubjects,
   getPrimarySectionAssignments,
@@ -182,14 +186,16 @@ function getScheduleComponentDiagnostics(
     }
     const key = `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`;
     scheduledCounts.set(key, (scheduledCounts.get(key) || 0) + 1);
-    const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+    const meetingIndexes =
+      scheduledMeetingIndexes.get(key) || new Set<number>();
     meetingIndexes.add(entry.meetingIndex ?? 0);
     scheduledMeetingIndexes.set(key, meetingIndexes);
   }
 
-  const missingComponents = [...requiredComponents].flatMap(
-    ([key, component]) => {
-      const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+  const missingComponents = [...requiredComponents]
+    .flatMap(([key, component]) => {
+      const meetingIndexes =
+        scheduledMeetingIndexes.get(key) || new Set<number>();
       return Array.from(
         { length: component.meetingCount },
         (_, meetingIndex) =>
@@ -202,12 +208,16 @@ function getScheduleComponentDiagnostics(
                 generatedEntries: scheduledCounts.get(key) || 0,
               },
       );
-    },
-  ).filter(
-    (component): component is NonNullable<typeof component> => component !== null,
-  );
+    })
+    .filter(
+      (component): component is NonNullable<typeof component> =>
+        component !== null,
+    );
   const duplicateComponents = [...scheduledCounts]
-    .filter(([key, count]) => count > (requiredComponents.get(key)?.meetingCount ?? 0))
+    .filter(
+      ([key, count]) =>
+        count > (requiredComponents.get(key)?.meetingCount ?? 0),
+    )
     .map(([key, count]) => ({
       component: key,
       generatedEntries: count,
@@ -224,7 +234,8 @@ function getScheduleComponentDiagnostics(
     ),
     scheduledRequiredCount: [...requiredComponents].reduce(
       (count, [key, component]) => {
-        const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+        const meetingIndexes =
+          scheduledMeetingIndexes.get(key) || new Set<number>();
         return (
           count +
           Array.from({ length: component.meetingCount }).filter((_, index) =>
@@ -355,9 +366,7 @@ export async function fetchSubjectsForGeneration(
         }
       }
 
-      const selectedTerm = yearTerm.isShs
-        ? shsTermDigit
-        : tertiaryTermDigit;
+      const selectedTerm = yearTerm.isShs ? shsTermDigit : tertiaryTermDigit;
       return yearTerm.term === String(selectedTerm);
     });
 
@@ -530,8 +539,7 @@ export async function assignSubjectsToSections(
         const yt = (subject.year_term || "").toLowerCase().trim();
         const parsedYearTerm = parseSubjectYearTerm(subject.year_term);
         const isSubjectSHS =
-          parsedYearTerm?.isShs ??
-          (yt.includes("shs") || yt.includes("grade"));
+          parsedYearTerm?.isShs ?? (yt.includes("shs") || yt.includes("grade"));
 
         // Helper: try matching as a tertiary section
         function tryTertiaryMatch(): boolean {
@@ -1688,10 +1696,12 @@ export async function generateRoomAndClassSchedules(
     const requiredEntries: ScheduleEntry[] = sectionAssignments.flatMap(
       ({ sectionCode, subjects }) =>
         subjects.flatMap((subject) =>
-          ([
-            ["LECTURE", subject.lecture_units],
-            ["LABORATORY", subject.lab_units],
-          ] as const)
+          (
+            [
+              ["LECTURE", subject.lecture_units],
+              ["LABORATORY", subject.lab_units],
+            ] as const
+          )
             .filter(([, units]) => units > 0)
             .flatMap(([componentType, units]) => {
               const meetingUnits = splitScheduleMeetingUnits(units);
@@ -1744,10 +1754,12 @@ export async function generateRoomAndClassSchedules(
       sectionAssignments.map(({ sectionCode, subjects }) => ({
         sectionCode,
         subjectCount: subjects.length,
-        requiredLectures: subjects.filter((subject) => subject.lecture_units > 0)
-          .length,
-        requiredLaboratories: subjects.filter((subject) => subject.lab_units > 0)
-          .length,
+        requiredLectures: subjects.filter(
+          (subject) => subject.lecture_units > 0,
+        ).length,
+        requiredLaboratories: subjects.filter(
+          (subject) => subject.lab_units > 0,
+        ).length,
       })),
     );
     console.info("[AutoScheduleGeneration] Semi-auto greedy placement passes");
@@ -1772,9 +1784,7 @@ export async function generateRoomAndClassSchedules(
         dayEndMinutes: 22 * 60,
         isTimeAllowed: (entry, day, _startTime, endTime) => {
           if (!shsSectionCodes.has(entry.sectionCode)) return true;
-          return (
-            shsDays.includes(day) && timeToMinutes(endTime) <= 18 * 60
-          );
+          return shsDays.includes(day) && timeToMinutes(endTime) <= 18 * 60;
         },
         isBreakTime: (day, startTime, endTime) => {
           const start = timeToMinutes(startTime);
@@ -1997,9 +2007,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
     const subjectTeacherMap = new Map<string, string>();
     const subjectTeacherNameMap = new Map<string, string>();
     const teacherLoad = new Map<string, number>();
-    const preassignedTeacherBySubject = buildTemplateTeacherBySubject(
-      templateAssignments,
-    );
+    const preassignedTeacherBySubject =
+      buildTemplateTeacherBySubject(templateAssignments);
     const teacherCandidatesByOfferingKey = new Map<
       string,
       TeacherOfferingForMatching["candidates"]
@@ -2367,9 +2376,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           ({ key: offeringKey, subject }) => ({
             key: offeringKey,
             units: (subject.lecture_units || 0) + (subject.lab_units || 0),
-            meetings: (seedScheduleEntriesByOfferingKey.get(offeringKey) ?? []).map(
-              ({ day, startTime, endTime }) => ({ day, startTime, endTime }),
-            ),
+            meetings: (
+              seedScheduleEntriesByOfferingKey.get(offeringKey) ?? []
+            ).map(({ day, startTime, endTime }) => ({
+              day,
+              startTime,
+              endTime,
+            })),
             candidates: teacherCandidatesByOfferingKey.get(offeringKey) ?? [],
           }),
         );
@@ -2377,8 +2390,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         offeringsForOptimization,
         activeTeachers.map((teacher) => ({
           teacherId: teacher.teacher_id,
-          maxLoad:
-            getFacultyLoadLimit(teacher.employment_type) + overloadMax,
+          maxLoad: getFacultyLoadLimit(teacher.employment_type) + overloadMax,
         })),
         subjectTeacherMap,
       );
@@ -2469,7 +2481,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
     // Helper: check if day is weekday (M-F)
     function isWeekday(day: string): boolean {
-      return day !== "Saturday";
+      return isMondayToFriday(day);
     }
 
     function isPartTimeCategory(
@@ -2612,7 +2624,10 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           const teacher = entry.teacherId
             ? teacherInfoMap.get(entry.teacherId)
             : undefined;
-          if (teacher && (teacher.preferences?.preferred_rooms?.length ?? 0) > 0) {
+          if (
+            teacher &&
+            (teacher.preferences?.preferred_rooms?.length ?? 0) > 0
+          ) {
             needsReschedule.add(
               getSectionSubjectOfferingKey(entry.sectionCode, entry.subjectId),
             );
@@ -2718,6 +2733,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       );
       const hasInitialFatigueRisk =
         getFatigueRiskEntries(preferredRoomEntries).length > 0;
+      const hasAssignedTeachers = preferredRoomEntries.some(
+        (entry) => !!entry.teacherId,
+      );
+      const initialScheduleIsValid =
+        !hasInitialIssues &&
+        needsReschedule.size === 0 &&
+        !hasInitialFatigueRisk;
 
       logScheduleComponentDiagnostics(
         "Full-auto teacher-aware schedule before repair",
@@ -2753,6 +2775,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         !hasInitialIssues &&
         needsReschedule.size === 0 &&
         !hasInitialFatigueRisk &&
+        !hasAssignedTeachers &&
         !preferredRoomEntries.some((entry) => {
           const teacher = entry.teacherId
             ? teacherInfoMap.get(entry.teacherId)
@@ -2771,6 +2794,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       const roomsResult = await getRoomsForGeneration();
       if (!roomsResult.success || !roomsResult.data) {
+        if (initialScheduleIsValid) {
+          return {
+            success: true,
+            scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
+          };
+        }
         return {
           success: false,
           scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
@@ -2881,10 +2910,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         endTime: string,
       ): boolean => {
         const isShs = shsSectionCodes.has(entry.sectionCode);
-        if (
-          isShs &&
-          (!isWeekday(day) || timeToMinutes(endTime) > 18 * 60)
-        ) {
+        if (isShs && (!isWeekday(day) || timeToMinutes(endTime) > 18 * 60)) {
           return false;
         }
 
@@ -2918,7 +2944,19 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         days,
         dayStartMinutes: 7 * 60,
         dayEndMinutes: 22 * 60,
-        forceMoveOfferingKeys: needsReschedule,
+        forceMoveOfferingKeys: new Set(
+          requiredEntries.map(({ sectionCode, subjectId }) =>
+            getSectionSubjectOfferingKey(sectionCode, subjectId),
+          ),
+        ),
+        getPlacementPriority: (entry) => {
+          const teacher = entry.teacherId
+            ? teacherInfoMap.get(entry.teacherId)
+            : undefined;
+          return getRepairPlacementPriority(
+            teacher ? getEmploymentCategory(teacher) : undefined,
+          );
+        },
         isTimeAllowed: isRepairTimeAllowed,
         hasAdditionalEntryConflict: ignoreFatigue
           ? undefined
@@ -2991,9 +3029,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ) &&
             preferredRooms.length > 0 &&
             !preferredRooms.some((preferredRoom) => {
-              const normalizedPreference = preferredRoom
-                .trim()
-                .toLowerCase();
+              const normalizedPreference = preferredRoom.trim().toLowerCase();
               return [entry.roomId, entry.roomName].some(
                 (room) => room?.trim().toLowerCase() === normalizedPreference,
               );
@@ -3029,7 +3065,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       const repairStages = [
         {
-          description: "while preferring break-free times and preserving fatigue limits",
+          description:
+            "while preferring break-free times and preserving fatigue limits",
           ignoreConfiguredBreaks: false,
           ignoreFatigue: false,
         },
@@ -3110,69 +3147,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         }
       }
 
-      if (lastRepair && !lastRepair.complete) {
-        const teacherlessRetry = await retryMissingEntriesWithoutTeachers(
-          lastRepair,
-          requiredEntries,
-          (retryEntries, retryRequiredEntries) =>
-            repairGeneratedScheduleInWorker(
-              retryEntries,
-              retryRequiredEntries,
-              createRepairOptions(false, false),
-              {
-                additionalConflictMode: "none",
-                preferenceRules: repairWorkerPreferenceRules,
-              },
-            ),
-        );
-
-        if (teacherlessRetry.teacherlessOfferingKeys.length > 0) {
-          const retryValidation = validateGeneratedSchedule(
-            teacherlessRetry.repair.entries,
-            sectionAssignments,
-            { requireTeachers: false },
-          );
-          logScheduleComponentDiagnostics(
-            "Full-auto repair retry for missing teacher-constrained offerings",
-            sectionAssignments,
-            teacherlessRetry.repair.entries,
-            {
-              teacherlessOfferingKeys:
-                teacherlessRetry.teacherlessOfferingKeys,
-              complete: teacherlessRetry.repair.complete,
-              movedEntries: teacherlessRetry.repair.movedEntries,
-              validationIssues: Object.fromEntries(
-                Object.entries(retryValidation).map(([category, issues]) => [
-                  category,
-                  issues.length,
-                ]),
-              ),
-            },
-          );
-
-          if (
-            teacherlessRetry.repair.unplacedDiagnostics.length <
-              lastRepair.unplacedDiagnostics.length ||
-            teacherlessRetry.repair.complete
-          ) {
-            lastRepair = teacherlessRetry.repair;
-            lastValidation = retryValidation;
-          }
-
-          if (
-            teacherlessRetry.repair.complete &&
-            Object.values(retryValidation).every((issues) => issues.length === 0)
-          ) {
-            return {
-              success: true,
-              scheduleEntries: withSharedCrossTrackEntries(
-                teacherlessRetry.repair.entries,
-              ),
-            };
-          }
-        }
-      }
-
       const swappedEntries = trySwapSectionScheduleDays(
         lastRepair?.entries || preferredRoomEntries,
         days,
@@ -3206,6 +3180,62 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         };
       }
 
+      if (lastRepair && !lastRepair.complete) {
+        const teacherlessRetry = await retryMissingEntriesWithoutTeachers(
+          lastRepair,
+          requiredEntries,
+          (retryEntries, retryRequiredEntries) =>
+            repairGeneratedScheduleInWorker(
+              retryEntries,
+              retryRequiredEntries,
+              createRepairOptions(false, false),
+              {
+                additionalConflictMode: "none",
+                preferenceRules: repairWorkerPreferenceRules,
+              },
+            ),
+        );
+
+        if (teacherlessRetry.teacherlessOfferingKeys.length > 0) {
+          const retryValidation = validateGeneratedSchedule(
+            teacherlessRetry.repair.entries,
+            sectionAssignments,
+            { requireTeachers: false },
+          );
+          logScheduleComponentDiagnostics(
+            "Full-auto final teacherless retry for remaining offerings",
+            sectionAssignments,
+            teacherlessRetry.repair.entries,
+            {
+              teacherlessOfferingKeys: teacherlessRetry.teacherlessOfferingKeys,
+              complete: teacherlessRetry.repair.complete,
+              movedEntries: teacherlessRetry.repair.movedEntries,
+              validationIssues: Object.fromEntries(
+                Object.entries(retryValidation).map(([category, issues]) => [
+                  category,
+                  issues.length,
+                ]),
+              ),
+            },
+          );
+
+          if (
+            teacherlessRetry.repair.complete &&
+            Object.values(retryValidation).every(
+              (issues) => issues.length === 0,
+            ) &&
+            getFatigueRiskEntries(teacherlessRetry.repair.entries).length === 0
+          ) {
+            return {
+              success: true,
+              scheduleEntries: withSharedCrossTrackEntries(
+                teacherlessRetry.repair.entries,
+              ),
+            };
+          }
+        }
+      }
+
       console.warn("[AutoScheduleGeneration] Full-auto repair exhausted", {
         repairAttempted: !!lastRepair,
         lastRepairComplete: lastRepair?.complete ?? false,
@@ -3219,8 +3249,19 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ),
       });
       if (lastRepair?.unplacedDiagnostics.length) {
-        console.warn("Placement diagnostics for remaining required components:");
+        console.warn(
+          "Placement diagnostics for remaining required components:",
+        );
         console.table(lastRepair.unplacedDiagnostics);
+      }
+      if (initialScheduleIsValid) {
+        console.warn(
+          "Keeping the valid generated schedule because priority repair could not improve it.",
+        );
+        return {
+          success: true,
+          scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
+        };
       }
       return {
         success: false,
@@ -3751,8 +3792,8 @@ function isOjtLabType(
 ): boolean {
   return Boolean(
     labTypeId &&
-      (labTypeId.trim().toLowerCase() === "ojt" ||
-        ojtRoomTypeIds.has(labTypeId.trim().toLowerCase())),
+    (labTypeId.trim().toLowerCase() === "ojt" ||
+      ojtRoomTypeIds.has(labTypeId.trim().toLowerCase())),
   );
 }
 
@@ -4272,12 +4313,7 @@ function scheduleSessionStartingAtRoom(
   sessionSlots.forEach((slot: string) => {
     occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
     occupiedCourseSlots.add(
-      getSubjectComponentSlotKey(
-        subject.subject_id,
-        componentType,
-        day,
-        slot,
-      ),
+      getSubjectComponentSlotKey(subject.subject_id, componentType, day, slot),
     );
     occupiedSubjectTimeSlots.add(
       getSubjectTimeSlotKey(subject.subject_id, day, slot),

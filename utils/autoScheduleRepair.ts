@@ -22,6 +22,7 @@ export interface RepairScheduleOptions<T extends GeneratedScheduleEntry> {
   getAdditionalConflictEntries?: (entries: T[]) => T[];
   forceMoveSubjectIds?: Set<string>;
   forceMoveOfferingKeys?: Set<string>;
+  getPlacementPriority?: (entry: T) => number;
   getPreferencePenalty?: (entry: T) => number;
   localSearchIterations?: number;
 }
@@ -76,8 +77,28 @@ export async function retryMissingEntriesWithoutTeachers<
     return { repair, teacherlessOfferingKeys: [] };
   }
 
+  let bestRepair = repair;
+  for (let retryPass = 0; retryPass < 3; retryPass++) {
+    const constrainedRetry = await runRepair(
+      bestRepair.entries.map((entry) => ({ ...entry })),
+      requiredEntries.map((entry) => ({ ...entry })),
+    );
+
+    if (
+      constrainedRetry.complete ||
+      constrainedRetry.unplacedDiagnostics.length <
+        bestRepair.unplacedDiagnostics.length
+    ) {
+      bestRepair = constrainedRetry;
+    }
+
+    if (bestRepair.complete || bestRepair.unplacedDiagnostics.length === 0) {
+      return { repair: bestRepair, teacherlessOfferingKeys: [] };
+    }
+  }
+
   const missingOfferings = new Set(
-    repair.unplacedDiagnostics.map(
+    bestRepair.unplacedDiagnostics.map(
       ({ sectionCode, subjectId }) => `${sectionCode}|${subjectId}`,
     ),
   );
@@ -94,7 +115,7 @@ export async function retryMissingEntriesWithoutTeachers<
   ].sort();
 
   if (teacherlessOfferingKeys.length === 0) {
-    return { repair, teacherlessOfferingKeys };
+    return { repair: bestRepair, teacherlessOfferingKeys };
   }
 
   const teacherlessOfferingSet = new Set(teacherlessOfferingKeys);
@@ -104,19 +125,20 @@ export async function retryMissingEntriesWithoutTeachers<
         ? { ...entry, teacherId: null, teacherName: null }
         : { ...entry },
     );
-  const retry = await runRepair(
-    clearTeachersForMissingOfferings(repair.entries),
+  const finalTeacherlessRetry = await runRepair(
+    clearTeachersForMissingOfferings(bestRepair.entries),
     clearTeachersForMissingOfferings(requiredEntries),
   );
 
   if (
-    retry.complete ||
-    retry.unplacedDiagnostics.length < repair.unplacedDiagnostics.length
+    finalTeacherlessRetry.complete ||
+    finalTeacherlessRetry.unplacedDiagnostics.length <
+      bestRepair.unplacedDiagnostics.length
   ) {
-    return { repair: retry, teacherlessOfferingKeys };
+    return { repair: finalTeacherlessRetry, teacherlessOfferingKeys };
   }
 
-  return { repair, teacherlessOfferingKeys };
+  return { repair: bestRepair, teacherlessOfferingKeys: [] };
 }
 
 interface TimedEntry<T> {
@@ -191,10 +213,12 @@ export function tryPlaceWithConflictChain<T>(
       searchBudget.remaining--;
       if (!options.isPlacementAllowed(placement, placedEntries)) continue;
 
-      const result = reinsertBlockers(blockers, blockerIndex + 1, [
-        ...placedEntries,
-        placement,
-      ], protectedEntryKeys);
+      const result = reinsertBlockers(
+        blockers,
+        blockerIndex + 1,
+        [...placedEntries, placement],
+        protectedEntryKeys,
+      );
       if (result) return result;
     }
 
@@ -206,9 +230,7 @@ export function tryPlaceWithConflictChain<T>(
         protectedEntryKeys,
       );
       if (ejectedPlacements) {
-        const ejectedKeys = new Set(
-          ejectedPlacements.map(options.getEntryKey),
-        );
+        const ejectedKeys = new Set(ejectedPlacements.map(options.getEntryKey));
         const replacementEntries = placedEntries.filter(
           (other) => !ejectedKeys.has(options.getEntryKey(other)),
         );
@@ -595,6 +617,14 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       ? prototypeEnd - prototypeStart
       : 30;
   };
+  const placementPriorityFor = (entry: T): number => {
+    const priority = options.getPlacementPriority?.(entry) ?? 0;
+    return Number.isFinite(priority) ? priority : 0;
+  };
+  const comparePlacementPriority = (first: T, second: T): number =>
+    placementPriorityFor(first) - placementPriorityFor(second);
+  const prioritizeEntries = (candidateEntries: T[]): T[] =>
+    [...candidateEntries].sort(comparePlacementPriority);
 
   function getPlacements(entry: T, occupied: T[]): T[] {
     const duration = durationFor(entry);
@@ -837,7 +867,12 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       end <= start ||
       end > options.dayEndMinutes ||
       !roomStillExists ||
-      !options.isTimeAllowed(entry, entry.day, entry.startTime, entry.endTime) ||
+      !options.isTimeAllowed(
+        entry,
+        entry.day,
+        entry.startTime,
+        entry.endTime,
+      ) ||
       options.hasAdditionalEntryConflict?.(entry, occupied)
     ) {
       return false;
@@ -952,9 +987,7 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     const breakPenalty = candidate.reduce(
       (total, entry) =>
         total +
-        Number(
-          options.isBreakTime(entry.day, entry.startTime, entry.endTime),
-        ) *
+        Number(options.isBreakTime(entry.day, entry.startTime, entry.endTime)) *
           BREAK_STATE_PENALTY,
       0,
     );
@@ -967,28 +1000,58 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
   };
 
   const stableEntries = entries.filter((_, index) => !targets.has(index));
-  const movedEntries = entries.filter((_, index) => targets.has(index));
+  const movedEntries = prioritizeEntries(
+    entries.filter((_, index) => targets.has(index)),
+  );
   const fallbackEntries = [...entries, ...missingEntries];
+  const maximumPlacementPriority = Math.max(
+    0,
+    ...requiredEntries.map(placementPriorityFor),
+  );
+  const getMissingPriorityPenalty = (candidate: T[]): number =>
+    getMissingEntries(candidate).reduce(
+      (penalty, entry) =>
+        penalty + maximumPlacementPriority - placementPriorityFor(entry),
+      0,
+    );
   const orderings = [
-    fallbackEntries,
-    [...fallbackEntries].sort(
-      (first, second) => durationFor(second) - durationFor(first),
+    prioritizeEntries(fallbackEntries),
+    prioritizeEntries(
+      [...fallbackEntries].sort(
+        (first, second) => durationFor(second) - durationFor(first),
+      ),
     ),
-    [...fallbackEntries].reverse(),
+    prioritizeEntries([...fallbackEntries].reverse()),
   ];
   let bestState: T[] = [];
+  let bestMissingCount = Number.POSITIVE_INFINITY;
+  let bestMissingPriorityPenalty = Number.POSITIVE_INFINITY;
   let bestScore = Number.POSITIVE_INFINITY;
   const considerState = (candidate: T[]) => {
     const normalized = deduplicateComponents(candidate);
     if (!isValidState(normalized)) return;
+    const missingCount = getMissingEntries(normalized).length;
+    const missingPriorityPenalty = getMissingPriorityPenalty(normalized);
     const score = getStateScore(normalized);
-    if (score < bestScore) {
+    if (
+      missingCount < bestMissingCount ||
+      (missingCount === bestMissingCount &&
+        (missingPriorityPenalty < bestMissingPriorityPenalty ||
+          (missingPriorityPenalty === bestMissingPriorityPenalty &&
+            score < bestScore)))
+    ) {
       bestState = normalized.map((entry) => ({ ...entry }));
+      bestMissingCount = missingCount;
+      bestMissingPriorityPenalty = missingPriorityPenalty;
       bestScore = score;
     }
   };
 
-  const targetedOrdering = [...stableEntries, ...movedEntries, ...missingEntries];
+  const targetedOrdering = [
+    ...stableEntries,
+    ...movedEntries,
+    ...prioritizeEntries(missingEntries),
+  ];
   const targetedAttempt = runAttempt(targetedOrdering, true);
   if (targetedAttempt) considerState(targetedAttempt);
   considerState(runPartialAttempt(targetedOrdering, true));
@@ -1000,10 +1063,15 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
   }
 
   let randomSeed = [...entries, ...requiredEntries].reduce(
-    (seed, entry) => seed ^ entry.subjectId.split("").reduce(
-      (value, character) => Math.imul(value ^ character.charCodeAt(0), 16777619),
-      2166136261,
-    ),
+    (seed, entry) =>
+      seed ^
+      entry.subjectId
+        .split("")
+        .reduce(
+          (value, character) =>
+            Math.imul(value ^ character.charCodeAt(0), 16777619),
+          2166136261,
+        ),
     2166136261,
   );
   const random = () => {
@@ -1099,7 +1167,9 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
         }
       }
 
-      return slots.sort((first, second) => first.score - second.score).slice(0, 3);
+      return slots
+        .sort((first, second) => first.score - second.score)
+        .slice(0, 3);
     });
 
     const selected: T[] = [];
@@ -1384,13 +1454,9 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       isPlacementAllowed,
       getEntryKey: componentKey,
       tryPlaceWithEjectionChain: (entry, occupied, protectedEntryKeys) =>
-        placeWithEjectionChain(
-          entry,
-          occupied,
-          2,
-          protectedEntryKeys,
-          { remaining: 8 },
-        ),
+        placeWithEjectionChain(entry, occupied, 2, protectedEntryKeys, {
+          remaining: 8,
+        }),
     });
   }
 
@@ -1422,13 +1488,9 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       isPlacementAllowed,
       getEntryKey: componentKey,
       tryPlaceWithEjectionChain: (entry, occupied, protectedEntryKeys) =>
-        placeWithEjectionChain(
-          entry,
-          occupied,
-          2,
-          protectedEntryKeys,
-          { remaining: 8 },
-        ),
+        placeWithEjectionChain(entry, occupied, 2, protectedEntryKeys, {
+          remaining: 8,
+        }),
     });
   }
 
@@ -1474,9 +1536,11 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     )
     .slice(0, 64);
   for (const unplaced of completionTargets) {
-    if (!getMissingEntries(completionState).some(
-      (entry) => componentKey(entry) === componentKey(unplaced),
-    )) {
+    if (
+      !getMissingEntries(completionState).some(
+        (entry) => componentKey(entry) === componentKey(unplaced),
+      )
+    ) {
       continue;
     }
 
