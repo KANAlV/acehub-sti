@@ -702,33 +702,9 @@ export default function SchedulesTeachersTable({
                     </div>
                   </TableHeadCell>
 
-                  <TableHeadCell
-                    onClick={() => handleTeacherSorting("available")}
-                  >
-                    <div className="flex cursor-pointer text-blue-500 hover:text-blue-700 hover:underline dark:hover:text-blue-300">
-                      Available
-                      {sortTeachersBy === "available" &&
-                        (sortTeachersDir === "ASC" ? (
-                          <FaSortUp className="ml-1" />
-                        ) : (
-                          <FaSortDown className="ml-1" />
-                        ))}
-                    </div>
-                  </TableHeadCell>
+                  <TableHeadCell>Available</TableHeadCell>
 
-                  <TableHeadCell
-                    onClick={() => handleTeacherSorting("utilization")}
-                  >
-                    <div className="flex cursor-pointer text-blue-500 hover:text-blue-700 hover:underline dark:hover:text-blue-300">
-                      Utilization
-                      {sortTeachersBy === "utilization" &&
-                        (sortTeachersDir === "ASC" ? (
-                          <FaSortUp className="ml-1" />
-                        ) : (
-                          <FaSortDown className="ml-1" />
-                        ))}
-                    </div>
-                  </TableHeadCell>
+                  <TableHeadCell>Utilization</TableHeadCell>
                   <TableHeadCell />
                 </TableRow>
               </TableHead>
