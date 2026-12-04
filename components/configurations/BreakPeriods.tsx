@@ -44,6 +44,13 @@ interface BreakPeriod {
   end_time: string;
 }
 
+const BREAK_PERIOD_TIME_OPTIONS = Array.from({ length: 31 }, (_, index) => {
+  const totalMinutes = 7 * 60 + index * 30;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+});
+
 export default function BreakPeriods() {
   const { instance, accounts } = useMsal();
   const activeAccount = instance.getActiveAccount() || accounts[0];
@@ -200,7 +207,7 @@ export default function BreakPeriods() {
     }
   };
 
-  const handleStartTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStartTimeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newStart = e.target.value;
     setStartTime(newStart);
     if (endTime && newStart >= endTime) {
@@ -210,7 +217,7 @@ export default function BreakPeriods() {
     }
   };
 
-  const handleEndTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleEndTimeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newEnd = e.target.value;
     setEndTime(newEnd);
     if (startTime && newEnd <= startTime) {
@@ -234,7 +241,9 @@ export default function BreakPeriods() {
     }
   };
 
-  const handleNewStartTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleNewStartTimeChange = (
+    e: React.ChangeEvent<HTMLSelectElement>,
+  ) => {
     const newStart = e.target.value;
     editStartTime(newStart);
     if (newEndTime && newStart >= newEndTime) {
@@ -244,7 +253,7 @@ export default function BreakPeriods() {
     }
   };
 
-  const handleNewEndTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleNewEndTimeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newEnd = e.target.value;
     editEndTime(newEnd);
     if (newStartTime && newEnd <= newStartTime) {
@@ -301,6 +310,15 @@ export default function BreakPeriods() {
     }
     if (startTime >= endTime) {
       setTimeError("End time must be after start time.");
+      return;
+    }
+    if (
+      !BREAK_PERIOD_TIME_OPTIONS.includes(startTime) ||
+      !BREAK_PERIOD_TIME_OPTIONS.includes(endTime)
+    ) {
+      setTimeError(
+        "Select a time between 7:00 AM and 10:00 PM in 30-minute increments.",
+      );
       return;
     }
 
@@ -377,6 +395,15 @@ export default function BreakPeriods() {
     }
     if (newStartTime >= newEndTime) {
       setTimeError("End time must be after start time.");
+      return;
+    }
+    if (
+      !BREAK_PERIOD_TIME_OPTIONS.includes(newStartTime) ||
+      !BREAK_PERIOD_TIME_OPTIONS.includes(newEndTime)
+    ) {
+      setTimeError(
+        "Select a time between 7:00 AM and 10:00 PM in 30-minute increments.",
+      );
       return;
     }
 
@@ -721,28 +748,50 @@ export default function BreakPeriods() {
                 <div className="mb-2 block">
                   <Label htmlFor="start_time">Start Time</Label>
                 </div>
-                <TextInput
+                <Select
                   id="start_time"
-                  type="time"
-                  value={startTime}
+                  value={
+                    BREAK_PERIOD_TIME_OPTIONS.includes(startTime)
+                      ? startTime
+                      : ""
+                  }
                   onChange={handleStartTimeChange}
                   color={timeError ? "failure" : "gray"}
                   required
-                />
+                >
+                  <option value="" disabled>
+                    Select a time
+                  </option>
+                  {BREAK_PERIOD_TIME_OPTIONS.map((time) => (
+                    <option key={time} value={time}>
+                      {translateTime(time)}
+                    </option>
+                  ))}
+                </Select>
               </div>
 
               <div>
                 <div className="mb-2 block">
                   <Label htmlFor="end_time">End Time</Label>
                 </div>
-                <TextInput
+                <Select
                   id="end_time"
-                  type="time"
-                  value={endTime}
+                  value={
+                    BREAK_PERIOD_TIME_OPTIONS.includes(endTime) ? endTime : ""
+                  }
                   onChange={handleEndTimeChange}
                   color={timeError ? "failure" : "gray"}
                   required
-                />
+                >
+                  <option value="" disabled>
+                    Select a time
+                  </option>
+                  {BREAK_PERIOD_TIME_OPTIONS.map((time) => (
+                    <option key={time} value={time}>
+                      {translateTime(time)}
+                    </option>
+                  ))}
+                </Select>
               </div>
             </div>
 
@@ -822,28 +871,52 @@ export default function BreakPeriods() {
                 <div className="mb-2 block">
                   <Label htmlFor="edit_start_time">Start Time</Label>
                 </div>
-                <TextInput
+                <Select
                   id="edit_start_time"
-                  type="time"
-                  value={newStartTime}
+                  value={
+                    BREAK_PERIOD_TIME_OPTIONS.includes(newStartTime)
+                      ? newStartTime
+                      : ""
+                  }
                   onChange={handleNewStartTimeChange}
                   color={timeError ? "failure" : "gray"}
                   required
-                />
+                >
+                  <option value="" disabled>
+                    Select a time
+                  </option>
+                  {BREAK_PERIOD_TIME_OPTIONS.map((time) => (
+                    <option key={time} value={time}>
+                      {translateTime(time)}
+                    </option>
+                  ))}
+                </Select>
               </div>
 
               <div>
                 <div className="mb-2 block">
                   <Label htmlFor="edit_end_time">End Time</Label>
                 </div>
-                <TextInput
+                <Select
                   id="edit_end_time"
-                  type="time"
-                  value={newEndTime}
+                  value={
+                    BREAK_PERIOD_TIME_OPTIONS.includes(newEndTime)
+                      ? newEndTime
+                      : ""
+                  }
                   onChange={handleNewEndTimeChange}
                   color={timeError ? "failure" : "gray"}
                   required
-                />
+                >
+                  <option value="" disabled>
+                    Select a time
+                  </option>
+                  {BREAK_PERIOD_TIME_OPTIONS.map((time) => (
+                    <option key={time} value={time}>
+                      {translateTime(time)}
+                    </option>
+                  ))}
+                </Select>
               </div>
             </div>
 
