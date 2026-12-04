@@ -30,6 +30,8 @@ import {
 import { buildTemplateTeacherBySubject } from "@/utils/preassignmentTemplate";
 import {
   getFatigueRiskEntries,
+  getRoomCapacityFallbackComponentKeys,
+  getRoomOptionsForPreference,
   hasFatigueRiskForEntry,
   hasSameSubjectConflict,
   retryMissingEntriesWithoutTeachers,
@@ -81,6 +83,7 @@ export interface CurriculumGenerationSelection {
   curriculumVersion: string;
   selectedYearLevels: string[];
 }
+export type YearRoomPreferences = Record<string, string[]>;
 export interface ProgramRecord {
   program_code: string;
   program_name: string;
@@ -121,6 +124,19 @@ export interface ScheduleAssignmentResult {
   success: boolean;
   scheduleEntries: ScheduleEntry[];
   error?: string;
+}
+
+function getYearRoomPreferenceIds(
+  preferences: YearRoomPreferences | undefined,
+  yearTerm: string | null | undefined,
+): Set<string> | undefined {
+  const yearLevel = parseSubjectYearTerm(yearTerm)?.yearLevel;
+  const roomIds = yearLevel ? preferences?.[yearLevel] : undefined;
+  return roomIds?.length ? new Set(roomIds) : undefined;
+}
+
+function getRepairRoomPreferenceKey(entry: ScheduleEntry): string {
+  return `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`;
 }
 
 function getScheduleComponentDiagnostics(
@@ -655,6 +671,7 @@ export async function generateRoomAndClassSchedules(
   precomputedSections?: string[],
   precomputedSubjects?: SubjectRequirementRecord[],
   shsTerm: string = "Term 1",
+  yearRoomPreferences: YearRoomPreferences = {},
 ): Promise<ScheduleAssignmentResult> {
   try {
     const roomsResult = await getRoomsForGeneration();
@@ -1006,6 +1023,12 @@ export async function generateRoomAndClassSchedules(
             ojtRoomTypeIds,
             meetingUnits,
             meetings.length > 1 ? meetingIndex : undefined,
+            componentType === "LECTURE"
+              ? getYearRoomPreferenceIds(
+                  yearRoomPreferences,
+                  subject.year_term,
+                )
+              : undefined,
           );
           if (result) scheduledComponentDays.add(result.day);
         });
@@ -1057,11 +1080,9 @@ export async function generateRoomAndClassSchedules(
         subject.lab_type,
         null,
       );
-      const lecRooms = getFilteredRooms(
-        "LECTURE",
-        rooms,
-        subject.lab_type,
-        lectureRoomTypeId,
+      const lecRooms = getRoomOptionsForPreference(
+        getFilteredRooms("LECTURE", rooms, subject.lab_type, lectureRoomTypeId),
+        getYearRoomPreferenceIds(yearRoomPreferences, subject.year_term),
       );
 
       // Helper to find the earliest available lab start slot on a given day.
@@ -1903,6 +1924,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
   shsTerm: string = "Term 1",
   testMode: boolean = false,
   templateAssignments: { teacher_id: string; subject_id: string }[] = [],
+  yearRoomPreferences: YearRoomPreferences = {},
 ): Promise<ScheduleAssignmentResult> {
   try {
     const needsAvailabilityLookup = teachersForGeneration.some(
@@ -2105,6 +2127,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       precomputedSections,
       precomputedSubjects,
       shsTerm,
+      yearRoomPreferences,
     );
     const seedScheduleEntriesByOfferingKey = new Map<string, ScheduleEntry[]>();
     for (const entry of baseResult.scheduleEntries) {
@@ -3002,9 +3025,33 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ? teacherInfoMap.get(entry.teacherId)
             : undefined;
           const preferredRooms = teacher?.preferences?.preferred_rooms || [];
-          const preferredRoomOptions = filterRoomsByTeacherPreference(
+          const teacherHasSetPreference = Boolean(teacher) &&
+            [
+              teacher?.preferences?.preferred_rooms,
+              teacher?.preferences?.preferred_times,
+              teacher?.preferences?.preferred_year,
+              teacher?.preferences?.preferred_subjects,
+            ].some(
+              (preferences) =>
+                Array.isArray(preferences) && preferences.length > 0,
+            );
+          const teacherPreferredRoomOptions = filterRoomsByTeacherPreference(
             compatibleRooms,
             preferredRooms,
+          );
+          const yearPreferredRoomIds =
+            entry.componentType === "LECTURE" && !teacherHasSetPreference
+              ? getYearRoomPreferenceIds(
+                  yearRoomPreferences,
+                  subject?.year_term,
+                )
+              : undefined;
+          const preferredRoomOptions = getRoomOptionsForPreference(
+            teacherPreferredRoomOptions,
+            yearPreferredRoomIds,
+            yearRoomCapacityFallbackKeys.has(
+              getRepairRoomPreferenceKey(entry),
+            ),
           );
           return preferredRoomOptions.map((room) => ({
             roomId: room.room_id,
@@ -3073,6 +3120,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       ];
       let lastRepair: RepairScheduleResult<ScheduleEntry> | null = null;
       let lastValidation = initialValidation;
+      const yearRoomCapacityFallbackKeys = new Set<string>();
       const repairWorkerPreferenceRules = {
         teachers: [...teacherInfoMap.values()].map((teacher) => ({
           teacherId: teacher.teacher_id,
@@ -3086,7 +3134,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       };
 
       for (const stage of repairStages) {
-        const repair = await repairGeneratedScheduleInWorker(
+        let repair = await repairGeneratedScheduleInWorker(
           preferredRoomEntries,
           requiredEntries,
           createRepairOptions(
@@ -3098,6 +3146,36 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             preferenceRules: repairWorkerPreferenceRules,
           },
         );
+        const capacityFallbackKeys = getRoomCapacityFallbackComponentKeys(
+          repair.unplacedDiagnostics,
+        );
+        const newlyFallbackEligibleKeys = [...capacityFallbackKeys].filter(
+          (key) => !yearRoomCapacityFallbackKeys.has(key),
+        );
+        if (newlyFallbackEligibleKeys.length > 0) {
+          newlyFallbackEligibleKeys.forEach((key) =>
+            yearRoomCapacityFallbackKeys.add(key),
+          );
+          const capacityFallbackRepair = await repairGeneratedScheduleInWorker(
+            repair.entries,
+            requiredEntries,
+            createRepairOptions(
+              stage.ignoreConfiguredBreaks,
+              stage.ignoreFatigue,
+            ),
+            {
+              additionalConflictMode: "none",
+              preferenceRules: repairWorkerPreferenceRules,
+            },
+          );
+          if (
+            capacityFallbackRepair.complete ||
+            capacityFallbackRepair.unplacedDiagnostics.length <
+              repair.unplacedDiagnostics.length
+          ) {
+            repair = capacityFallbackRepair;
+          }
+        }
         const validation = validateGeneratedSchedule(
           repair.entries,
           sectionAssignments,
@@ -3847,6 +3925,7 @@ function scheduleSession(
   ojtRoomTypeIds: Set<string> = new Set(),
   sessionUnits: number = durationHours,
   meetingIndex?: number,
+  preferredRoomIds?: ReadonlySet<string>,
 ): {
   day: string;
   endSlotIndex: number;
@@ -3858,7 +3937,7 @@ function scheduleSession(
   const isRoomlessOjtLab =
     componentType === "LABORATORY" &&
     isOjtLabType(requiredLabTypeId, ojtRoomTypeIds);
-  const fallbackRooms = isRoomlessOjtLab
+  const compatibleRooms = isRoomlessOjtLab
     ? []
     : getFilteredRooms(
         componentType,
@@ -3866,6 +3945,11 @@ function scheduleSession(
         requiredLabTypeId,
         lectureRoomTypeId,
       );
+  let fallbackRooms = getRoomOptionsForPreference(
+    compatibleRooms,
+    componentType === "LECTURE" ? preferredRoomIds : undefined,
+  );
+  let roomCapacityBlocked = false;
 
   // Use balanced day ordering if tracker is available, otherwise fall back to vacant-day ordering
   let prioritizedDays: string[];
@@ -3921,6 +4005,7 @@ function scheduleSession(
     roomId: string | null;
     roomName: string;
   } | null {
+    roomCapacityBlocked = false;
     for (const day of prioritizedDays) {
       if (
         day === preferredVacantDay &&
@@ -3930,89 +4015,100 @@ function scheduleSession(
         continue;
       if (!activeDays.has(day) && activeDays.size >= 5) continue;
 
-      // Find the earliest available contiguous block of slots on this day
-      const earliestSlot = findEarliestAvailableSlots(
-        day,
-        timeSlots,
-        slotsNeeded,
-        breakPeriods,
-        (slotIndex) => {
-          const slot = timeSlots[slotIndex];
-          return (
-            occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
-            occupiedCourseSlots.has(
-              getSubjectComponentSlotKey(
-                subject.subject_id,
-                componentType,
-                day,
-                slot,
-              ),
-            ) ||
-            occupiedSubjectTimeSlots.has(
-              getSubjectTimeSlotKey(subject.subject_id, day, slot),
-            )
-          );
-        },
-        shouldSkipSlot,
-      );
-
-      if (earliestSlot === -1) continue;
-
-      const sessionSlots = timeSlots.slice(
-        earliestSlot,
-        earliestSlot + slotsNeeded,
-      );
-
-      for (const room of fallbackRooms) {
-        const isRoomFree = sessionSlots.every(
-          (slot: string) =>
-            !occupiedRoomSlots.has(`${room.room_id}_${day}_${slot}`),
+      let minimumSlotIndex = 0;
+      while (minimumSlotIndex <= timeSlots.length - slotsNeeded) {
+        const earliestSlot = findEarliestAvailableSlots(
+          day,
+          timeSlots,
+          slotsNeeded,
+          breakPeriods,
+          (slotIndex) => {
+            if (slotIndex < minimumSlotIndex) return true;
+            const slot = timeSlots[slotIndex];
+            return (
+              occupiedSectionSlots.has(`${sectionCode}_${day}_${slot}`) ||
+              occupiedCourseSlots.has(
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  componentType,
+                  day,
+                  slot,
+                ),
+              ) ||
+              occupiedSubjectTimeSlots.has(
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
+              )
+            );
+          },
+          shouldSkipSlot,
         );
 
-        if (isRoomFree) {
-          sessionSlots.forEach((slot: string) => {
-            occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
-            occupiedRoomSlots.add(`${room.room_id}_${day}_${slot}`);
-            occupiedCourseSlots.add(
-              getSubjectComponentSlotKey(
-                subject.subject_id,
-                componentType,
-                day,
-                slot,
-              ),
-            );
-            occupiedSubjectTimeSlots.add(
-              getSubjectTimeSlotKey(subject.subject_id, day, slot),
-            );
-          });
-          activeDays.add(day);
+        if (earliestSlot === -1) break;
 
-          const startTime = sessionSlots[0].split(" - ")[0];
-          const endTime = sessionSlots[sessionSlots.length - 1].split(" - ")[1];
-          scheduleEntries.push({
-            sectionCode,
-            subjectId: subject.subject_id,
-            courseCode: subject.course_code,
-            courseName: subject.course_name,
-            componentType,
-            meetingIndex,
-            units: sessionUnits,
-            roomId: room.room_id,
-            roomName: room.room_name || "Unassigned Room",
-            day,
-            startTime,
-            endTime,
-            type: componentType.toLowerCase(),
-            teacherId: null,
-            teacherName: null,
-          });
-          return {
-            day,
-            endSlotIndex: earliestSlot + slotsNeeded,
-            roomId: room.room_id,
-            roomName: room.room_name || "Unassigned Room",
-          };
+        const sessionSlots = timeSlots.slice(
+          earliestSlot,
+          earliestSlot + slotsNeeded,
+        );
+
+        let roomWasAvailable = false;
+        for (const room of fallbackRooms) {
+          const isRoomFree = sessionSlots.every(
+            (slot: string) =>
+              !occupiedRoomSlots.has(`${room.room_id}_${day}_${slot}`),
+          );
+
+          if (isRoomFree) {
+            roomWasAvailable = true;
+            sessionSlots.forEach((slot: string) => {
+              occupiedSectionSlots.add(`${sectionCode}_${day}_${slot}`);
+              occupiedRoomSlots.add(`${room.room_id}_${day}_${slot}`);
+              occupiedCourseSlots.add(
+                getSubjectComponentSlotKey(
+                  subject.subject_id,
+                  componentType,
+                  day,
+                  slot,
+                ),
+              );
+              occupiedSubjectTimeSlots.add(
+                getSubjectTimeSlotKey(subject.subject_id, day, slot),
+              );
+            });
+            activeDays.add(day);
+
+            const startTime = sessionSlots[0].split(" - ")[0];
+            const endTime =
+              sessionSlots[sessionSlots.length - 1].split(" - ")[1];
+            scheduleEntries.push({
+              sectionCode,
+              subjectId: subject.subject_id,
+              courseCode: subject.course_code,
+              courseName: subject.course_name,
+              componentType,
+              meetingIndex,
+              units: sessionUnits,
+              roomId: room.room_id,
+              roomName: room.room_name || "Unassigned Room",
+              day,
+              startTime,
+              endTime,
+              type: componentType.toLowerCase(),
+              teacherId: null,
+              teacherName: null,
+            });
+            return {
+              day,
+              endSlotIndex: earliestSlot + slotsNeeded,
+              roomId: room.room_id,
+              roomName: room.room_name || "Unassigned Room",
+            };
+          }
         }
+
+        if (!roomWasAvailable && fallbackRooms.length > 0) {
+          roomCapacityBlocked = true;
+        }
+        minimumSlotIndex = earliestSlot + 1;
       }
     }
     return null;
@@ -4026,11 +4122,31 @@ function scheduleSession(
     );
     if (result) return result;
 
-    // Second try: all slots (fallback when before-6-PM slots are exhausted)
-    return tryRoomAwareAssignment(() => false);
+    // Second try: all slots before relaxing the selected year-room preference.
+    const allTimeResult = tryRoomAwareAssignment(() => false);
+    if (allTimeResult) return allTimeResult;
   } else {
     const result = tryRoomAwareAssignment(() => false);
     if (result) return result;
+  }
+
+  if (
+    roomCapacityBlocked &&
+    componentType === "LECTURE" &&
+    preferredRoomIds?.size
+  ) {
+    fallbackRooms = getRoomOptionsForPreference(
+      compatibleRooms,
+      preferredRoomIds,
+      true,
+    );
+    const fallbackResult = tryRoomAwareAssignment(
+      preferBefore6PM
+        ? (i) => !sessionEndsBefore6PM(i + slotsNeeded)
+        : () => false,
+    );
+    if (fallbackResult) return fallbackResult;
+    if (preferBefore6PM) return tryRoomAwareAssignment(() => false);
   }
 
   // Pass 2: Fallback Pass without room constraint

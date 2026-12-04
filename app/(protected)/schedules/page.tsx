@@ -52,7 +52,9 @@ import {
   checkScheduleNameAvailability,
   fetchSchedules,
   fetchCurricula,
+  fetchLecRoomID,
   fetchPrograms,
+  getRoomsForGeneration,
   ProgramRecord,
   saveGeneratedSchedule,
   SubjectRequirementRecord,
@@ -78,6 +80,8 @@ import {
   fetchSubjectsForGeneration,
   TeacherRecord as GenerationTeacherRecord,
   type CurriculumGenerationSelection,
+  type RoomForGeneration,
+  type YearRoomPreferences,
 } from "@/app/actions/AutoScheduleGeneration";
 import Image from "next/image";
 import {
@@ -100,6 +104,27 @@ import { parsePreassignmentGenerationConfig } from "@/utils/preassignmentTemplat
 
 // For Debugging Only (Developer-controlled code flag)
 const testMode = false;
+type TemplateGenerationConfig = NonNullable<
+  ReturnType<typeof parsePreassignmentGenerationConfig>
+>;
+
+const YEAR_ROOM_LEVELS = [
+  { value: "1", label: "First Year" },
+  { value: "2", label: "Second Year" },
+  { value: "3", label: "Third Year" },
+  { value: "4", label: "Fourth Year" },
+  { value: "11", label: "Grade 11" },
+  { value: "12", label: "Grade 12" },
+];
+
+function getYearRoomPreferenceOptions(
+  selections: CurriculumGenerationSelection[],
+) {
+  const selectedLevels = new Set(
+    selections.flatMap((selection) => selection.selectedYearLevels),
+  );
+  return YEAR_ROOM_LEVELS.filter((level) => selectedLevels.has(level.value));
+}
 
 // --- Types matching database statement schema --- //
 export interface ScheduleRecord {
@@ -153,7 +178,9 @@ export default function ScheduleManagement() {
 
   // --- Modal States & Wizard Steps --- //
   const [openAddModal, setOpenAddModal] = useState(false);
-  const [addStep, setAddStep] = useState<"selection" | "form">("selection");
+  const [addStep, setAddStep] = useState<
+    "selection" | "form" | "room-preferences"
+  >("selection");
   const [isCopyFlow, setIsCopyFlow] = useState(false);
   const [openCopySelectionModal, setOpenCopySelectionModal] = useState(false);
   const [copySourceSchedule, setCopySourceSchedule] =
@@ -245,6 +272,20 @@ export default function ScheduleManagement() {
   // Auto Assign / Generation Specific State
   const [selectedTertiaryTerm, setSelectedTertiaryTerm] = useState("Semester 1");
   const [selectedShsTerm, setSelectedShsTerm] = useState("Term 1");
+  const [yearRoomPreferenceEnabled, setYearRoomPreferenceEnabled] = useState<
+    Record<string, boolean>
+  >({});
+  const [yearRoomPreferences, setYearRoomPreferences] =
+    useState<YearRoomPreferences>({});
+  const [selectedRoomPreferenceYear, setSelectedRoomPreferenceYear] =
+    useState("");
+  const [generationRooms, setGenerationRooms] = useState<RoomForGeneration[]>(
+    [],
+  );
+  const [isLoadingGenerationRooms, setIsLoadingGenerationRooms] =
+    useState(false);
+  const [pendingTemplateConfig, setPendingTemplateConfig] =
+    useState<TemplateGenerationConfig | null>(null);
 
   // --- Teacher Preferences Step State --- //
   const [autoStep, setAutoStep] = useState<"setup" | "teachers">("setup");
@@ -395,6 +436,7 @@ export default function ScheduleManagement() {
     setCopyFullySelectedCategories([]);
     setCopyEntriesToCarry([]);
     setAddStep("selection");
+    setAutoStep("setup");
     setCreationMode("auto");
     setAutoAssignRoom(false);
     setAddScheduleName("");
@@ -405,6 +447,10 @@ export default function ScheduleManagement() {
     setSelectedTemplate("");
     setSelectedPreassignmentTemplate(null);
     setTemplateSearch("");
+    setPendingTemplateConfig(null);
+    setYearRoomPreferenceEnabled({});
+    setYearRoomPreferences({});
+    setSelectedRoomPreferenceYear("");
     setCurriculumAdd([]);
     setCurriculumYearSelections({});
     setCurriculaSearch("");
@@ -467,6 +513,60 @@ export default function ScheduleManagement() {
       setIsCurriculaSearching(false);
     }
   }, [curriculaSearch]);
+
+  useEffect(() => {
+    if (addStep !== "room-preferences") return;
+
+    let isCurrent = true;
+    async function loadLectureRooms() {
+      setIsLoadingGenerationRooms(true);
+      try {
+        const [roomsResult, lectureRoomTypeResult] = await Promise.all([
+          getRoomsForGeneration(),
+          fetchLecRoomID(),
+        ]);
+        if (!roomsResult.success || !roomsResult.data) {
+          throw new Error(roomsResult.error || "Failed to load rooms.");
+        }
+        if (!lectureRoomTypeResult.success || !lectureRoomTypeResult.data) {
+          throw new Error(
+            lectureRoomTypeResult.error ||
+              "Failed to load the lecture room type.",
+          );
+        }
+
+        const lectureRoomTypes = lectureRoomTypeResult.data as Array<{
+          room_type_id: string;
+        }>;
+        const lectureRoomTypeId = lectureRoomTypes[0]?.room_type_id;
+        if (isCurrent) {
+          setGenerationRooms(
+            lectureRoomTypeId
+              ? roomsResult.data.filter(
+                  (room) => room.room_type === lectureRoomTypeId,
+                )
+              : [],
+          );
+        }
+      } catch (error) {
+        if (isCurrent) {
+          setGenerationRooms([]);
+          setToastMessage(
+            error instanceof Error ? error.message : "Failed to load rooms.",
+          );
+          setToastType("error");
+          setShowToast(true);
+        }
+      } finally {
+        if (isCurrent) setIsLoadingGenerationRooms(false);
+      }
+    }
+
+    void loadLectureRooms();
+    return () => {
+      isCurrent = false;
+    };
+  }, [addStep]);
 
   useEffect(() => {
     if (creationMode !== "template") {
@@ -546,6 +646,9 @@ export default function ScheduleManagement() {
       getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
     templateAssignments: TeacherPreassignmentRecord[] = [],
+    yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
+      curriculumSelections,
+    ),
   ) {
     try {
       await executeAutoGenerationPipeline(
@@ -556,6 +659,7 @@ export default function ScheduleManagement() {
         curriculumSelections,
         shsTerm,
         templateAssignments,
+        yearRoomPreferences,
       );
     } catch (error) {
       console.error("Unexpected schedule generation failure:", error);
@@ -567,7 +671,7 @@ export default function ScheduleManagement() {
     }
   }
 
-  async function handleTemplateScheduleSubmit() {
+  function handleTemplateScheduleSubmit() {
     if (
       !addScheduleName.trim() ||
       !!scheduleNameError ||
@@ -578,7 +682,6 @@ export default function ScheduleManagement() {
       return;
     }
 
-    const templateName = selectedTemplate;
     const templateConfig = parsePreassignmentGenerationConfig(
       selectedPreassignmentTemplate.config,
     );
@@ -589,6 +692,22 @@ export default function ScheduleManagement() {
       return;
     }
 
+    setPendingTemplateConfig(templateConfig);
+    openYearRoomPreferenceStep(
+      templateConfig.curricula.map((curriculum) => ({
+        curriculumId: curriculum.curriculumId,
+        curriculumVersion: curriculum.curriculumVersion,
+        selectedYearLevels: curriculum.selectedYearLevels,
+      })),
+    );
+  }
+
+  async function handleTemplateGeneration(
+    yearRoomPreferences: YearRoomPreferences,
+  ) {
+    if (!pendingTemplateConfig) return;
+    const templateConfig = pendingTemplateConfig;
+    const templateName = selectedTemplate;
     setOpenAddModal(false);
     setOpenLoadingModal(true);
     setIsSubmittingAutoGeneration(true);
@@ -662,6 +781,7 @@ export default function ScheduleManagement() {
         curriculumSelections,
         templateConfig.shsTerm,
         templateAssignments,
+        yearRoomPreferences,
       );
     } catch (error) {
       console.error("Failed to generate schedule from template:", error);
@@ -783,18 +903,14 @@ export default function ScheduleManagement() {
     if (creationMode === "auto") {
       setOpenLoadingModal(false);
       setIsSubmittingAutoGeneration(false);
+      setOpenAddModal(true);
       setAutoStep("teachers");
       loadTeachers();
     } else {
-      // Semi-Auto mode: proceed directly to generation
-      await executeAutoGenerationSafely(
-        scheduleNameTrimmed,
-        curriculumIds,
-        selectedTertiaryTerm,
-        undefined,
-        curriculumSelections,
-        selectedShsTerm,
-      );
+      setOpenLoadingModal(false);
+      setIsSubmittingAutoGeneration(false);
+      setOpenAddModal(true);
+      openYearRoomPreferenceStep(curriculumSelections);
     }
   }
 
@@ -807,6 +923,9 @@ export default function ScheduleManagement() {
       getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
     templateAssignments: TeacherPreassignmentRecord[] = [],
+    yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
+      curriculumSelections,
+    ),
   ) {
     setOpenAqWarningModal(false);
     setOpenLoadingModal(true);
@@ -946,6 +1065,7 @@ export default function ScheduleManagement() {
         shsTerm,
         testMode,
         templateAssignments,
+        yearRoomPreferences,
       );
       console.log(
         "=== ROOM & CLASS SCHEDULE ENTRIES (WITH TEACHERS) ===",
@@ -1092,6 +1212,7 @@ export default function ScheduleManagement() {
         sectionRes.sections,
         allSubjects,
         shsTerm,
+        yearRoomPreferences,
       );
       console.log("=== ROOM & CLASS SCHEDULE ENTRIES (NO TEACHERS) ===", roomScheduleRes);
 
@@ -1508,6 +1629,67 @@ export default function ScheduleManagement() {
       selectedYearLevels: getSelectedCurriculumYears(curriculum),
     }));
 
+  function openYearRoomPreferenceStep(
+    selections: CurriculumGenerationSelection[],
+  ) {
+    const options = getYearRoomPreferenceOptions(selections);
+    setSelectedRoomPreferenceYear((current) =>
+      options.some((option) => option.value === current)
+        ? current
+        : (options[0]?.value ?? ""),
+    );
+    setAddStep("room-preferences");
+  }
+
+  function getEnabledYearRoomPreferences(
+    selections: CurriculumGenerationSelection[],
+  ): YearRoomPreferences {
+    const selectedLevels = new Set(
+      selections.flatMap((selection) => selection.selectedYearLevels),
+    );
+    return Object.fromEntries(
+      [...selectedLevels]
+        .filter(
+          (year) =>
+            yearRoomPreferenceEnabled[year] &&
+            selectedLevels.has(year) &&
+            (yearRoomPreferences[year]?.length ?? 0) > 0,
+        )
+        .map((year) => [year, yearRoomPreferences[year]]),
+    );
+  }
+
+  function getCurrentGenerationSelections(): CurriculumGenerationSelection[] {
+    if (pendingTemplateConfig) {
+      return pendingTemplateConfig.curricula.map((curriculum) => ({
+        curriculumId: curriculum.curriculumId,
+        curriculumVersion: curriculum.curriculumVersion,
+        selectedYearLevels: curriculum.selectedYearLevels,
+      }));
+    }
+    return (
+      pendingAutoPayload?.curriculumSelections ??
+      getCurriculumGenerationSelections()
+    );
+  }
+
+  const yearRoomPreferenceOptions = getYearRoomPreferenceOptions(
+    getCurrentGenerationSelections(),
+  );
+  const generationRoomsByFloor = Object.entries(
+    generationRooms.reduce<Record<string, RoomForGeneration[]>>(
+      (groups, room) => {
+        const floor =
+          room.floor_level === null ? "Other floors" : `Floor ${room.floor_level}`;
+        groups[floor] = [...(groups[floor] ?? []), room];
+        return groups;
+      },
+      {},
+    ),
+  ).sort(([firstFloor], [secondFloor]) =>
+    firstFloor.localeCompare(secondFloor, undefined, { numeric: true }),
+  );
+
   // Helper to count curricula assigned to a program, excluding its cross-track curricula.
   const programCurriculumCount = (programCode: string): number => {
     return filterCurriculaByProgram(curriculumAdd, programCode).length;
@@ -1835,13 +2017,13 @@ export default function ScheduleManagement() {
 
   // Handle Confirm Teachers -> proceed to generation
   function handleConfirmTeachers() {
-    setAutoStep("setup");
-    // Proceed with generation using selected teacher preferences
-    handleAutoGenerationSubmitWithTeachers();
+    openYearRoomPreferenceStep(getCurrentGenerationSelections());
   }
 
   // Modified generation that includes teacher info
-  async function handleAutoGenerationSubmitWithTeachers() {
+  async function handleAutoGenerationSubmitWithTeachers(
+    yearRoomPreferences: YearRoomPreferences,
+  ) {
     const scheduleNameTrimmed = addScheduleName.trim();
     const curriculumIds =
       pendingAutoPayload?.curriculumIds ??
@@ -1856,6 +2038,36 @@ export default function ScheduleManagement() {
       pendingAutoPayload?.curriculumSelections ??
         getCurriculumGenerationSelections(),
       pendingAutoPayload?.shsTerm ?? selectedShsTerm,
+      [],
+      yearRoomPreferences,
+    );
+  }
+
+  async function handleYearRoomPreferenceSubmit() {
+    const curriculumSelections = getCurrentGenerationSelections();
+    const selectedPreferences =
+      getEnabledYearRoomPreferences(curriculumSelections);
+
+    if (creationMode === "template") {
+      await handleTemplateGeneration(selectedPreferences);
+      return;
+    }
+    if (creationMode === "auto") {
+      await handleAutoGenerationSubmitWithTeachers(selectedPreferences);
+      return;
+    }
+
+    setOpenAddModal(false);
+    await executeAutoGenerationSafely(
+      pendingAutoPayload?.scheduleName ?? addScheduleName.trim(),
+      pendingAutoPayload?.curriculumIds ??
+        curriculumAdd.map((curriculum) => curriculum.curriculum_id),
+      pendingAutoPayload?.tertiaryTerm ?? selectedTertiaryTerm,
+      undefined,
+      curriculumSelections,
+      pendingAutoPayload?.shsTerm ?? selectedShsTerm,
+      [],
+      selectedPreferences,
     );
   }
 
@@ -1976,6 +2188,11 @@ export default function ScheduleManagement() {
     setSelectedTemplate("");
     setSelectedPreassignmentTemplate(null);
     setTemplateSearch("");
+    setPendingTemplateConfig(null);
+    setYearRoomPreferenceEnabled({});
+    setYearRoomPreferences({});
+    setSelectedRoomPreferenceYear("");
+    setPendingAutoPayload(null);
     setCurriculumAdd([]);
     setCurriculumYearSelections({});
     setCurriculaSearch("");
@@ -2053,7 +2270,13 @@ export default function ScheduleManagement() {
               setIsCopyFlow(false);
               setCopyFullySelectedCategories([]);
               setCopyEntriesToCarry([]);
+              setPendingAutoPayload(null);
+              setPendingTemplateConfig(null);
+              setYearRoomPreferenceEnabled({});
+              setYearRoomPreferences({});
+              setSelectedRoomPreferenceYear("");
               setAddStep("selection");
+              setAutoStep("setup");
               setOpenAddModal(true);
             }}
           >
@@ -2338,6 +2561,8 @@ export default function ScheduleManagement() {
         <ModalHeader>
           {addStep === "selection"
             ? "Add New Schedule - Choose Mode"
+            : addStep === "room-preferences"
+              ? "Year / Room Preferences"
             : creationMode === "auto" && autoStep === "teachers"
               ? "Teacher Preferences"
               : creationMode === "auto"
@@ -2424,6 +2649,121 @@ export default function ScheduleManagement() {
                     </Label>
                   </div>
                 )}
+              </div>
+            </div>
+          ) : addStep === "room-preferences" ? (
+            <div className="space-y-4">
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                Choose lecture rooms for each enabled grade or year. These room
+                preferences are enforced unless a teacher has preferences
+                or the selected rooms are fully occupied.
+              </p>
+              <div className="grid gap-4 md:grid-cols-[minmax(210px,0.8fr)_minmax(0,1.8fr)]">
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                    Grade / Year
+                  </h3>
+                  {yearRoomPreferenceOptions.map((option) => (
+                    <div
+                      key={option.value}
+                      className={`flex items-center justify-between gap-2 rounded-lg border p-3 ${
+                        selectedRoomPreferenceYear === option.value
+                          ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20"
+                          : "border-gray-200 dark:border-gray-700"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={
+                          selectedRoomPreferenceYear === option.value
+                        }
+                        onClick={() =>
+                          setSelectedRoomPreferenceYear(option.value)
+                        }
+                        className="flex-1 text-left text-sm font-medium text-gray-900 dark:text-white"
+                      >
+                        {option.label}
+                      </button>
+                      <ToggleSwitch
+                        checked={!!yearRoomPreferenceEnabled[option.value]}
+                        label="Enable"
+                        onChange={(checked) =>
+                          setYearRoomPreferenceEnabled((current) => ({
+                            ...current,
+                            [option.value]: checked,
+                          }))
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="min-w-0 space-y-3">
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                    {yearRoomPreferenceOptions.find(
+                      (option) =>
+                        option.value === selectedRoomPreferenceYear,
+                    )?.label || "Rooms"} lecture rooms
+                  </h3>
+                  {isLoadingGenerationRooms ? (
+                    <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-600 dark:text-gray-300">
+                      <Spinner size="sm" />
+                      Loading lecture rooms...
+                    </div>
+                  ) : generationRoomsByFloor.length === 0 ? (
+                    <p className="rounded-lg border border-gray-200 p-4 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                      No lecture rooms are available.
+                    </p>
+                  ) : (
+                    <Accordion alwaysOpen className="border-0 divide-y-0">
+                      {generationRoomsByFloor.map(([floor, rooms]) => (
+                        <AccordionPanel key={floor}>
+                          <AccordionTitle>{floor}</AccordionTitle>
+                          <AccordionContent>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {rooms.map((room) => (
+                                <label
+                                  key={room.room_id}
+                                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-800 dark:border-gray-700 dark:text-gray-200"
+                                >
+                                  <Checkbox
+                                    checked={(
+                                      yearRoomPreferences[
+                                        selectedRoomPreferenceYear
+                                      ] || []
+                                    ).includes(room.room_id)}
+                                    onChange={(event) => {
+                                      const checked = event.target.checked;
+                                      setYearRoomPreferences((current) => {
+                                        const selectedRooms = new Set(
+                                          current[
+                                            selectedRoomPreferenceYear
+                                          ] || [],
+                                        );
+                                        if (checked) {
+                                          selectedRooms.add(room.room_id);
+                                        } else {
+                                          selectedRooms.delete(room.room_id);
+                                        }
+                                        return {
+                                          ...current,
+                                          [selectedRoomPreferenceYear]: [
+                                            ...selectedRooms,
+                                          ],
+                                        };
+                                      });
+                                    }}
+                                  />
+                                  <span>{room.room_name || "Unnamed room"}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </AccordionContent>
+                        </AccordionPanel>
+                      ))}
+                    </Accordion>
+                  )}
+                </div>
               </div>
             </div>
           ) : creationMode === "auto" && autoStep === "teachers" ? (
@@ -3063,6 +3403,29 @@ export default function ScheduleManagement() {
                 Cancel
               </Button>
             </>
+          ) : addStep === "room-preferences" ? (
+            <>
+              <Button
+                color="alternative"
+                onClick={() => setAddStep("form")}
+                disabled={isSubmittingAutoGeneration}
+              >
+                Back
+              </Button>
+              <Button
+                onClick={() => void handleYearRoomPreferenceSubmit()}
+                disabled={isSubmittingAutoGeneration}
+              >
+                Generate Schedule
+              </Button>
+              <Button
+                color="alternative"
+                onClick={handleCloseModals}
+                disabled={isSubmittingAutoGeneration}
+              >
+                Cancel
+              </Button>
+            </>
           ) : creationMode === "auto" && autoStep === "setup" ? (
             <>
               <Button
@@ -3102,7 +3465,7 @@ export default function ScheduleManagement() {
                 onClick={handleConfirmTeachers}
                 disabled={isTeacherListLoading || isSubmittingAutoGeneration}
               >
-                Generate Schedule
+                Next: Room Preferences
               </Button>
               <Button
                 color="alternative"
@@ -3150,7 +3513,7 @@ export default function ScheduleManagement() {
                 disabled={isTemplateFormInvalid || isSubmittingAutoGeneration}
                 onClick={handleTemplateScheduleSubmit}
               >
-                Save Schedule
+                Next
               </Button>
               <Button color="alternative" onClick={handleCloseModals}>
                 Cancel
@@ -3200,19 +3563,14 @@ export default function ScheduleManagement() {
             onClick={() => {
               setOpenAqWarningModal(false);
               if (pendingAutoPayload) {
+                setOpenAddModal(true);
                 if (creationMode === "auto") {
                   // Auto mode: proceed to teacher selection
                   setAutoStep("teachers");
                   loadTeachers();
                 } else {
-                  // Semi-Auto mode: proceed directly to generation
-                  void executeAutoGenerationSafely(
-                    pendingAutoPayload.scheduleName,
-                    pendingAutoPayload.curriculumIds,
-                    pendingAutoPayload.tertiaryTerm,
-                    undefined,
+                  openYearRoomPreferenceStep(
                     pendingAutoPayload.curriculumSelections,
-                    pendingAutoPayload.shsTerm,
                   );
                 }
               }

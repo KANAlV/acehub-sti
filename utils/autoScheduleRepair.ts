@@ -63,6 +63,42 @@ export interface UnplacedPlacementDiagnostic {
   availablePlacementCount: number;
 }
 
+export function getRoomOptionsForPreference<
+  Room extends { room_id: string; room_name: string | null },
+>(
+  rooms: Room[],
+  preferredRoomIds: ReadonlySet<string> | null | undefined,
+  allowCapacityFallback = false,
+): Room[] {
+  if (!preferredRoomIds?.size || allowCapacityFallback) return rooms;
+  return rooms.filter((room) => preferredRoomIds.has(room.room_id));
+}
+
+export function getRoomCapacityFallbackComponentKeys(
+  diagnostics: readonly UnplacedPlacementDiagnostic[],
+): Set<string> {
+  return new Set(
+    diagnostics
+      .filter(
+        (diagnostic) =>
+          diagnostic.componentType === "LECTURE" &&
+          diagnostic.compatibleRoomCount > 0 &&
+          diagnostic.allowedTimeSlotCount > 0 &&
+          diagnostic.roomConflictPlacementCount > 0 &&
+          diagnostic.availablePlacementCount === 0 &&
+          diagnostic.sectionConflictTimeSlotCount === 0 &&
+          diagnostic.teacherConflictTimeSlotCount === 0 &&
+          diagnostic.sameSubjectConflictTimeSlotCount === 0 &&
+          diagnostic.additionalConflictTimeSlotCount === 0 &&
+          diagnostic.additionalEntryConflictPlacementCount === 0,
+      )
+      .map(
+        (diagnostic) =>
+          `${diagnostic.sectionCode}|${diagnostic.subjectId}|${diagnostic.componentType}|${diagnostic.meetingIndex}`,
+      ),
+  );
+}
+
 export async function retryMissingEntriesWithoutTeachers<
   T extends GeneratedScheduleEntry,
 >(
@@ -1008,6 +1044,21 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
     0,
     ...requiredEntries.map(placementPriorityFor),
   );
+  const placementCountsByKey = new Map(
+    fallbackEntries.map((entry) => [
+      componentKey(entry),
+      getPlacements(entry, []).length,
+    ]),
+  );
+  const prioritizeConstrainedEntries = (candidateEntries: T[]): T[] =>
+    [...candidateEntries].sort((first, second) => {
+      const placementCountDifference =
+        (placementCountsByKey.get(componentKey(first)) ?? 0) -
+        (placementCountsByKey.get(componentKey(second)) ?? 0);
+      return (
+        placementCountDifference || comparePlacementPriority(first, second)
+      );
+    });
   const getMissingPriorityPenalty = (candidate: T[]): number =>
     getMissingEntries(candidate).reduce(
       (penalty, entry) =>
@@ -1015,13 +1066,13 @@ export function repairGeneratedSchedule<T extends GeneratedScheduleEntry>(
       0,
     );
   const orderings = [
-    prioritizeEntries(fallbackEntries),
-    prioritizeEntries(
+    prioritizeConstrainedEntries(fallbackEntries),
+    prioritizeConstrainedEntries(
       [...fallbackEntries].sort(
         (first, second) => durationFor(second) - durationFor(first),
       ),
     ),
-    prioritizeEntries([...fallbackEntries].reverse()),
+    prioritizeConstrainedEntries([...fallbackEntries].reverse()),
   ];
   let bestState: T[] = [];
   let bestMissingCount = Number.POSITIVE_INFINITY;

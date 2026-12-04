@@ -1,0 +1,208 @@
+{
+  "metadata": {
+    "test_only": true,
+    "database_importable": false,
+    "notice": "Synthetic qualification records for isolated tests only. Do not import or treat these as real faculty credentials or course completions. All person IDs intentionally use TEST- values."
+  },
+  "subject_aq_reference": [
+    {
+      "course_code": "ELEC1006",
+      "course_name": "Creative Composition 1",
+      "program_code": "ASSH",
+      "required_aqs": ["EDU in English", "ENG"]
+    },
+    {
+      "course_code": "GEDC1016",
+      "course_name": "Purposive Communication",
+      "program_code": "BSBA",
+      "required_aqs": ["EDU in English", "ENG"]
+    },
+    {
+      "course_code": "BUSS1027",
+      "course_name": "Special Topics in Operations Management",
+      "program_code": "BSBA",
+      "required_aqs": [
+        "ACT",
+        "TM (allowed for THM programs)",
+        "Industrial Engg",
+        "HM",
+        "BM",
+        "Industrial Engg (For BM programs) BM"
+      ]
+    },
+    {
+      "course_code": "HOSP1025",
+      "course_name": "Research in Hospitality",
+      "program_code": "BSHM",
+      "required_aqs": ["CM", "HM", "TM"]
+    },
+    {
+      "course_code": "TOUR1007",
+      "course_name": "Accommodation Operations and Management",
+      "program_code": "BSTM",
+      "required_aqs": ["CM", "HM"]
+    },
+    {
+      "course_code": "ELEC1117",
+      "course_name": "Research 1",
+      "program_code": "ICT-SCPT-CT",
+      "required_aqs": [
+        "Any degree in a field related to the corresponding strand (e.g ABM - BM; HUMSS - SOC; STEM - SCI etc.)"
+      ]
+    }
+  ],
+  "teacher_aq_additions": [
+    {
+      "aq_id": "TEST-AQ-001",
+      "pscs_id": "TEST-PSCS-001",
+      "aq": "EDU in English",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-002",
+      "pscs_id": "TEST-PSCS-001",
+      "aq": "ENG",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-003",
+      "pscs_id": "TEST-PSCS-002",
+      "aq": "EDU in English",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-004",
+      "pscs_id": "TEST-PSCS-002",
+      "aq": "ENG",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-005",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "ACT",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-006",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "TM (allowed for THM programs)",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-007",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "Industrial Engg",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-008",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "HM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-009",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "BM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-010",
+      "pscs_id": "TEST-PSCS-003",
+      "aq": "Industrial Engg (For BM programs) BM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-011",
+      "pscs_id": "TEST-PSCS-004",
+      "aq": "CM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-012",
+      "pscs_id": "TEST-PSCS-004",
+      "aq": "HM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-013",
+      "pscs_id": "TEST-PSCS-004",
+      "aq": "TM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-014",
+      "pscs_id": "TEST-PSCS-005",
+      "aq": "CM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-015",
+      "pscs_id": "TEST-PSCS-005",
+      "aq": "HM",
+      "approved": "Approved"
+    },
+    {
+      "aq_id": "TEST-AQ-016",
+      "pscs_id": "TEST-PSCS-006",
+      "aq": "Any degree in a field related to the corresponding strand (e.g ABM - BM; HUMSS - SOC; STEM - SCI etc.)",
+      "approved": "Approved"
+    }
+  ],
+  "fcce_additions": [
+    {
+      "fcce_id": "TEST-FCCE-001",
+      "pscs_id": "TEST-PSCS-001",
+      "course_name": "Creative Composition 1",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    },
+    {
+      "fcce_id": "TEST-FCCE-002",
+      "pscs_id": "TEST-PSCS-002",
+      "course_name": "Purposive Communication",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    },
+    {
+      "fcce_id": "TEST-FCCE-003",
+      "pscs_id": "TEST-PSCS-003",
+      "course_name": "Special Topics in Operations Management",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    },
+    {
+      "fcce_id": "TEST-FCCE-004",
+      "pscs_id": "TEST-PSCS-004",
+      "course_name": "Research in Hospitality",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    },
+    {
+      "fcce_id": "TEST-FCCE-005",
+      "pscs_id": "TEST-PSCS-005",
+      "course_name": "Accommodation Operations and Management",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    },
+    {
+      "fcce_id": "TEST-FCCE-006",
+      "pscs_id": "TEST-PSCS-006",
+      "course_name": "Research 1",
+      "academic_year_semester": "2425T1",
+      "status": "Passed",
+      "pass": true,
+      "archived": false
+    }
+  ]
+}
