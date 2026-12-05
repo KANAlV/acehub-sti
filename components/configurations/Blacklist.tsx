@@ -20,6 +20,8 @@ import {
   ToastToggle,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
   deleteUser,
   fetchBlacklist,
@@ -67,6 +69,7 @@ export default function BlacklistManagement() {
   const [openDeleteUserModal, setOpenDeleteUserModal] = useState(false);
   const [deleteID, setDeleteID] = useState("");
   const [deleteEmail, setDeleteEmail] = useState("");
+  const deletePendingUser = blacklist.find((user) => user.user_id === deleteID);
 
   // --- Pagination State --- //
   const maxRowUser = 10;
@@ -507,17 +510,29 @@ export default function BlacklistManagement() {
         popup
       >
         <ModalHeader />
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <HiTrash className="mx-auto mb-4 h-14 w-14 text-red-500 dark:text-red-400" />
-            <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-              Are you sure you want to delete {deleteEmail}?
+            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+              Permanently delete this user account? This also removes the blacklist entry.
             </h3>
-            <div className="flex justify-center gap-4">
-              <Button color="red" onClick={handleUserDelete}>
+            <DeleteConfirmationDetails
+              items={[
+                { label: "Username", value: deletePendingUser?.username },
+                { label: "Email", value: deletePendingUser?.email || deleteEmail },
+                { label: "User ID", value: deletePendingUser?.user_id || deleteID },
+              ]}
+            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <DeleteConfirmationButton
+                isOpen={openDeleteUserModal}
+                onConfirm={handleUserDelete}
+                className="w-full sm:w-auto"
+              >
                 Yes, I&#39;m sure
-              </Button>
+              </DeleteConfirmationButton>
               <Button
+                className="w-full sm:w-auto"
                 color="alternative"
                 onClick={() => (setDeleteID(""), setDeleteEmail(""), setOpenDeleteUserModal(false))}
               >

@@ -22,6 +22,8 @@ import {
   FileInput,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
   HiSearch,
@@ -843,25 +845,30 @@ export default function MatrixOfAcademicQualificationPage() {
                 popup
             >
               <ModalHeader />
-              <ModalBody>
+              <ModalBody className="max-h-[70vh] overflow-y-auto">
                 <div className="text-center">
                   <HiExclamation className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-                  <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
+                  <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
                     Are you sure you want to delete qualification{" "}
                     <strong className="text-gray-900 dark:text-white">
                       &#34;{selectedAq}&#34;
                     </strong>
                     ?
                   </h3>
-                  <div className="flex justify-center gap-4">
-                    <Button
-                        color="red"
+                  <DeleteConfirmationDetails
+                    items={[{ label: "Academic qualification", value: selectedAq }]}
+                  />
+                  <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+                    <DeleteConfirmationButton
+                        isOpen={openDeleteModal}
+                        onConfirm={handleDelete}
                         disabled={isSubmitting}
-                        onClick={handleDelete}
+                        className="w-full sm:w-auto"
                     >
                       {isSubmitting ? <Spinner size="sm" /> : "Yes, I'm sure"}
-                    </Button>
+                    </DeleteConfirmationButton>
                     <Button
+                        className="w-full sm:w-auto"
                         color="alternative"
                         onClick={() => setOpenDeleteModal(false)}
                     >
