@@ -3,6 +3,10 @@
 import {
   Button,
   Card,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
   Progress,
   Spinner,
   Table,
@@ -18,15 +22,25 @@ import {
 import TablePaginationFooter from "@/components/TablePaginationFooter";
 import { useEffect, useState } from "react";
 import { FaSortDown, FaSortUp } from "react-icons/fa6";
-import { HiArrowPath, HiCheck, HiMagnifyingGlass } from "react-icons/hi2";
+import {
+  HiArrowDownTray,
+  HiArrowPath,
+  HiCheck,
+  HiMagnifyingGlass,
+} from "react-icons/hi2";
 import { HiExclamation, HiX } from "react-icons/hi";
 import { fetchLogList, fetchLogsCount, SystemLog } from "@/app/actions/system";
+import { executeDatabaseFunction } from "@/app/actions/superadmin";
 
 export default function AuditLogs() {
   const [isLoading, setLoading] = useState(true);
 
   // --- Table Constants --- //
   const [logList, setLogList] = useState<SystemLog[]>([]);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isTruncateModalOpen, setIsTruncateModalOpen] = useState(false);
+  const [truncateCooldown, setTruncateCooldown] = useState(0);
+  const [isTruncating, setIsTruncating] = useState(false);
   const [logCount, setLogCount] = useState(0);
   const [sortBy, setSortBy] = useState("created_at");
   const [sortDir, setSortDir] = useState("DESC");
@@ -41,6 +55,16 @@ export default function AuditLogs() {
     }, 1500);
     return () => clearTimeout(handler);
   }, [searchQuery]);
+
+  useEffect(() => {
+    if (!isTruncateModalOpen || truncateCooldown === 0) return;
+
+    const timeout = window.setTimeout(() => {
+      setTruncateCooldown((seconds) => Math.max(0, seconds - 1));
+    }, 1000);
+
+    return () => window.clearTimeout(timeout);
+  }, [isTruncateModalOpen, truncateCooldown]);
 
   // --- Pagination Constants --- //
   const maxRows = 10;
@@ -85,6 +109,96 @@ export default function AuditLogs() {
   function handleSearch(e: React.ChangeEvent<HTMLInputElement>) {
     const query = e.target.value;
     setSearchQuery(query);
+  }
+
+  async function exportLogs() {
+    setIsExporting(true);
+
+    try {
+      const response = await fetchLogList(searchQuery, sortBy, sortDir, -1, 1);
+
+      if (!response.success || !response.data) {
+        setToastMessage(response.error ?? "Failed to export system logs.");
+        setToastType("error");
+        setShowToast(true);
+        return;
+      }
+
+      const exportedAt = new Date();
+      const rows = response.data.map((log) =>
+        [new Date(log.created_at).toLocaleString(), log.username, log.action]
+          .map((value) => String(value ?? "").replace(/[\t\r\n]/g, " "))
+          .join("\t"),
+      );
+      const content = [
+        "System Logs Export",
+        `Exported at: ${exportedAt.toLocaleString()}`,
+        `Records: ${response.data.length}`,
+        "",
+        "Timestamp\tUser\tAction",
+        ...rows,
+      ].join("\n");
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `system-logs-${exportedAt.toISOString().replace(/[:.]/g, "-")}.txt`;
+      link.click();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+
+      setToastMessage(`Exported ${response.data.length} log records.`);
+      setToastType("success");
+      setShowToast(true);
+    } catch (error) {
+      setToastMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to export system logs.",
+      );
+      setToastType("error");
+      setShowToast(true);
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
+  function openTruncateConfirmation() {
+    setTruncateCooldown(3);
+    setIsTruncateModalOpen(true);
+  }
+
+  async function truncateLogs() {
+    if (truncateCooldown > 0 || isTruncating) return;
+
+    setIsTruncating(true);
+
+    try {
+      const response = await executeDatabaseFunction("logs");
+
+      if (!response.success) {
+        setToastMessage(response.error ?? "Failed to truncate system logs.");
+        setToastType("error");
+        setShowToast(true);
+        return;
+      }
+
+      setIsTruncateModalOpen(false);
+      setCurrentPage(1);
+      setToastMessage("System logs were truncated successfully.");
+      setToastType("success");
+      setShowToast(true);
+      await getLogs(searchQuery, sortBy, sortDir, maxRows, 1);
+    } catch (error) {
+      setToastMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to truncate system logs.",
+      );
+      setToastType("error");
+      setShowToast(true);
+    } finally {
+      setIsTruncating(false);
+    }
   }
 
   /** --- Data Fetching --- **/
@@ -208,6 +322,23 @@ export default function AuditLogs() {
               Refresh
             </Button>
           </div>
+          <div className="flex gap-2">
+            <Button
+              color="red"
+              disabled={isTruncating}
+              onClick={openTruncateConfirmation}
+            >
+              Truncate Logs
+            </Button>
+            <Button
+              color="light"
+              disabled={isExporting || isTruncating}
+              onClick={exportLogs}
+            >
+              <HiArrowDownTray className="mr-2 h-4 w-4" />
+              {isExporting ? "Exporting..." : "Export Logs"}
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -304,6 +435,49 @@ export default function AuditLogs() {
         onPageChange={onPageChange}
         isLoading={isLoading}
       />
+
+      <Modal
+        show={isTruncateModalOpen}
+        onClose={() => {
+          if (isTruncating) return;
+          setIsTruncateModalOpen(false);
+          setTruncateCooldown(0);
+        }}
+        size="md"
+      >
+        <ModalHeader>Confirm log truncation</ModalHeader>
+        <ModalBody>
+          <div className="space-y-3 dark:text-white">
+            <p>
+              Are you sure you want to permanently delete all system log
+              records? This action cannot be undone.
+            </p>
+          </div>
+        </ModalBody>
+        <ModalFooter className="justify-end">
+          <Button
+            color="red"
+            disabled={truncateCooldown > 0 || isTruncating}
+            onClick={truncateLogs}
+          >
+            {isTruncating
+              ? "Truncating..."
+              : truncateCooldown > 0
+                ? `Confirm in ${truncateCooldown}s`
+                : "Confirm"}
+          </Button>
+          <Button
+            color="alternative"
+            disabled={isTruncating}
+            onClick={() => {
+              setIsTruncateModalOpen(false);
+              setTruncateCooldown(0);
+            }}
+          >
+            Cancel
+          </Button>
+        </ModalFooter>
+      </Modal>
     </>
   );
 }
