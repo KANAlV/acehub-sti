@@ -249,9 +249,6 @@ export default function AuditLogs() {
                     ))}
                 </div>
               </TableHeadCell>
-              <TableHeadCell>
-                <div className="flex cursor-pointer items-center">Details</div>
-              </TableHeadCell>
             </TableRow>
           </TableHead>
           <TableBody className="divide-y">
@@ -270,15 +267,12 @@ export default function AuditLogs() {
                   <TableCell className="font-semibold whitespace-nowrap text-gray-800 dark:text-gray-200">
                     {item.action}
                   </TableCell>
-                  <TableCell className="text-gray-700 dark:text-gray-300">
-                    {item.details}
-                  </TableCell>
                 </TableRow>
               ))
             ) : isLoading ? (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={3}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   <div className="flex items-center justify-center">
@@ -290,7 +284,7 @@ export default function AuditLogs() {
             ) : (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={3}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   No log records found.
