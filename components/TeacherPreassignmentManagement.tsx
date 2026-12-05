@@ -32,6 +32,8 @@ import {
   useThemeMode,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
   HiSearch,
   HiX,
@@ -3536,23 +3538,40 @@ export default function TeacherPreassignmentManagement({
             </span>
           </div>
         </ModalHeader>
-        <ModalBody>
-          <p className="text-sm text-gray-600 dark:text-gray-300">
-            Are you sure you want to delete template{" "}
-            <b>{preassignmentName || "this template"}</b>? This action cannot be
-            undone and will redirect you to the teachers page.
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
+          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+            Permanently delete this pre-assignment template? This action cannot be undone and will redirect you to the teachers page.
           </p>
+          <DeleteConfirmationDetails
+            items={[
+              { label: "Template", value: preassignmentName },
+              { label: "Tertiary term", value: initialTemplateConfig.tertiary_term },
+              { label: "SHS term", value: initialTemplateConfig.shs_term },
+              {
+                label: "Curricula and year levels",
+                value:
+                  initialTemplateConfig.curricula
+                    .map(
+                      ({ curriculum_version, selected_year_levels }) =>
+                        `${curriculum_version}: ${selected_year_levels.join(", ") || "No years selected"}`,
+                    )
+                    .join("; ") || "No curricula configured",
+              },
+            ]}
+          />
         </ModalBody>
-        <ModalFooter className="flex justify-end gap-2">
-          <Button
-            color="red"
-            onClick={executeDeleteTemplate}
+        <ModalFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DeleteConfirmationButton
+            isOpen={openTemplateDeleteModal}
+            onConfirm={executeDeleteTemplate}
             disabled={isDeletingTemplate}
+            className="w-full sm:w-auto"
           >
             {isDeletingTemplate ? <Spinner size="sm" className="mr-2" /> : null}
             Confirm Deletion
-          </Button>
+          </DeleteConfirmationButton>
           <Button
+            className="w-full sm:w-auto"
             color="gray"
             onClick={() => setOpenTemplateDeleteModal(false)}
             disabled={isDeletingTemplate}
@@ -4239,7 +4258,7 @@ export default function TeacherPreassignmentManagement({
           </div>
         </ModalHeader>
         <ModalBody>
-          <p className="text-sm text-gray-600 dark:text-gray-300">
+          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
             This subject has <b>no Academic Qualifications (AQs) assigned</b> to
             it in the system. Are you sure you want to assign{" "}
             <b>{selectedSubjectToAssign?.course_name}</b> to{" "}
@@ -4284,25 +4303,43 @@ export default function TeacherPreassignmentManagement({
             </span>
           </div>
         </ModalHeader>
-        <ModalBody>
-          <p className="text-sm text-gray-600 dark:text-gray-300">
-            Are you sure you want to remove{" "}
-            <b>
-              {subjectToDelete?.subject_name || subjectToDelete?.subject_id}
-            </b>{" "}
-            from <b>{selectedTeacherName}</b>?
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
+          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+            Remove this subject from the selected teacher&apos;s pre-assignment?
           </p>
+          <DeleteConfirmationDetails
+            items={[
+              {
+                label: "Subject",
+                value: subjectToDelete?.subject_name || subjectToDelete?.subject_id,
+              },
+              { label: "Subject ID", value: subjectToDelete?.subject_id },
+              { label: "Teacher", value: selectedTeacherName },
+              { label: "Teacher ID", value: selectedTeacherID },
+              { label: "Pre-assignment", value: preassignmentName },
+              { label: "Department", value: subjectToDelete?.department },
+              { label: "Year / term", value: subjectToDelete?.year_term },
+              { label: "Lecture units", value: subjectToDelete?.lecture_units },
+              { label: "Lab units", value: subjectToDelete?.lab_units },
+              {
+                label: "Lecture / lab merged",
+                value: subjectToDelete?.merge_lec_lab ? "Yes" : "No",
+              },
+            ]}
+          />
         </ModalBody>
-        <ModalFooter className="flex justify-end gap-2">
-          <Button
-            color="red"
-            onClick={executeDeletePreassignment}
+        <ModalFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DeleteConfirmationButton
+            isOpen={openDeleteModal}
+            onConfirm={executeDeletePreassignment}
             disabled={isSubmittingDelete}
+            className="w-full sm:w-auto"
           >
             {isSubmittingDelete ? <Spinner size="sm" className="mr-2" /> : null}
             Confirm Removal
-          </Button>
+          </DeleteConfirmationButton>
           <Button
+            className="w-full sm:w-auto"
             color="gray"
             onClick={() => setOpenDeleteModal(false)}
             disabled={isSubmittingDelete}

@@ -53,6 +53,8 @@ import {
   reservationDateMatches,
 } from "@/utils/reservationDates";
 import { filterCourseNameWithoutTrim } from "@/utils/validation";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAY_NAMES = [
@@ -1023,9 +1025,7 @@ export default function BookingPage() {
     string | null
   >(null);
   const [reservationPendingDeletion, setReservationPendingDeletion] =
-    useState<Pick<ReservationRecord, "reservation_id" | "description"> | null>(
-      null,
-    );
+    useState<ReservationRecord | null>(null);
   const [reservationDescription, setReservationDescription] = useState("");
   const [reservationAssignmentMode, setReservationAssignmentMode] =
     useState<ReservationAssignmentMode>("manual");
@@ -2322,7 +2322,7 @@ export default function BookingPage() {
                               onClick={() => {
                                 setReservationError(null);
                                 setReservationPendingDeletion({
-                                  reservation_id: reservation.reservation_id,
+                                  ...reservation,
                                   description: reservationDisplayName,
                                 });
                               }}
@@ -2844,7 +2844,7 @@ export default function BookingPage() {
                 </h2>
                 <p
                   id="delete-reservation-description"
-                  className="mt-2 text-sm leading-6 text-gray-600 dark:text-gray-300"
+                  className="mt-2 break-words text-sm leading-6 text-gray-700 dark:text-gray-300 [overflow-wrap:anywhere]"
                 >
                   Are you sure you want to delete “
                   {reservationPendingDeletion.description}”? This action cannot
@@ -2852,6 +2852,26 @@ export default function BookingPage() {
                 </p>
               </div>
             </div>
+            <DeleteConfirmationDetails
+              items={[
+                { label: "Reservation", value: reservationPendingDeletion.description },
+                { label: "Type", value: reservationPendingDeletion.type },
+                {
+                  label: "Date / day",
+                  value: reservationPendingDeletion.day,
+                },
+                {
+                  label: "Time",
+                  value:
+                    reservationPendingDeletion.start_time !== null &&
+                    reservationPendingDeletion.end_time !== null
+                      ? `${formatTime(reservationPendingDeletion.start_time)} – ${formatTime(reservationPendingDeletion.end_time)}`
+                      : "Not assigned",
+                },
+                { label: "Room ID", value: reservationPendingDeletion.room_id || "Not assigned" },
+                { label: "Reservation ID", value: reservationPendingDeletion.reservation_id },
+              ]}
+            />
             {reservationError && (
               <p
                 role="alert"
@@ -2860,7 +2880,7 @@ export default function BookingPage() {
                 {reservationError}
               </p>
             )}
-            <div className="mt-6 flex justify-end gap-3">
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
               <button
                 type="button"
                 autoFocus
@@ -2869,25 +2889,26 @@ export default function BookingPage() {
                   setReservationError(null);
                 }}
                 disabled={deletingReservationId !== null}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                className="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={() =>
+              <DeleteConfirmationButton
+                nativeButton
+                isOpen={reservationPendingDeletion !== null}
+                onConfirm={() =>
                   void handleDeleteReservation(
                     reservationPendingDeletion.reservation_id,
                   )
                 }
                 disabled={deletingReservationId !== null}
-                className="inline-flex items-center gap-2 rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-500"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:bg-rose-600 dark:hover:bg-rose-500"
               >
                 <HiTrash className="h-4 w-4" aria-hidden="true" />
                 {deletingReservationId !== null
                   ? "Deleting…"
                   : "Delete reservation"}
-              </button>
+              </DeleteConfirmationButton>
             </div>
           </section>
         </div>

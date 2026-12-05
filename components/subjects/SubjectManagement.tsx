@@ -33,6 +33,8 @@ import {
   FileInput,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
   HiSearch,
@@ -2321,20 +2323,33 @@ export default function SubjectsManagement() {
       {/* --- MODAL: CONFIRM DELETE --- */}
       <Modal show={openDeleteModal} onClose={handleCloseModals} size="md">
         <ModalHeader>Confirm Delete</ModalHeader>
-        <ModalBody>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            Are you sure you want to delete{" "}
-            <strong className="text-gray-900 dark:text-white">
-              {selectedSubject?.course_code} - {selectedSubject?.course_name}
-            </strong>
-            ? This action cannot be undone.
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
+          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+            Permanently delete this subject? This action cannot be undone.
           </p>
+          <DeleteConfirmationDetails
+            items={[
+              { label: "Course code", value: selectedSubject?.course_code },
+              { label: "Course name", value: selectedSubject?.course_name },
+              { label: "Curriculum", value: selectedSubject?.curriculum },
+              { label: "Program", value: selectedSubject?.program_code },
+              { label: "Year / term", value: selectedSubject?.year_term },
+              { label: "Lecture units", value: selectedSubject?.lecture_units },
+              { label: "Lab units", value: selectedSubject?.lab_units },
+              { label: "Lab type", value: selectedSubject?.lab_type_name || selectedSubject?.lab_type },
+              { label: "Subject ID", value: selectedSubject?.subject_id },
+            ]}
+          />
         </ModalBody>
-        <ModalFooter className="flex justify-end gap-2">
-          <Button color="red" onClick={handleDeleteSubject}>
+        <ModalFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DeleteConfirmationButton
+            isOpen={openDeleteModal}
+            onConfirm={handleDeleteSubject}
+            className="w-full sm:w-auto"
+          >
             Confirm Delete
-          </Button>
-          <Button color="alternative" onClick={handleCloseModals}>
+          </DeleteConfirmationButton>
+          <Button className="w-full sm:w-auto" color="alternative" onClick={handleCloseModals}>
             Cancel
           </Button>
         </ModalFooter>

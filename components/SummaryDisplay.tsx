@@ -43,6 +43,8 @@ import {
   TeacherMetricRecord,
   updateActiveSchedule,
 } from "@/app/actions/system";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import { HiOutlineExclamationCircle } from "react-icons/hi2";
 
 interface TeacherCardData {
@@ -983,21 +985,36 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
         popup
       >
         <ModalHeader />
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <HiOutlineExclamationCircle className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-            <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-              Are you sure you want to delete this schedule?
+            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+              Permanently delete this schedule? If it is active, it will also be unassigned.
             </h3>
-            <div className="flex justify-center gap-4">
-              <Button
+            <DeleteConfirmationDetails
+              items={[
+                { label: "Schedule", value: scheduleName },
+                { label: "Schedule ID", value: scheduleID },
+                {
+                  label: "Active status",
+                  value: isDisplayed === null ? "Unavailable" : isDisplayed ? "Active" : "Inactive",
+                },
+                { label: "Schedule entries", value: totalEntries },
+                { label: "Subjects", value: subjectsCount },
+                { label: "Sections", value: sectionsCount },
+              ]}
+            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <DeleteConfirmationButton
+                isOpen={openModal}
+                onConfirm={() => deleteSchedule()}
                 disabled={isLoading}
-                color="red"
-                onClick={() => deleteSchedule()}
+                className="w-full sm:w-auto"
               >
                 Yes, I&#39;m sure
-              </Button>
+              </DeleteConfirmationButton>
               <Button
+                className="w-full sm:w-auto"
                 disabled={isLoading}
                 color="alternative"
                 onClick={() => setOpenModal(false)}

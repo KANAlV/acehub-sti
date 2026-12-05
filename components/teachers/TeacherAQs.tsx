@@ -25,6 +25,8 @@ import {
   Progress,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -2122,21 +2124,27 @@ export default function TeacherAQs() {
         popup
       >
         <ModalHeader />
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <HiExclamation className="mx-auto mb-4 h-12 w-12 text-red-500 dark:text-red-400" />
-            <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-              Are you sure you want to remove{" "}
-              <span className="font-semibold text-gray-800 dark:text-white">
-                {aqToDelete?.aq}
-              </span>{" "}
-              for this teacher?
+            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+              Remove this academic qualification from the teacher?
             </h3>
-            <div className="flex justify-center gap-4">
-              <Button
-                color="red"
-                className="cursor-pointer"
-                onClick={handleDeleteAQConfirmed}
+            <DeleteConfirmationDetails
+              items={[
+                { label: "Academic qualification", value: aqToDelete?.aq },
+                { label: "Approval status", value: aqToDelete?.approved },
+                { label: "Teacher", value: selectedTeacher?.full_name },
+                { label: "Teacher code", value: selectedTeacher?.teacher_code },
+                { label: "PSCS ID", value: aqToDelete?.pscs_id },
+                { label: "Department", value: selectedTeacher?.department },
+              ]}
+            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <DeleteConfirmationButton
+                isOpen={isDeleteModalOpen}
+                onConfirm={handleDeleteAQConfirmed}
+                className="w-full cursor-pointer sm:w-auto"
                 disabled={isDeletingAQ}
               >
                 {isDeletingAQ ? (
@@ -2147,10 +2155,10 @@ export default function TeacherAQs() {
                 ) : (
                   "Yes, I'm sure"
                 )}
-              </Button>
+              </DeleteConfirmationButton>
               <Button
                 color="gray"
-                className="cursor-pointer"
+                className="w-full cursor-pointer sm:w-auto"
                 onClick={() => {
                   setIsDeleteModalOpen(false);
                   setAqToDelete(null);

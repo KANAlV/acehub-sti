@@ -22,6 +22,8 @@ import {
   ToastToggle,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
   createBreakPeriod,
   deleteBreakPeriod,
@@ -71,6 +73,9 @@ export default function BreakPeriods() {
 
   // --- Break Period Form states --- //
   const [rowID, setRowID] = useState("");
+  const breakPendingDeletion = breakPeriods.find(
+    (item) => item.break_id === rowID,
+  );
   const [descriptionError, setDescriptionError] = useState("");
   const [timeError, setTimeError] = useState("");
   // Add
@@ -971,17 +976,43 @@ export default function BreakPeriods() {
         popup
       >
         <ModalHeader />
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <HiOutlineExclamationCircle className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-            <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-              Are you sure you want to delete this Break Period?
+            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+              Permanently delete this break period?
             </h3>
-            <div className="flex justify-center gap-4">
-              <Button color="red" onClick={() => handleBreakDelete()}>
+            <DeleteConfirmationDetails
+              items={[
+                {
+                  label: "Description",
+                  value: breakPendingDeletion?.break_description,
+                },
+                {
+                  label: "Day",
+                  value: breakPendingDeletion
+                    ? translateDay(breakPendingDeletion.day_of_week)
+                    : undefined,
+                },
+                {
+                  label: "Time",
+                  value: breakPendingDeletion
+                    ? `${translateTime(breakPendingDeletion.start_time)} – ${translateTime(breakPendingDeletion.end_time)}`
+                    : undefined,
+                },
+                { label: "Break ID", value: breakPendingDeletion?.break_id },
+              ]}
+            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <DeleteConfirmationButton
+                isOpen={openDeleteBreakModal}
+                onConfirm={() => handleBreakDelete()}
+                className="w-full sm:w-auto"
+              >
                 <p>Yes, I am sure</p>
-              </Button>
+              </DeleteConfirmationButton>
               <Button
+                className="w-full sm:w-auto"
                 color="alternative"
                 onClick={() => setOpenDeleteBreakModal(false)}
               >

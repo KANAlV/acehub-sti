@@ -24,6 +24,8 @@ import {
     ToastToggle,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
     createRoom,
@@ -112,6 +114,7 @@ export default function RoomsManagement() {
 
     // --- Form & Validation States --- //
     const [rowID, setRowID] = useState("");
+    const roomPendingDeletion = rooms.find((room) => room.room_id === rowID);
     const [roomNameError, setRoomNameError] = useState("");
     const [roomTypeError, setRoomTypeError] = useState("");
     const [editRoomNameError, setEditRoomNameError] = useState("");
@@ -1281,20 +1284,32 @@ export default function RoomsManagement() {
             {/* Modal: Delete Confirmation */}
             <Modal show={openDeleteModal} onClose={handleCloseModals} size="md" popup>
                 <ModalHeader />
-                <ModalBody>
+                <ModalBody className="max-h-[70vh] overflow-y-auto">
                     <div className="text-center">
                         <HiExclamation className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-                        <h3 className="mb-2 text-lg font-normal text-gray-500 dark:text-gray-400">
-                            Are you sure you want to delete this room permanently?
+                        <h3 className="mx-auto mb-2 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+                            Permanently delete this room?
                         </h3>
-                        <p className="mb-5 text-sm text-gray-400 dark:text-gray-500">
+                        <DeleteConfirmationDetails
+                            items={[
+                                { label: "Room", value: roomPendingDeletion?.room_name },
+                                { label: "Room type", value: roomPendingDeletion?.room_type_name || roomPendingDeletion?.room_type },
+                                { label: "Floor", value: roomPendingDeletion?.floor_level == null ? undefined : `Floor ${roomPendingDeletion.floor_level}` },
+                                { label: "Room ID", value: roomPendingDeletion?.room_id || rowID },
+                            ]}
+                        />
+                        <p className="mx-auto mb-5 max-w-prose break-words text-xs leading-5 text-gray-600 dark:text-gray-300 sm:text-sm [overflow-wrap:anywhere]">
                             Deleting this room will cause all schedules assigned to it to become unassigned without rooms.
                         </p>
-                        <div className="flex justify-center gap-4">
-                            <Button color="red" onClick={handleRoomDelete}>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+                            <DeleteConfirmationButton
+                                isOpen={openDeleteModal}
+                                onConfirm={handleRoomDelete}
+                                className="w-full sm:w-auto"
+                            >
                                 Yes, I&#39;m sure
-                            </Button>
-                            <Button color="alternative" onClick={handleCloseModals}>
+                            </DeleteConfirmationButton>
+                            <Button className="w-full sm:w-auto" color="alternative" onClick={handleCloseModals}>
                                 No, cancel
                             </Button>
                         </div>
