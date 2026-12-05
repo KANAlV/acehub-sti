@@ -24,20 +24,17 @@ import {
 } from "@/utils/autoSchedulePreferences";
 import {
   formatGeneratedScheduleValidationError,
+  hasBlockingGeneratedScheduleIssues,
   splitScheduleMeetingUnits,
   validateGeneratedSchedule,
 } from "@/utils/autoScheduleValidation";
 import { buildTemplateTeacherBySubject } from "@/utils/preassignmentTemplate";
 import {
   getFatigueRiskEntries,
-  getRoomCapacityFallbackComponentKeys,
   getRoomOptionsForPreference,
   hasFatigueRiskForEntry,
   hasSameSubjectConflict,
-  retryMissingEntriesWithoutTeachers,
-  trySwapSectionScheduleDays,
   type RepairScheduleOptions,
-  type RepairScheduleResult,
 } from "@/utils/autoScheduleRepair";
 import { repairGeneratedScheduleInWorker } from "@/utils/autoScheduleRepairInWorker";
 import {
@@ -65,6 +62,8 @@ import {
   rankTeachersByScheduleConflicts,
   type TeacherOfferingForMatching,
 } from "@/utils/autoScheduleTeacherAssignments";
+import { solveScheduleWithCpSat } from "@/app/actions/cpSatSolver";
+import { buildCpSatSchedulingEntries } from "@/utils/cpSatSchedule";
 
 /** --- INTERFACES --- **/
 
@@ -2453,18 +2452,16 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       });
     }
 
-    // 4. Now call the original generateRoomAndClassSchedules but with teacher-aware time constraints
-    // We'll use the original function and then filter/adjust based on teacher constraints
-    console.info("[AutoScheduleGeneration] Full-auto greedy seed returned", {
-      success: baseResult.success,
-      entryCount: baseResult.scheduleEntries.length,
-      error: baseResult.error || null,
-      matchedOfferingCount: subjectTeacherMap.size,
-    });
-
-    if (!baseResult.scheduleEntries.length) {
-      return baseResult;
-    }
+    // Keep the greedy result only as a hint for teacher matching; CP-SAT places the final schedule.
+    console.info(
+      "[AutoScheduleGeneration] Full-auto teacher-matching seed returned",
+      {
+        success: baseResult.success,
+        entryCount: baseResult.scheduleEntries.length,
+        error: baseResult.error || null,
+        matchedOfferingCount: subjectTeacherMap.size,
+      },
+    );
 
     // 5. Re-schedule entries that violate teacher employment type constraints
     // Build teacher info map
@@ -2754,18 +2751,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       const hasInitialIssues = Object.values(initialValidation).some(
         (issues) => issues.length > 0,
       );
-      const hasInitialFatigueRisk =
-        getFatigueRiskEntries(preferredRoomEntries).length > 0;
-      const hasAssignedTeachers = preferredRoomEntries.some(
-        (entry) => !!entry.teacherId,
-      );
-      const initialScheduleIsValid =
-        !hasInitialIssues &&
-        needsReschedule.size === 0 &&
-        !hasInitialFatigueRisk;
-
       logScheduleComponentDiagnostics(
-        "Full-auto teacher-aware schedule before repair",
+        "Full-auto teacher-matching seed before CP-SAT placement",
         sectionAssignments,
         preferredRoomEntries,
         {
@@ -2794,40 +2781,13 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         );
       }
 
-      if (
-        !hasInitialIssues &&
-        needsReschedule.size === 0 &&
-        !hasInitialFatigueRisk &&
-        !hasAssignedTeachers &&
-        !preferredRoomEntries.some((entry) => {
-          const teacher = entry.teacherId
-            ? teacherInfoMap.get(entry.teacherId)
-            : undefined;
-          return (
-            (teacher?.preferences?.preferred_rooms?.length ?? 0) > 0 ||
-            (teacher?.preferences?.preferred_times?.length ?? 0) > 0
-          );
-        })
-      ) {
-        return {
-          success: true,
-          scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
-        };
-      }
-
       const roomsResult = await getRoomsForGeneration();
       if (!roomsResult.success || !roomsResult.data) {
-        if (initialScheduleIsValid) {
-          return {
-            success: true,
-            scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
-          };
-        }
         return {
           success: false,
-          scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
+          scheduleEntries: [],
           error:
-            roomsResult.error || "Failed to fetch rooms for schedule repair.",
+            roomsResult.error || "Failed to fetch rooms for CP-SAT scheduling.",
         };
       }
 
@@ -2963,6 +2923,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       const createRepairOptions = (
         ignoreConfiguredBreaks: boolean,
         ignoreFatigue: boolean,
+        ignoreRoomPreferences = false,
       ): RepairScheduleOptions<ScheduleEntry> => ({
         days,
         dayStartMinutes: 7 * 60,
@@ -3025,7 +2986,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ? teacherInfoMap.get(entry.teacherId)
             : undefined;
           const preferredRooms = teacher?.preferences?.preferred_rooms || [];
-          const teacherHasSetPreference = Boolean(teacher) &&
+          const teacherHasSetPreference =
+            Boolean(teacher) &&
             [
               teacher?.preferences?.preferred_rooms,
               teacher?.preferences?.preferred_times,
@@ -3035,10 +2997,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               (preferences) =>
                 Array.isArray(preferences) && preferences.length > 0,
             );
-          const teacherPreferredRoomOptions = filterRoomsByTeacherPreference(
-            compatibleRooms,
-            preferredRooms,
-          );
+          const teacherPreferredRoomOptions = ignoreRoomPreferences
+            ? compatibleRooms
+            : filterRoomsByTeacherPreference(compatibleRooms, preferredRooms);
           const yearPreferredRoomIds =
             entry.componentType === "LECTURE" && !teacherHasSetPreference
               ? getYearRoomPreferenceIds(
@@ -3046,13 +3007,15 @@ export async function generateRoomAndClassSchedulesWithTeachers(
                   subject?.year_term,
                 )
               : undefined;
-          const preferredRoomOptions = getRoomOptionsForPreference(
-            teacherPreferredRoomOptions,
-            yearPreferredRoomIds,
-            yearRoomCapacityFallbackKeys.has(
-              getRepairRoomPreferenceKey(entry),
-            ),
-          );
+          const preferredRoomOptions = ignoreRoomPreferences
+            ? teacherPreferredRoomOptions
+            : getRoomOptionsForPreference(
+                teacherPreferredRoomOptions,
+                yearPreferredRoomIds,
+                yearRoomCapacityFallbackKeys.has(
+                  getRepairRoomPreferenceKey(entry),
+                ),
+              );
           return preferredRoomOptions.map((room) => ({
             roomId: room.room_id,
             roomName: room.room_name || "Unassigned Room",
@@ -3110,245 +3073,191 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ),
       });
 
-      const repairStages = [
-        {
-          description:
-            "while preferring break-free times and preserving fatigue limits",
-          ignoreConfiguredBreaks: false,
-          ignoreFatigue: false,
-        },
-      ];
-      let lastRepair: RepairScheduleResult<ScheduleEntry> | null = null;
-      let lastValidation = initialValidation;
       const yearRoomCapacityFallbackKeys = new Set<string>();
-      const repairWorkerPreferenceRules = {
-        teachers: [...teacherInfoMap.values()].map((teacher) => ({
-          teacherId: teacher.teacher_id,
-          employmentCategory: getEmploymentCategory(teacher),
-          preferredRooms: teacher.preferences?.preferred_rooms ?? [],
-          preferredTimes: teacher.preferences?.preferred_times ?? [],
-        })),
-        ojtLabSubjectIds: [...subjectsById.values()]
-          .filter((subject) => isOjtLabType(subject.lab_type, ojtRoomTypeIds))
-          .map((subject) => subject.subject_id),
-      };
-
-      for (const stage of repairStages) {
-        let repair = await repairGeneratedScheduleInWorker(
-          preferredRoomEntries,
-          requiredEntries,
-          createRepairOptions(
-            stage.ignoreConfiguredBreaks,
-            stage.ignoreFatigue,
-          ),
-          {
-            additionalConflictMode: "none",
-            preferenceRules: repairWorkerPreferenceRules,
-          },
-        );
-        const capacityFallbackKeys = getRoomCapacityFallbackComponentKeys(
-          repair.unplacedDiagnostics,
-        );
-        const newlyFallbackEligibleKeys = [...capacityFallbackKeys].filter(
-          (key) => !yearRoomCapacityFallbackKeys.has(key),
-        );
-        if (newlyFallbackEligibleKeys.length > 0) {
-          newlyFallbackEligibleKeys.forEach((key) =>
-            yearRoomCapacityFallbackKeys.add(key),
-          );
-          const capacityFallbackRepair = await repairGeneratedScheduleInWorker(
-            repair.entries,
-            requiredEntries,
-            createRepairOptions(
-              stage.ignoreConfiguredBreaks,
-              stage.ignoreFatigue,
-            ),
-            {
-              additionalConflictMode: "none",
-              preferenceRules: repairWorkerPreferenceRules,
-            },
-          );
-          if (
-            capacityFallbackRepair.complete ||
-            capacityFallbackRepair.unplacedDiagnostics.length <
-              repair.unplacedDiagnostics.length
-          ) {
-            repair = capacityFallbackRepair;
-          }
-        }
-        const validation = validateGeneratedSchedule(
-          repair.entries,
-          sectionAssignments,
-          { requireTeachers: false },
-        );
-        const hasValidationIssues = Object.values(validation).some(
-          (issues) => issues.length > 0,
-        );
-        lastRepair = repair;
-        lastValidation = validation;
-
-        logScheduleComponentDiagnostics(
-          `Full-auto repair result ${stage.description}`,
-          sectionAssignments,
-          repair.entries,
-          {
-            complete: repair.complete,
-            movedEntries: repair.movedEntries,
-            entriesBeforeRepair: preferredRoomEntries.length,
-            entriesAfterRepair: repair.entries.length,
-            validationIssues: Object.fromEntries(
-              Object.entries(validation).map(([category, issues]) => [
-                category,
-                issues.length,
-              ]),
-            ),
-          },
-        );
-        if (hasValidationIssues) {
-          console.table(
-            Object.entries(validation).map(([category, issues]) => ({
-              category,
-              count: issues.length,
-              examples: issues.slice(0, 5).join(" | "),
-            })),
-          );
-        }
-
-        if (repair.complete && !hasValidationIssues) {
-          console.info(
-            `Schedule repair succeeded ${stage.description}; moved ${repair.movedEntries} entries.`,
-          );
-          return {
-            success: true,
-            scheduleEntries: withSharedCrossTrackEntries(repair.entries),
-          };
-        }
-      }
-
-      const swappedEntries = trySwapSectionScheduleDays(
-        lastRepair?.entries || preferredRoomEntries,
+      const cpSatPlacementOptions = createRepairOptions(false, false, true);
+      const cpSatEntries = buildCpSatSchedulingEntries(requiredEntries, {
         days,
-        isRepairTimeAllowed,
-        (candidate) => {
-          const validation = validateGeneratedSchedule(
-            candidate,
-            sectionAssignments,
-            { requireTeachers: false },
-          );
+        dayStartMinutes: 7 * 60,
+        dayEndMinutes: 22 * 60,
+        seedEntries: preferredRoomEntries,
+        isTimeAllowed: cpSatPlacementOptions.isTimeAllowed,
+        isBreakTime: cpSatPlacementOptions.isBreakTime,
+        getRooms: cpSatPlacementOptions.getRooms,
+        getPreferencePenalty: (entry) => {
+          const teacher = entry.teacherId
+            ? teacherInfoMap.get(entry.teacherId)
+            : undefined;
+          const teacherHasSetPreference =
+            Boolean(teacher) &&
+            [
+              teacher?.preferences?.preferred_rooms,
+              teacher?.preferences?.preferred_times,
+              teacher?.preferences?.preferred_year,
+              teacher?.preferences?.preferred_subjects,
+            ].some(
+              (preferences) =>
+                Array.isArray(preferences) && preferences.length > 0,
+            );
+          const subject = subjectsById.get(entry.subjectId);
+          const yearPreferredRoomIds =
+            entry.componentType === "LECTURE" && !teacherHasSetPreference
+              ? getYearRoomPreferenceIds(
+                  yearRoomPreferences,
+                  subject?.year_term,
+                )
+              : undefined;
+          const yearRoomPenalty =
+            yearPreferredRoomIds?.size && entry.roomId
+              ? Number(!yearPreferredRoomIds.has(entry.roomId))
+              : 0;
           return (
-            Object.values(validation).every((issues) => issues.length === 0) &&
-            getFatigueRiskEntries(candidate).length === 0
+            (cpSatPlacementOptions.getPreferencePenalty?.(entry) ?? 0) +
+            yearRoomPenalty
           );
         },
-      );
+        maxCandidatesPerDay: 10,
+      });
 
-      if (swappedEntries) {
-        console.info(
-          "Schedule repair succeeded after swapping days within a section.",
+      const entriesWithoutCandidates = cpSatEntries.filter(
+        (entry) => entry.candidates.length === 0,
+      );
+      if (entriesWithoutCandidates.length > 0) {
+        console.error(
+          "CP-SAT has required entries without placement candidates.",
+          {
+            entries: entriesWithoutCandidates.map(
+              ({ id, sectionCode, subjectId, teacherId, durationMinutes }) => ({
+                id,
+                sectionCode,
+                subjectId,
+                teacherId,
+                durationMinutes,
+              }),
+            ),
+          },
         );
-        logScheduleComponentDiagnostics(
-          "Full-auto schedule after day-swap repair",
-          sectionAssignments,
-          swappedEntries,
-          { entriesBeforeSwapRepair: lastRepair?.entries.length ?? null },
-        );
+        const missingCount = entriesWithoutCandidates.length;
         return {
-          success: true,
-          scheduleEntries: withSharedCrossTrackEntries(swappedEntries),
+          success: false,
+          scheduleEntries: [],
+          error: `CP-SAT could not create placement candidates for ${missingCount} required schedule entr${missingCount === 1 ? "y" : "ies"}.`,
         };
       }
 
-      if (lastRepair && !lastRepair.complete) {
-        const teacherlessRetry = await retryMissingEntriesWithoutTeachers(
-          lastRepair,
-          requiredEntries,
-          (retryEntries, retryRequiredEntries) =>
-            repairGeneratedScheduleInWorker(
-              retryEntries,
-              retryRequiredEntries,
-              createRepairOptions(false, false),
-              {
-                additionalConflictMode: "none",
-                preferenceRules: repairWorkerPreferenceRules,
-              },
-            ),
-        );
-
-        if (teacherlessRetry.teacherlessOfferingKeys.length > 0) {
-          const retryValidation = validateGeneratedSchedule(
-            teacherlessRetry.repair.entries,
-            sectionAssignments,
-            { requireTeachers: false },
-          );
-          logScheduleComponentDiagnostics(
-            "Full-auto final teacherless retry for remaining offerings",
-            sectionAssignments,
-            teacherlessRetry.repair.entries,
-            {
-              teacherlessOfferingKeys: teacherlessRetry.teacherlessOfferingKeys,
-              complete: teacherlessRetry.repair.complete,
-              movedEntries: teacherlessRetry.repair.movedEntries,
-              validationIssues: Object.fromEntries(
-                Object.entries(retryValidation).map(([category, issues]) => [
-                  category,
-                  issues.length,
-                ]),
-              ),
-            },
-          );
-
-          if (
-            teacherlessRetry.repair.complete &&
-            Object.values(retryValidation).every(
-              (issues) => issues.length === 0,
-            ) &&
-            getFatigueRiskEntries(teacherlessRetry.repair.entries).length === 0
-          ) {
-            return {
-              success: true,
-              scheduleEntries: withSharedCrossTrackEntries(
-                teacherlessRetry.repair.entries,
-              ),
-            };
-          }
-        }
+      const cpSatResult = await solveScheduleWithCpSat(cpSatEntries);
+      if (!cpSatResult.success || !cpSatResult.assignments) {
+        const error = cpSatResult.error || "CP-SAT did not return a schedule.";
+        console.error("CP-SAT schedule generation failed.", { error });
+        return {
+          success: false,
+          scheduleEntries: [],
+          error,
+        };
       }
 
-      console.warn("[AutoScheduleGeneration] Full-auto repair exhausted", {
-        repairAttempted: !!lastRepair,
-        lastRepairComplete: lastRepair?.complete ?? false,
-        movedEntries: lastRepair?.movedEntries ?? 0,
-        finalEntryCount: (lastRepair?.entries || preferredRoomEntries).length,
-        finalValidationIssues: Object.fromEntries(
-          Object.entries(lastValidation).map(([category, issues]) => [
+      const restrictedTimeAssignments = cpSatResult.assignments.filter(
+        (assignment) => assignment.penalty >= 500_000,
+      );
+      if (restrictedTimeAssignments.length > 0) {
+        console.warn(
+          "CP-SAT used fallback placements outside configured time rules.",
+          {
+            count: restrictedTimeAssignments.length,
+            entries: restrictedTimeAssignments.map(({ id }) => id),
+          },
+        );
+      }
+
+      const assignmentsById = new Map(
+        cpSatResult.assignments.map((assignment) => [
+          assignment.id,
+          assignment,
+        ]),
+      );
+      const missingAssignments = requiredEntries.filter(
+        (entry) =>
+          !assignmentsById.has(
+            `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
+          ),
+      );
+      if (missingAssignments.length > 0) {
+        console.error("CP-SAT returned an incomplete schedule.", {
+          missingEntryIds: missingAssignments.map(
+            (entry) =>
+              `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
+          ),
+        });
+        return {
+          success: false,
+          scheduleEntries: [],
+          error: "CP-SAT returned an incomplete schedule.",
+        };
+      }
+      const optimizedEntries = requiredEntries.map((entry) => {
+        const placement = assignmentsById.get(
+          `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
+        )!;
+        return {
+          ...entry,
+          day: placement.day,
+          startTime: formatRepairTime(placement.startMinute),
+          endTime: formatRepairTime(
+            placement.startMinute + Math.ceil((entry.units * 60) / 30) * 30,
+          ),
+          roomId: placement.roomId,
+          roomName: placement.roomName,
+        };
+      });
+      const cpSatValidation = validateGeneratedSchedule(
+        optimizedEntries,
+        sectionAssignments,
+        { requireTeachers: false },
+      );
+      const cpSatHasValidationIssues =
+        hasBlockingGeneratedScheduleIssues(cpSatValidation);
+      const cpSatFatigueRisk = getFatigueRiskEntries(optimizedEntries);
+      if (cpSatFatigueRisk.length > 0) {
+        console.warn(
+          "CP-SAT returned a schedule with teacher fatigue-risk placements; returning the schedule anyway.",
+          {
+            count: cpSatFatigueRisk.length,
+            entries: cpSatFatigueRisk.map(
+              ({ sectionCode, subjectId, day, startTime, endTime }) => ({
+                sectionCode,
+                subjectId,
+                day,
+                startTime,
+                endTime,
+              }),
+            ),
+          },
+        );
+      }
+      if (cpSatHasValidationIssues) {
+        const validationIssues = Object.fromEntries(
+          Object.entries(cpSatValidation).map(([category, issues]) => [
             category,
             issues.length,
           ]),
-        ),
-      });
-      if (lastRepair?.unplacedDiagnostics.length) {
-        console.warn(
-          "Placement diagnostics for remaining required components:",
         );
-        console.table(lastRepair.unplacedDiagnostics);
-      }
-      if (initialScheduleIsValid) {
-        console.warn(
-          "Keeping the valid generated schedule because priority repair could not improve it.",
-        );
+        console.error("CP-SAT schedule failed local validation.", {
+          validationIssues,
+          fatigueRiskCount: cpSatFatigueRisk.length,
+        });
         return {
-          success: true,
-          scheduleEntries: withSharedCrossTrackEntries(preferredRoomEntries),
+          success: false,
+          scheduleEntries: [],
+          error: formatGeneratedScheduleValidationError(cpSatValidation),
         };
       }
+
+      console.info("CP-SAT schedule placement accepted", {
+        status: cpSatResult.status,
+        entryCount: optimizedEntries.length,
+      });
       return {
-        success: false,
-        scheduleEntries: withSharedCrossTrackEntries(
-          lastRepair?.entries || preferredRoomEntries,
-        ),
-        error: Object.values(lastValidation).some((issues) => issues.length > 0)
-          ? formatGeneratedScheduleValidationError(lastValidation)
-          : "Could not place every required class component while preserving teacher availability, configured breaks, fatigue limits, and room constraints.",
+        success: true,
+        scheduleEntries: withSharedCrossTrackEntries(optimizedEntries),
       };
     }
 

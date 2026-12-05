@@ -211,6 +211,17 @@ export function validateGeneratedSchedule(
   };
 }
 
+export function hasBlockingGeneratedScheduleIssues(
+  validation: GeneratedScheduleValidation,
+  options: { allowUnassignedTeachers?: boolean } = {},
+): boolean {
+  return Object.entries(validation).some(
+    ([category, issues]) =>
+      issues.length > 0 &&
+      !(options.allowUnassignedTeachers && category === "unassignedTeachers"),
+  );
+}
+
 export function formatGeneratedScheduleValidationError(
   validation: GeneratedScheduleValidation,
 ): string {
