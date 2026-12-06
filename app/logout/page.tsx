@@ -11,18 +11,25 @@ export default function AutoLogoutPage() {
       try {
         // Clear httpOnly session cookie
         await fetch("/api/logout", { method: "POST" });
+      } catch (error) {
+        console.error("Failed to clear app session:", error);
+      }
 
-        // Logout from MSAL
-        if (accounts.length > 0) {
-          await instance.logoutPopup({
-            account: accounts[0],
-            postLogoutRedirectUri: "/",
-          });
-        }
+      try {
+        // Logout from MSAL and redirect back to the login page
+        await instance.logoutRedirect({
+          account: instance.getActiveAccount() || accounts[0],
+          postLogoutRedirectUri: `${window.location.origin}/login`,
+        });
       } catch (error) {
         console.error("Logout failed:", error);
-      } finally {
-        window.location.href = "/";
+        try {
+          await instance.clearCache();
+        } catch (cacheError) {
+          console.error("Failed to clear MSAL cache:", cacheError);
+        }
+        instance.setActiveAccount(null);
+        window.location.replace("/login");
       }
     };
 

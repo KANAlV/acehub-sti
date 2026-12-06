@@ -68,6 +68,7 @@ export default function LoginPage() {
     try {
       await instance.loginPopup({
         scopes: ["User.Read"],
+        prompt: "login",
       });
     } catch (error) {
       console.error("Login popup failed:", error);
