@@ -43,6 +43,7 @@ import {
 import TimetableCalendar, {
   type LocalTimetableEntry,
 } from "@/components/schedules/TimetableCalendar";
+import NoActiveScheduleState from "@/components/dashboard/NoActiveScheduleState";
 import { GiCoffeeCup } from "react-icons/gi";
 import { generateSubjectAbv } from "@/utils/NameAbbreviator";
 
@@ -1262,29 +1263,7 @@ export default function Timetable() {
 
   // --- Schedule Not Set / Does Not Exist Error State ---
   if (!isLoading && !scheduleName) {
-    return (
-      <div className="mx-auto mt-12 max-w-lg">
-        <Card>
-          <div className="py-6 text-center">
-            <HiOutlineExclamationCircle className="mx-auto mb-4 h-14 w-14 text-yellow-400 dark:text-yellow-500" />
-            <h3 className="mb-2 text-lg font-bold text-gray-900 dark:text-white">
-              Active Schedule Not Set
-            </h3>
-            <p className="mb-6 text-sm text-gray-500 dark:text-gray-400">
-              There is currently no active schedule configured for the system.
-            </p>
-            <Button
-              color="gray"
-              size="sm"
-              onClick={() => router.push("/dashboard")}
-              className="mx-auto cursor-pointer"
-            >
-              <HiArrowLeft className="mr-2 h-4 w-4" /> Back to Dashboard
-            </Button>
-          </div>
-        </Card>
-      </div>
-    );
+    return <NoActiveScheduleState />;
   }
 
   return (
