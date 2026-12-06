@@ -452,8 +452,8 @@ export default function FCCETermManagement() {
                   <option value="">Start Year</option>
                   {yearOptions.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
                 </Select>
-                <span>-</span>
-                <div className="font-mono text-sm font-semibold">{newAyStartYear ? parseInt(newAyStartYear, 10) + 1 : "End Year"}</div>
+                <span className="dark:text-white">-</span>
+                <div className="font-mono text-sm font-semibold dark:text-white">{newAyStartYear ? parseInt(newAyStartYear, 10) + 1 : "End Year"}</div>
                 <Select value={newAyTerm} onChange={(e) => handleCustomAyChange(newAyStartYear, e.target.value)}>
                   <option value="T1">Term 1</option>
                   <option value="T2">Term 2</option>

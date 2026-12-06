@@ -1,6 +1,7 @@
 "use server";
 import sql from "@/lib/database";
 import { cookies } from "next/headers";
+import { authorizeUserAccess } from "@/utils/userAuthorization";
 
 export interface AuthSyncResponse {
   authorized: boolean;
@@ -14,43 +15,23 @@ export async function authorizeAndSyncUser(
 ): Promise<AuthSyncResponse> {
   try {
     const trimmedEmail = email.trim().toLowerCase();
+    return await authorizeUserAccess(
+      trimmedEmail,
+      fullName,
+      async () => {
+        // Wrap the composite function call in parentheses to pull the role_name attribute
+        const [roleResult] = await sql<{ role_name: string }[]>`
+          SELECT (user_get_role(${trimmedEmail})).role_name;
+        `;
 
-    // Wrap the composite function call in parentheses to pull the role_name attribute
-    const [roleResult] = await sql<{ role_name: string }[]>`
-      SELECT (user_get_role(${trimmedEmail})).role_name;
-    `;
-
-    const rawRoleName = roleResult?.role_name ?? "";
-    const normalizedRoleName = rawRoleName.trim().toLowerCase();
-
-    console.log(
-      `[AUTH CHECK] Email: ${trimmedEmail} | Extracted Role: "${rawRoleName}"`,
+        const rawRoleName = roleResult?.role_name ?? "";
+        console.log(
+          `[AUTH CHECK] Email: ${trimmedEmail} | Extracted Role: "${rawRoleName}"`,
+        );
+        return rawRoleName;
+      },
+      () => syncUserToDatabase(trimmedEmail, fullName),
     );
-
-    // 1. Superuser Check (Bypasses Domain & "Student" Name Checks)
-    const isSuperuser =
-      normalizedRoleName === "superuser" || normalizedRoleName === "superadmin";
-
-    if (!isSuperuser) {
-      const isAllowedDomain = trimmedEmail.includes("@alabang.sti.edu");
-      const isStudent = fullName.toLowerCase().includes("student");
-
-      // Reject non-superusers if wrong domain OR name contains "Student"
-      if (!isAllowedDomain || isStudent) {
-        return {
-          authorized: false,
-          roleName: rawRoleName || undefined,
-        };
-      }
-    }
-
-    // 2. Sync user to database
-    await syncUserToDatabase(trimmedEmail, fullName);
-
-    return {
-      authorized: true,
-      roleName: rawRoleName || undefined,
-    };
   } catch (error) {
     console.error("Error during authorizeAndSyncUser:", error);
     return {

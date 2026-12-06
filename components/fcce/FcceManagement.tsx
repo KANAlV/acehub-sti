@@ -1340,7 +1340,7 @@ export default function FcceManagement() {
             {/* Confirmation Modals */}
             <Modal show={openArchiveSingleModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Archive</ModalHeader>
-                <ModalBody className="text-center">Are you sure you want to archive this record?</ModalBody>
+                <ModalBody className="text-center dark:text-white">Are you sure you want to archive this record?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="yellow" onClick={() => void handleArchiveSingleFcce()}>Yes, Archive</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
@@ -1349,7 +1349,7 @@ export default function FcceManagement() {
 
             <Modal show={openDeleteModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Delete</ModalHeader>
-                <ModalBody className="text-center">Are you sure you want to delete this record permanently?</ModalBody>
+                <ModalBody className="text-center dark:text-white">Are you sure you want to delete this record permanently?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="red" onClick={() => void handleDeleteFcce()}>Yes, Delete</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Close</Button>
@@ -1358,7 +1358,7 @@ export default function FcceManagement() {
 
             <Modal show={openUnarchiveModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Unarchive</ModalHeader>
-                <ModalBody className="text-center">Are you sure you want to restore this record?</ModalBody>
+                <ModalBody className="text-center dark:text-white">Are you sure you want to restore this record?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="green" onClick={() => void handleUnarchiveFcce()}>Yes, Restore</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
@@ -1367,7 +1367,7 @@ export default function FcceManagement() {
 
             <Modal show={openArchiveAllModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Archive All Active</ModalHeader>
-                <ModalBody className="text-center">Are you sure you want to archive all active FCCE records?</ModalBody>
+                <ModalBody className="text-center dark:text-white">Are you sure you want to archive all active FCCE records?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="yellow" onClick={() => void handleArchiveAllActive()}>Yes, Archive All</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
