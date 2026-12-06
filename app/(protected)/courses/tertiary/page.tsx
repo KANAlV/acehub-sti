@@ -22,6 +22,8 @@ import {
   FileInput,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
   FaPlus,
@@ -126,6 +128,9 @@ export default function TertiaryProgramsManagement() {
 
   // --- Form & Selection States --- //
   const [selectedProgramCode, setSelectedProgramCode] = useState("");
+  const programPendingDeletion = programs.find(
+    (program) => program.program_code === selectedProgramCode,
+  );
 
   // Add State
   const [inputProgramCode, setInputProgramCode] = useState("");
@@ -1343,17 +1348,40 @@ export default function TertiaryProgramsManagement() {
             popup
         >
           <ModalHeader />
-          <ModalBody>
+          <ModalBody className="max-h-[70vh] overflow-y-auto">
             <div className="text-center">
               <FaTrash className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-              <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-                Are you sure you want to delete program &quot;{selectedProgramCode}&quot;?
+              <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+                Permanently delete this tertiary program?
               </h3>
-              <div className="flex justify-center gap-4">
-                <Button color="red" onClick={handleProgramDelete}>
+              <DeleteConfirmationDetails
+                items={[
+                  { label: "Program code", value: programPendingDeletion?.program_code || selectedProgramCode },
+                  { label: "Program name", value: programPendingDeletion?.program_name },
+                  { label: "1st year students", value: programPendingDeletion?.students?.["1"] ?? 0 },
+                  { label: "2nd year students", value: programPendingDeletion?.students?.["2"] ?? 0 },
+                  { label: "3rd year students", value: programPendingDeletion?.students?.["3"] ?? 0 },
+                  { label: "4th year students", value: programPendingDeletion?.students?.["4"] ?? 0 },
+                  {
+                    label: "Total students",
+                    value:
+                      (programPendingDeletion?.students?.["1"] ?? 0) +
+                      (programPendingDeletion?.students?.["2"] ?? 0) +
+                      (programPendingDeletion?.students?.["3"] ?? 0) +
+                      (programPendingDeletion?.students?.["4"] ?? 0),
+                  },
+                ]}
+              />
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+                <DeleteConfirmationButton
+                    isOpen={openDeleteProgramModal}
+                    onConfirm={handleProgramDelete}
+                    className="w-full sm:w-auto"
+                >
                   Yes, I&#39;m sure
-                </Button>
+                </DeleteConfirmationButton>
                 <Button
+                    className="w-full sm:w-auto"
                     color="alternative"
                     onClick={() => setOpenDeleteProgramModal(false)}
                 >

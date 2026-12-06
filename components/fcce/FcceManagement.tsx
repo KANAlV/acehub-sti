@@ -3,8 +3,9 @@
 import {
     Badge,
     Button,
-    ButtonGroup,
     Card,
+    Dropdown,
+    DropdownItem,
     HelperText,
     Label,
     Modal,
@@ -28,6 +29,7 @@ import {
     FileInput,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
     archiveAllActiveFcce,
@@ -176,6 +178,7 @@ export default function FcceManagement() {
 
     const currentYear = new Date().getFullYear();
     const yearOptions = Array.from({ length: 21 }, (_, i) => currentYear - 10 + i);
+    const recordPendingDeletion = records.find((record) => record.fcce_id === fcceId);
 
     const containsAlpha = (val: string) => /[a-zA-Z]/.test(val);
 
@@ -1303,36 +1306,56 @@ export default function FcceManagement() {
             {/* Edit Modal */}
             <Modal show={openEditModal} onClose={handleCloseModals}>
                 <ModalHeader>Edit FCCE Record</ModalHeader>
-                <ModalBody>
+                <ModalBody className="max-h-[70vh] overflow-y-auto">
                     <div className="space-y-4">
                         <div>
-                            <Label>PSCS ID</Label>
-                            <div className="text-sm font-medium">{editPscsId}</div>
+                            <Label className="mb-1 block text-sm font-semibold text-gray-700 dark:text-gray-200">PSCS ID</Label>
+                            <div className="break-words text-sm font-medium text-gray-900 dark:text-gray-100 [overflow-wrap:anywhere]">{editPscsId}</div>
                         </div>
                         <div>
-                            <Label>Course Name</Label>
-                            <div className="text-sm font-medium">{editCourseName}</div>
+                            <Label className="mb-1 block text-sm font-semibold text-gray-700 dark:text-gray-200">Course Name</Label>
+                            <div className="break-words text-sm font-medium text-gray-900 dark:text-gray-100 [overflow-wrap:anywhere]">{editCourseName}</div>
                         </div>
                         <div>
-                            <Label>Academic Year / Semester</Label>
+                            <Label className="mb-1 block text-sm font-semibold text-gray-700 dark:text-gray-200">Academic Year / Semester</Label>
                             <Select value={editAySem} onChange={handleSelectEditAySemChange}>
                                 {academicYearList.map((item) => <option key={item.ay_sem} value={item.ay_sem}>{item.ay_sem}</option>)}
                             </Select>
                         </div>
-                        <div className="flex items-center justify-between">
-                            <Label>Passing Status</Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Label className="text-sm font-semibold text-gray-700 dark:text-gray-200">Passing Status</Label>
                             <ToggleSwitch checked={editPass} label={editPass ? "Passed" : "Failed"} onChange={setEditPass} />
                         </div>
                     </div>
                 </ModalBody>
-                <ModalFooter className="flex justify-between">
-                    <ButtonGroup>
-                        <Button color="yellow" onClick={() => { setOpenEditModal(false); setOpenArchiveSingleModal(true); }}>Archive</Button>
-                        <Button color="red" onClick={() => { setOpenEditModal(false); setOpenDeleteModal(true); }}>Delete</Button>
-                    </ButtonGroup>
-                    <div className="flex gap-2">
-                        <Button disabled={isEditFormInvalid} onClick={() => void handleFcceUpdate()}>Save Changes</Button>
-                        <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
+                <ModalFooter className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex w-full sm:w-auto">
+                        <Button
+                            className="flex-1 rounded-r-none sm:flex-none"
+                            color="yellow"
+                            onClick={() => { setOpenEditModal(false); setOpenArchiveSingleModal(true); }}
+                        >
+                            Archive
+                        </Button>
+                        <Dropdown
+                            dismissOnClick
+                            renderTrigger={() => (
+                                <Button className="rounded-l-none px-3" color="yellow" type="button" aria-label="More actions">
+                                    <FaSortDown className="h-3 w-3" aria-hidden="true" />
+                                </Button>
+                            )}
+                        >
+                            <DropdownItem
+                                className="text-red-600 dark:text-red-400"
+                                onClick={() => { setOpenEditModal(false); setOpenDeleteModal(true); }}
+                            >
+                                Delete this data
+                            </DropdownItem>
+                        </Dropdown>
+                    </div>
+                    <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row">
+                        <Button className="w-full sm:w-auto" disabled={isEditFormInvalid} onClick={() => void handleFcceUpdate()}>Save Changes</Button>
+                        <Button className="w-full sm:w-auto" color="alternative" onClick={handleCloseModals}>Cancel</Button>
                     </div>
                 </ModalFooter>
             </Modal>
@@ -1340,7 +1363,7 @@ export default function FcceManagement() {
             {/* Confirmation Modals */}
             <Modal show={openArchiveSingleModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Archive</ModalHeader>
-                <ModalBody className="text-center dark:text-white">Are you sure you want to archive this record?</ModalBody>
+                <ModalBody className="text-center">Are you sure you want to archive this record?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="yellow" onClick={() => void handleArchiveSingleFcce()}>Yes, Archive</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
@@ -1349,16 +1372,43 @@ export default function FcceManagement() {
 
             <Modal show={openDeleteModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Delete</ModalHeader>
-                <ModalBody className="text-center dark:text-white">Are you sure you want to delete this record permanently?</ModalBody>
+                <ModalBody>
+                    <div className="mx-auto max-w-prose space-y-4 text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base">
+                        <p className="text-center">You are about to permanently delete this FCCE record. This action cannot be undone.</p>
+                        <dl className="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800 sm:grid-cols-2">
+                            <div className="min-w-0">
+                                <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">PSCS ID</dt>
+                                <dd className="break-words font-medium text-gray-900 dark:text-white [overflow-wrap:anywhere]">{recordPendingDeletion?.pscs_id || editPscsId || "Unavailable"}</dd>
+                            </div>
+                            <div className="min-w-0">
+                                <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Course Name</dt>
+                                <dd className="break-words font-medium text-gray-900 dark:text-white [overflow-wrap:anywhere]">{recordPendingDeletion?.course_name || editCourseName || "Unavailable"}</dd>
+                            </div>
+                            <div className="min-w-0">
+                                <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Academic Year / Semester</dt>
+                                <dd className="break-words font-medium text-gray-900 dark:text-white [overflow-wrap:anywhere]">{recordPendingDeletion?.ay_sem || editAySem || "Unavailable"}</dd>
+                            </div>
+                            <div className="min-w-0">
+                                <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Passing Status</dt>
+                                <dd className="font-medium text-gray-900 dark:text-white">{(recordPendingDeletion?.pass ?? editPass) ? "Passed" : "Failed"}</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </ModalBody>
                 <ModalFooter className="justify-center">
-                    <Button color="red" onClick={() => void handleDeleteFcce()}>Yes, Delete</Button>
+                    <DeleteConfirmationButton
+                        isOpen={openDeleteModal}
+                        onConfirm={() => void handleDeleteFcce()}
+                    >
+                        Yes, Delete
+                    </DeleteConfirmationButton>
                     <Button color="alternative" onClick={handleCloseModals}>Close</Button>
                 </ModalFooter>
             </Modal>
 
             <Modal show={openUnarchiveModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Unarchive</ModalHeader>
-                <ModalBody className="text-center dark:text-white">Are you sure you want to restore this record?</ModalBody>
+                <ModalBody className="text-center">Are you sure you want to restore this record?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="green" onClick={() => void handleUnarchiveFcce()}>Yes, Restore</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>
@@ -1367,7 +1417,7 @@ export default function FcceManagement() {
 
             <Modal show={openArchiveAllModal} onClose={handleCloseModals} size="md">
                 <ModalHeader>Confirm Archive All Active</ModalHeader>
-                <ModalBody className="text-center dark:text-white">Are you sure you want to archive all active FCCE records?</ModalBody>
+                <ModalBody className="text-center">Are you sure you want to archive all active FCCE records?</ModalBody>
                 <ModalFooter className="justify-center">
                     <Button color="yellow" onClick={() => void handleArchiveAllActive()}>Yes, Archive All</Button>
                     <Button color="alternative" onClick={handleCloseModals}>Cancel</Button>

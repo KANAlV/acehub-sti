@@ -808,30 +808,6 @@ export default function ProtectedLayout({
 
             {/* Bottom Group */}
             <SidebarItemGroup>
-              {!collapsed ? (
-                <div
-                  className={`flex w-full justify-center border-b border-gray-200 pb-4 dark:border-gray-700`}
-                >
-                  <Image
-                    src={"/sti_logo.png"}
-                    alt={"STI Alabang Logo"}
-                    width={60}
-                    height={60}
-                  />
-                </div>
-              ) : (
-                <div
-                  className={`mb-8 w-full border-b border-gray-200 pb-4 sm:mb-0 dark:border-gray-700`}
-                >
-                  <Image
-                    src={"/sti_logo.png"}
-                    alt={"STI Alabang Logo"}
-                    width={40}
-                    height={40}
-                  />
-                </div>
-              )}
-
               {/* PC Sidebar Toggle */}
               {!collapsed ? (
                 <>

@@ -22,6 +22,8 @@ import {
   ToastToggle,
 } from "flowbite-react";
 import TablePaginationFooter from "@/components/TablePaginationFooter";
+import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
+import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
   createRole,
   deleteRole,
@@ -703,17 +705,35 @@ export default function RolesManagement() {
         popup
       >
         <ModalHeader />
-        <ModalBody>
+        <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <FaTrash className="mx-auto mb-4 h-12 w-12 text-gray-400 dark:text-gray-200" />
-            <h3 className="mb-5 text-lg font-normal text-gray-500 dark:text-gray-400">
-              Are you sure you want to delete this role permanently?
+            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+              Permanently delete this role and its access configuration?
             </h3>
-            <div className="flex justify-center gap-4">
-              <Button color="red" onClick={handleRoleDelete}>
+            <DeleteConfirmationDetails
+              items={[
+                { label: "Role", value: baseFormData.role_name || editFormData.role_name },
+                { label: "Role ID", value: rowID },
+                {
+                  label: "Module access",
+                  value:
+                    PERMISSION_KEYS.filter(({ key }) => baseFormData[key])
+                      .map(({ label }) => label)
+                      .join(", ") || "No module access",
+                },
+              ]}
+            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <DeleteConfirmationButton
+                isOpen={openDeleteModal}
+                onConfirm={handleRoleDelete}
+                className="w-full sm:w-auto"
+              >
                 Yes, I&#39;m sure
-              </Button>
+              </DeleteConfirmationButton>
               <Button
+                className="w-full sm:w-auto"
                 color="alternative"
                 onClick={() => setOpenDeleteModal(false)}
               >
