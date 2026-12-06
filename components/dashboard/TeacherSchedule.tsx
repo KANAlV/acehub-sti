@@ -102,7 +102,7 @@ function formatTime(timeStr: string | null | undefined): string {
 
 export default function TeacherSchedule() {
   const router = useRouter();
-  const { sessionEmail } = useSession();
+  const { sessionEmail, sessionLoaded } = useSession();
 
   const [scheduleName, setScheduleName] = useState<string | null>(null);
   const [pscsId, setPscsID] = useState<string | null>(null);
@@ -452,8 +452,8 @@ export default function TeacherSchedule() {
 
   // --- Initial Setup Effect (Fetch Schedule Name & User PSCS ID) ---
   useEffect(() => {
-    // Wait for session email to be available before fetching
-    if (!sessionEmail) return;
+    // Wait until session resolution completes, then allow the PSCS lookup to use its cookie fallback.
+    if (!sessionLoaded) return;
 
     async function initializeContext() {
       setIsInitializing(true);
@@ -490,7 +490,7 @@ export default function TeacherSchedule() {
     }
 
     void initializeContext();
-  }, [sessionEmail]);
+  }, [sessionEmail, sessionLoaded]);
 
   // --- Fetch basic teacher info as soon as PSCS ID is available (no schedule required) ---
   useEffect(() => {
