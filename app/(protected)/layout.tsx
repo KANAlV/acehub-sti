@@ -73,6 +73,8 @@ interface UserPermissions {
   superuser: boolean;
 }
 
+const SESSION_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+
 export default function ProtectedLayout({
   children,
 }: {
@@ -121,6 +123,63 @@ export default function ProtectedLayout({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showLogoutConfirmation]);
+
+  useEffect(() => {
+    if (!account?.username) return;
+
+    let lastActivityAt = Date.now();
+    let timeoutId: number;
+    let isRedirecting = false;
+
+    function redirectOnTimeout() {
+      if (isRedirecting) return;
+      isRedirecting = true;
+      window.location.replace("/logout");
+    }
+
+    function scheduleTimeout() {
+      window.clearTimeout(timeoutId);
+      const remainingTime =
+        SESSION_INACTIVITY_TIMEOUT_MS - (Date.now() - lastActivityAt);
+
+      if (remainingTime <= 0) {
+        redirectOnTimeout();
+        return;
+      }
+
+      timeoutId = window.setTimeout(redirectOnTimeout, remainingTime);
+    }
+
+    function handleUserActivity() {
+      if (Date.now() - lastActivityAt >= SESSION_INACTIVITY_TIMEOUT_MS) {
+        redirectOnTimeout();
+        return;
+      }
+
+      lastActivityAt = Date.now();
+      scheduleTimeout();
+    }
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "scroll",
+      "touchstart",
+      "mousemove",
+    ];
+
+    activityEvents.forEach((eventName) => {
+      window.addEventListener(eventName, handleUserActivity, { passive: true });
+    });
+    scheduleTimeout();
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      activityEvents.forEach((eventName) => {
+        window.removeEventListener(eventName, handleUserActivity);
+      });
+    };
+  }, [account?.username]);
 
   // Fetch permissions safely ONCE when username changes
   useEffect(() => {
@@ -434,7 +493,7 @@ export default function ProtectedLayout({
         )}
 
         <Sidebar
-          className={`absolute inset-y-0 left-0 z-30 h-full scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:scrollbar-thumb-gray-600 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col ${
+          className={`absolute inset-y-0 left-0 z-30 h-full transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col [&>div]:scrollbar-thin [&>div]:scrollbar-thumb-gray-400 [&>div]:scrollbar-track-transparent ${
             collapsed ? "md:w-16" : "md:w-64"
           } ${collapsed ? "-translate-x-full md:translate-x-0" : "w-64 translate-x-0 shadow-2xl"}`}
           aria-label="Sidebar"
