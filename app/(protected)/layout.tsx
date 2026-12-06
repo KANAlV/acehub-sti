@@ -73,6 +73,8 @@ interface UserPermissions {
   superuser: boolean;
 }
 
+const SESSION_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+
 export default function ProtectedLayout({
   children,
 }: {
@@ -121,6 +123,63 @@ export default function ProtectedLayout({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showLogoutConfirmation]);
+
+  useEffect(() => {
+    if (!account?.username) return;
+
+    let lastActivityAt = Date.now();
+    let timeoutId: number;
+    let isRedirecting = false;
+
+    function redirectOnTimeout() {
+      if (isRedirecting) return;
+      isRedirecting = true;
+      window.location.replace("/logout");
+    }
+
+    function scheduleTimeout() {
+      window.clearTimeout(timeoutId);
+      const remainingTime =
+        SESSION_INACTIVITY_TIMEOUT_MS - (Date.now() - lastActivityAt);
+
+      if (remainingTime <= 0) {
+        redirectOnTimeout();
+        return;
+      }
+
+      timeoutId = window.setTimeout(redirectOnTimeout, remainingTime);
+    }
+
+    function handleUserActivity() {
+      if (Date.now() - lastActivityAt >= SESSION_INACTIVITY_TIMEOUT_MS) {
+        redirectOnTimeout();
+        return;
+      }
+
+      lastActivityAt = Date.now();
+      scheduleTimeout();
+    }
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "scroll",
+      "touchstart",
+      "mousemove",
+    ];
+
+    activityEvents.forEach((eventName) => {
+      window.addEventListener(eventName, handleUserActivity, { passive: true });
+    });
+    scheduleTimeout();
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      activityEvents.forEach((eventName) => {
+        window.removeEventListener(eventName, handleUserActivity);
+      });
+    };
+  }, [account?.username]);
 
   // Fetch permissions safely ONCE when username changes
   useEffect(() => {

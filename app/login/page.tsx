@@ -16,10 +16,20 @@ export default function LoginPage() {
   const { instance, accounts, inProgress } = useMsal();
   const router = useRouter();
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isLoginLoading, setIsLoginLoading] = useState(false);
+  const [isLoginCancelled, setIsLoginCancelled] = useState(false);
+  const isAuthenticating =
+    isLoginLoading || (inProgress !== "none" && !isLoginCancelled);
 
   useEffect(() => {
     async function handleAuthAndSync() {
-      if (inProgress !== "none" || accounts.length === 0) return;
+      if (
+        isLoginLoading ||
+        isLoginCancelled ||
+        inProgress !== "none" ||
+        accounts.length === 0
+      )
+        return;
 
       const activeAccount = instance.getActiveAccount() || accounts[0];
       const userEmail = activeAccount?.username;
@@ -60,23 +70,60 @@ export default function LoginPage() {
     }
 
     handleAuthAndSync();
-  }, [accounts, inProgress, instance, router]);
+  }, [
+    accounts,
+    inProgress,
+    instance,
+    isLoginCancelled,
+    isLoginLoading,
+    router,
+  ]);
 
   const handleLogin = async () => {
-    if (inProgress !== "none") return;
+    if (isLoginLoading || (inProgress !== "none" && !isLoginCancelled)) return;
 
+    setIsLoginCancelled(false);
+    setIsLoginLoading(true);
     try {
       await instance.loginPopup({
         scopes: ["User.Read"],
         prompt: "login",
       });
     } catch (error) {
+      setIsLoginLoading(false);
+      setIsLoginCancelled(true);
+      setIsSyncing(false);
+
+      const errorCode =
+        typeof error === "object" && error !== null && "errorCode" in error
+          ? String(error.errorCode).toLowerCase()
+          : "";
+      const errorMessage =
+        error instanceof Error ? error.message.toLowerCase() : "";
+      const isPopupCancellation =
+        ["user_cancelled", "user_aborted", "popup_window_error"].includes(
+          errorCode,
+        ) ||
+        ["user cancelled", "user canceled", "user aborted"].some((phrase) =>
+          errorMessage.includes(phrase),
+        );
+
+      if (isPopupCancellation) {
+        return;
+      }
+
       console.error("Login popup failed:", error);
+    } finally {
+      setIsLoginLoading(false);
     }
   };
 
   // Show a full-screen loading spinner while MSAL resolves redirect or syncs the account
-  if (inProgress !== "none" || accounts.length > 0 || isSyncing) {
+  if (
+    isAuthenticating ||
+    (accounts.length > 0 && !isLoginCancelled) ||
+    isSyncing
+  ) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="flex flex-col items-center gap-4">
@@ -122,7 +169,7 @@ export default function LoginPage() {
               <div className="space-y-4">
                 <button
                   onClick={handleLogin}
-                  disabled={inProgress !== "none"}
+                  disabled={isAuthenticating}
                   type="button"
                   className="hover:bg-100 inline-flex w-full items-center justify-center rounded-lg border border-gray-200 bg-white px-5 py-3 text-sm font-medium text-gray-900 transition-colors duration-200 hover:text-blue-700 focus:outline-none disabled:opacity-50"
                 >
@@ -132,7 +179,7 @@ export default function LoginPage() {
                     <path fill="#05a6f0" d="M1 12h10v10H1z" />
                     <path fill="#ffba08" d="M12 12h10v10H12z" />
                   </svg>
-                  {inProgress !== "none"
+                  {isAuthenticating
                     ? "Redirecting..."
                     : "Login with Microsoft 365"}
                 </button>
