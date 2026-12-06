@@ -493,7 +493,7 @@ export default function ProtectedLayout({
         )}
 
         <Sidebar
-          className={`absolute inset-y-0 left-0 z-30 h-full scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:scrollbar-thumb-gray-600 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col ${
+          className={`absolute inset-y-0 left-0 z-30 h-full transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col [&>div]:scrollbar-thin [&>div]:scrollbar-thumb-gray-400 [&>div]:scrollbar-track-transparent ${
             collapsed ? "md:w-16" : "md:w-64"
           } ${collapsed ? "-translate-x-full md:translate-x-0" : "w-64 translate-x-0 shadow-2xl"}`}
           aria-label="Sidebar"
