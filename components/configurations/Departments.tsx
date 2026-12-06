@@ -2,6 +2,7 @@
 
 import {
   Button,
+  Badge,
   Card,
   Label,
   Modal,
@@ -24,19 +25,67 @@ import TablePaginationFooter from "@/components/TablePaginationFooter";
 import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
 import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
-  DepartmentRecord,
-  createDepartment,
+  ProgramHeadRecord,
+  ProgramRecord,
+  createProgramHead,
   deleteDepartment,
-  fetchDepartments,
-  fetchDepartmentsCount,
-  updateDepartment,
+  fetchProgramHeads,
+  fetchProgramHeadsCount,
+  fetchPrograms,
+  fetchTeachers,
+  TeacherRecord,
+  updateProgramHead,
 } from "@/app/actions/system";
-import { FaPlus, FaSortDown, FaSortUp } from "react-icons/fa6";
+import { FaPlus } from "react-icons/fa6";
 import { HiCheck, HiOutlineExclamationCircle, HiTrash } from "react-icons/hi2";
 import { useEffect, useState } from "react";
 import { HiExclamation, HiX } from "react-icons/hi";
 import { useMsal } from "@azure/msal-react";
 import { filterAlphanumericDashUnderscoreComma } from "@/utils/validation";
+
+function parseProgramHeadCourses(value: unknown): string[] {
+  let courses = value;
+
+  if (typeof courses === "string") {
+    const rawCourses = courses;
+    try {
+      courses = JSON.parse(courses);
+    } catch {
+      return rawCourses.trim() ? [rawCourses.trim()] : [];
+    }
+  }
+
+  if (!Array.isArray(courses) && courses && typeof courses === "object") {
+    const record = courses as Record<string, unknown>;
+    if ("program_code" in record || "program" in record || "course" in record) {
+      courses = [record];
+    } else {
+      courses = Object.values(record);
+    }
+  }
+
+  if (!Array.isArray(courses)) return [];
+
+  return Array.from(
+    new Set(
+      courses
+        .map((course) => {
+          if (typeof course === "string") return course.trim();
+          if (course && typeof course === "object") {
+            const record = course as Record<string, unknown>;
+            const program =
+              record.program_code ??
+              record.program ??
+              record.course ??
+              record.name;
+            return typeof program === "string" ? program.trim() : "";
+          }
+          return "";
+        })
+        .filter(Boolean),
+    ),
+  );
+}
 
 export default function DepartmentManagement() {
   const { instance, accounts } = useMsal();
@@ -45,10 +94,8 @@ export default function DepartmentManagement() {
   const [isLoading, setLoading] = useState(true);
 
   // --- Table Constants --- //
-  const [departmentList, setDepartmentList] = useState<DepartmentRecord[]>([]);
+  const [departmentList, setDepartmentList] = useState<ProgramHeadRecord[]>([]);
   const [departmentCount, setDepartmentCount] = useState(0);
-  const [sortBy, setSortBy] = useState("dept_name");
-  const [sortDir, setSortDir] = useState("ASC");
 
   // --- Modal Constants --- //
   const [openAddModal, setOpenAddModal] = useState(false);
@@ -57,6 +104,15 @@ export default function DepartmentManagement() {
 
   // --- Form States --- //
   const [deptNameError, setDeptNameError] = useState("");
+  const [deptHeadEmail, setDeptHeadEmail] = useState("");
+  const [deptHeadEmailError, setDeptHeadEmailError] = useState("");
+  const [teacherSuggestions, setTeacherSuggestions] = useState<string[]>([]);
+  const [showTeacherDropdown, setShowTeacherDropdown] = useState(false);
+  const [isLoadingTeachers, setIsLoadingTeachers] = useState(false);
+  const [programOptions, setProgramOptions] = useState<ProgramRecord[]>([]);
+  const [programSearch, setProgramSearch] = useState("");
+  const [selectedPrograms, setSelectedPrograms] = useState<string[]>([]);
+  const [showProgramDropdown, setShowProgramDropdown] = useState(false);
 
   // Add State
   const [deptName, setDeptName] = useState("");
@@ -82,41 +138,45 @@ export default function DepartmentManagement() {
    **************/
 
   /** --- Table Related Functions --- **/
-  function handleSorting(column: string) {
-    const nextDir = column === sortBy && sortDir === "ASC" ? "DESC" : "ASC";
-
-    setSortBy(column);
-    setSortDir(nextDir);
-    setDepartmentList([]);
-
-    setCurrentPage(1);
-    getDepartments(null, column, nextDir, maxRows, 1);
-  }
-
   function onPageChange(page: number) {
     if (pageChanging) return;
 
     setPageChanging(true);
     setDepartmentList([]);
 
-    getDepartments(null, sortBy, sortDir, maxRows, page);
+    getDepartments(null, page);
 
     setPageChanging(false);
     setCurrentPage(page);
   }
 
   /** --- Form Related Functions --- **/
-  function loadEditData(item: DepartmentRecord) {
-    setInitialDeptName(item.dept_name);
-    editDeptName(item.dept_name);
+  function loadEditData(item: ProgramHeadRecord) {
+    setInitialDeptName(item.department);
+    editDeptName(item.department);
+    setDeptHeadEmail(item.email ?? "");
+    setSelectedPrograms(parseProgramHeadCourses(item.courses));
+    setProgramSearch("");
+    setDeptNameError("");
+    setDeptHeadEmailError("");
     setOpenEditModal(true);
+  }
+
+  function handleOpenAddModal() {
+    setDeptName("");
+    setDeptHeadEmail("");
+    setSelectedPrograms([]);
+    setProgramSearch("");
+    setDeptNameError("");
+    setDeptHeadEmailError("");
+    setOpenAddModal(true);
   }
 
   // Input Handlers
   const handleDeptNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = filterAlphanumericDashUnderscoreComma(e.target.value).slice(
       0,
-      50
+      50,
     );
     setDeptName(value);
     if (value.trim()) {
@@ -129,7 +189,7 @@ export default function DepartmentManagement() {
   const handleNewDeptNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = filterAlphanumericDashUnderscoreComma(e.target.value).slice(
       0,
-      50
+      50,
     );
     editDeptName(value);
     if (value.trim()) {
@@ -139,38 +199,44 @@ export default function DepartmentManagement() {
     }
   };
 
+  const handleDeptHeadEmailChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const value = e.target.value;
+    setDeptHeadEmail(value);
+    setShowTeacherDropdown(Boolean(value.trim()));
+    setDeptHeadEmailError(
+      value.trim() && !value.toLowerCase().includes("@alabang.sti.edu")
+        ? "Email must contain @alabang.sti.edu."
+        : "",
+    );
+  };
+
   const handleCloseModals = () => {
     setDeptNameError("");
+    setDeptHeadEmailError("");
     setOpenAddModal(false);
     setOpenEditModal(false);
     setOpenDeleteModal(false);
 
     // Reset Forms
     setDeptName("");
-    editDeptName("");
     setInitialDeptName("");
+    setDeptHeadEmail("");
+    setSelectedPrograms([]);
+    setProgramSearch("");
+    setShowTeacherDropdown(false);
+    setShowProgramDropdown(false);
   };
 
   /** --- CRUD Operations --- **/
 
-  async function getDepartments(
-    search?: string | null,
-    sortbyParam?: string,
-    sortdirParam?: string,
-    limitParam?: number,
-    pageParam?: number
-  ) {
+  async function getDepartments(search?: string | null, pageParam?: number) {
     setLoading(true);
 
     const [listResponse, countResponse] = await Promise.all([
-      fetchDepartments(
-        search,
-        sortbyParam ?? sortBy,
-        sortdirParam ?? sortDir,
-        limitParam ?? maxRows,
-        pageParam ?? currentPage
-      ),
-      fetchDepartmentsCount(search),
+      fetchProgramHeads(maxRows, pageParam ?? currentPage, search),
+      fetchProgramHeadsCount(search),
     ]);
 
     // Handle List Response
@@ -179,7 +245,7 @@ export default function DepartmentManagement() {
     } else {
       setToastMessage(
         listResponse?.error ??
-        "[fetchDepartments]: An unexpected error occurred"
+          "[fetchProgramHeads]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -192,7 +258,7 @@ export default function DepartmentManagement() {
     } else {
       setToastMessage(
         countResponse?.error ??
-        "[fetchDepartmentsCount]: An unexpected error occurred"
+          "[fetchProgramHeadsCount]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -208,7 +274,21 @@ export default function DepartmentManagement() {
       return;
     }
 
-    const response = await createDepartment(username ?? "", deptName.trim());
+    if (
+      deptHeadEmail.trim() &&
+      !deptHeadEmail.toLowerCase().includes("@alabang.sti.edu")
+    ) {
+      setDeptHeadEmailError("Email must contain @alabang.sti.edu.");
+      return;
+    }
+
+    if (selectedPrograms.length === 0) return;
+
+    const response = await createProgramHead({
+      department: deptName.trim(),
+      email: deptHeadEmail.trim() || null,
+      courses: selectedPrograms,
+    });
 
     if (response.success) {
       setToastMessage("Department added successfully");
@@ -216,7 +296,7 @@ export default function DepartmentManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[createDepartment]: An unexpected error occurred"
+        response?.error ?? "[createProgramHead]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -232,11 +312,21 @@ export default function DepartmentManagement() {
       return;
     }
 
-    const response = await updateDepartment(
-      username ?? "",
-      initialDeptName,
-      newDeptName.trim()
-    );
+    if (
+      deptHeadEmail.trim() &&
+      !deptHeadEmail.toLowerCase().includes("@alabang.sti.edu")
+    ) {
+      setDeptHeadEmailError("Email must contain @alabang.sti.edu.");
+      return;
+    }
+
+    if (selectedPrograms.length === 0) return;
+
+    const response = await updateProgramHead(initialDeptName, {
+      department: newDeptName.trim(),
+      email: deptHeadEmail.trim() || null,
+      courses: selectedPrograms,
+    });
 
     if (response.success) {
       setToastMessage("Department updated successfully");
@@ -245,7 +335,7 @@ export default function DepartmentManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[updateDepartment]: An unexpected error occurred"
+        response?.error ?? "[updateProgramHead]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -264,7 +354,7 @@ export default function DepartmentManagement() {
       toastTimer();
     } else {
       setToastMessage(
-        response?.error ?? "[deleteDepartment]: An unexpected error occurred"
+        response?.error ?? "[deleteDepartment]: An unexpected error occurred",
       );
       setToastType("error");
       setShowToast(true);
@@ -310,6 +400,271 @@ export default function DepartmentManagement() {
     getDepartments();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    if (!openAddModal && !openEditModal) return;
+    const search = deptHeadEmail.trim();
+    if (!search) {
+      setTeacherSuggestions([]);
+      setIsLoadingTeachers(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsLoadingTeachers(true);
+      const response = await fetchTeachers(
+        search,
+        "All Active & On Leave",
+        "All Departments",
+        "surname",
+        "ASC",
+        10,
+        1,
+      );
+
+      if (!active) return;
+      const suggestions = response.success
+        ? Array.from(
+            new Set(
+              response.data
+                .map((teacher: TeacherRecord) => teacher.email?.trim())
+                .filter((email): email is string => Boolean(email)),
+            ),
+          )
+        : [];
+      setTeacherSuggestions(suggestions);
+      setIsLoadingTeachers(false);
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [deptHeadEmail, openAddModal, openEditModal]);
+
+  useEffect(() => {
+    async function loadProgramOptions() {
+      const response = await fetchPrograms(
+        null,
+        "all",
+        "program_code",
+        "ASC",
+        0,
+        1,
+      );
+      if (response.success) setProgramOptions(response.data);
+    }
+
+    void loadProgramOptions();
+  }, []);
+
+  const filteredProgramOptions = programOptions.filter((program) => {
+    const search = programSearch.trim().toLowerCase();
+    return (
+      !selectedPrograms.includes(program.program_code) &&
+      `${program.program_code} ${program.program_name}`
+        .toLowerCase()
+        .includes(search)
+    );
+  });
+
+  function getProgramLabel(programCode: string) {
+    const program = programOptions.find(
+      (option) => option.program_code === programCode,
+    );
+    return program?.program_name
+      ? `${program.program_code} — ${program.program_name}`
+      : programCode;
+  }
+
+  function getProgramBadgeColor(programCode: string): "blue" | "warning" {
+    const program = programOptions.find(
+      (option) => option.program_code === programCode,
+    );
+    return program?.year_level?.toLowerCase() === "shs" ? "warning" : "blue";
+  }
+
+  function renderDepartmentFormFields(isEdit: boolean) {
+    const name = isEdit ? newDeptName : deptName;
+    const onNameChange = isEdit
+      ? handleNewDeptNameChange
+      : handleDeptNameChange;
+    const nameId = isEdit ? "edit_dept_name_input" : "dept_name_input";
+
+    return (
+      <div className="flex flex-col gap-4">
+        <div>
+          <div className="mb-2 block">
+            <Label htmlFor={nameId}>Department Name</Label>
+          </div>
+          <TextInput
+            id={nameId}
+            placeholder="e.g. College of Computer Studies"
+            value={name}
+            onChange={onNameChange}
+            maxLength={50}
+            color={deptNameError ? "failure" : "gray"}
+            required
+          />
+          <div className="mt-1 flex justify-between text-sm">
+            <div>
+              {deptNameError && (
+                <p className="font-medium text-red-600">{deptNameError}</p>
+              )}
+            </div>
+            <span className="text-gray-400 dark:text-gray-500">
+              {name.length}/50
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 block">
+            <Label
+              htmlFor={isEdit ? "edit_dept_head_email" : "dept_head_email"}
+            >
+              Dept. Head Email
+            </Label>
+          </div>
+          <div className="relative">
+            <TextInput
+              id={isEdit ? "edit_dept_head_email" : "dept_head_email"}
+              type="email"
+              placeholder="Type an email or search teachers..."
+              value={deptHeadEmail}
+              onChange={handleDeptHeadEmailChange}
+              onFocus={() =>
+                setShowTeacherDropdown(Boolean(deptHeadEmail.trim()))
+              }
+              color={deptHeadEmailError ? "failure" : "gray"}
+            />
+            {showTeacherDropdown && deptHeadEmail.trim() && (
+              <div className="absolute z-20 mt-1 max-h-40 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-800">
+                {isLoadingTeachers ? (
+                  <div className="flex items-center justify-center gap-2 p-3 text-sm text-gray-500">
+                    <Spinner size="sm" /> Searching teachers...
+                  </div>
+                ) : teacherSuggestions.length > 0 ? (
+                  teacherSuggestions.map((email) => (
+                    <button
+                      key={email}
+                      type="button"
+                      className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        setDeptHeadEmail(email);
+                        setDeptHeadEmailError(
+                          email.toLowerCase().includes("@alabang.sti.edu")
+                            ? ""
+                            : "Email must contain @alabang.sti.edu.",
+                        );
+                        setShowTeacherDropdown(false);
+                      }}
+                    >
+                      {email}
+                    </button>
+                  ))
+                ) : (
+                  <div className="p-2.5 text-center text-xs text-gray-500 dark:text-gray-400">
+                    No matching teachers. You can still enter an email.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {deptHeadEmailError ? (
+            <p className="mt-1 text-sm font-medium text-red-600">
+              {deptHeadEmailError}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Optional. The email must contain @alabang.sti.edu.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <div className="mb-2 block">
+            <Label htmlFor={isEdit ? "edit_program_search" : "program_search"}>
+              Programs / Strands
+            </Label>
+          </div>
+          <div className="relative">
+            <TextInput
+              id={isEdit ? "edit_program_search" : "program_search"}
+              placeholder="Type to search programs or strands..."
+              value={programSearch}
+              onChange={(event) => {
+                setProgramSearch(event.target.value);
+                setShowProgramDropdown(Boolean(event.target.value.trim()));
+              }}
+              onFocus={() =>
+                setShowProgramDropdown(Boolean(programSearch.trim()))
+              }
+            />
+            {showProgramDropdown && programSearch.trim() && (
+              <div className="absolute z-20 mt-1 max-h-40 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-800">
+                {filteredProgramOptions.length > 0 ? (
+                  filteredProgramOptions.map((program) => (
+                    <button
+                      key={`${program.year_level}-${program.program_code}`}
+                      type="button"
+                      className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        setSelectedPrograms((previous) =>
+                          previous.includes(program.program_code)
+                            ? previous
+                            : [...previous, program.program_code],
+                        );
+                        setProgramSearch("");
+                        setShowProgramDropdown(false);
+                      }}
+                    >
+                      {program.program_code} — {program.program_name}
+                    </button>
+                  ))
+                ) : (
+                  <div className="p-2.5 text-center text-xs text-gray-500 dark:text-gray-400">
+                    No matching programs or strands found.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="mt-2 flex min-h-[42px] flex-wrap gap-1.5 rounded-lg border border-gray-200 p-2 dark:border-gray-700">
+            {selectedPrograms.length > 0 ? (
+              selectedPrograms.map((programCode) => (
+                <Badge
+                  key={programCode}
+                  color={getProgramBadgeColor(programCode)}
+                  size="sm"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{getProgramLabel(programCode)}</span>
+                    <HiX
+                      className="h-3.5 w-3.5 shrink-0 cursor-pointer hover:text-red-500"
+                      onClick={() =>
+                        setSelectedPrograms((previous) =>
+                          previous.filter((item) => item !== programCode),
+                        )
+                      }
+                    />
+                  </span>
+                </Badge>
+              ))
+            ) : (
+              <span className="self-center text-xs text-red-500 dark:text-red-400">
+                Select at least one program or strand.
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       {/* --- Toast --- */}
@@ -348,7 +703,7 @@ export default function DepartmentManagement() {
             Manage academic departments and institutional divisions.
           </p>
         </div>
-        <Button className="min-w-40" onClick={() => setOpenAddModal(true)}>
+        <Button className="min-w-40" onClick={handleOpenAddModal}>
           <FaPlus className="mr-2" />
           Add Department
         </Button>
@@ -359,20 +714,9 @@ export default function DepartmentManagement() {
         <Table hoverable>
           <TableHead>
             <TableRow>
-              <TableHeadCell onClick={() => handleSorting("dept_name")}>
-                <div className="flex cursor-pointer text-blue-500 hover:text-blue-700 hover:underline dark:hover:text-blue-300">
-                  Department Name
-                  {sortBy === "dept_name" ? (
-                    sortDir === "ASC" ? (
-                      <FaSortUp className="ml-1" />
-                    ) : (
-                      <FaSortDown className="ml-1" />
-                    )
-                  ) : (
-                    ""
-                  )}
-                </div>
-              </TableHeadCell>
+              <TableHeadCell>Dept. Name</TableHeadCell>
+              <TableHeadCell>Dept. Head</TableHeadCell>
+              <TableHeadCell>Programs</TableHeadCell>
               <TableHeadCell>
                 <span className="sr-only">Edit</span>
               </TableHeadCell>
@@ -380,13 +724,46 @@ export default function DepartmentManagement() {
           </TableHead>
           <TableBody className="divide-y">
             {departmentList.length > 0 ? (
-              departmentList.map((item, index) => (
+              departmentList.map((item) => (
                 <TableRow
-                  key={item.dept_name ?? index}
+                  key={item.department}
                   className="bg-white dark:border-gray-700 dark:bg-gray-800"
                 >
                   <TableCell className="font-medium whitespace-nowrap text-gray-900 dark:text-white">
-                    {item.dept_name}
+                    {item.department}
+                  </TableCell>
+                  <TableCell>
+                    {item.email ? (
+                      <span className="text-sm text-gray-700 dark:text-gray-300">
+                        {item.email}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-gray-400 dark:text-gray-500">
+                        No department head
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="max-w-[16rem] overflow-x-auto scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                      <div className="flex w-max flex-nowrap gap-1.5">
+                        {parseProgramHeadCourses(item.courses).length > 0 ? (
+                          parseProgramHeadCourses(item.courses).map((program) => (
+                            <Badge
+                              key={program}
+                              color={getProgramBadgeColor(program)}
+                              size="sm"
+                              className="shrink-0 whitespace-nowrap"
+                            >
+                              {getProgramLabel(program)}
+                            </Badge>
+                          ))
+                        ) : (
+                          <span className="text-xs text-gray-400 dark:text-gray-500">
+                            No programs
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </TableCell>
                   <TableCell>
                     <a
@@ -401,7 +778,7 @@ export default function DepartmentManagement() {
             ) : isLoading ? (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={2}
+                  colSpan={4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   <div className="flex items-center justify-center">
@@ -413,7 +790,7 @@ export default function DepartmentManagement() {
             ) : (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={2}
+                  colSpan={4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   No departments found yet.
@@ -443,36 +820,18 @@ export default function DepartmentManagement() {
             className="flex flex-col gap-4"
             onSubmit={(e) => e.preventDefault()}
           >
-            <div>
-              <div className="mb-2 block">
-                <Label htmlFor="dept_name_input">Department Name</Label>
-              </div>
-              <TextInput
-                id="dept_name_input"
-                placeholder="e.g. College of Computer Studies"
-                value={deptName}
-                onChange={handleDeptNameChange}
-                maxLength={50}
-                color={deptNameError ? "failure" : "gray"}
-                required
-              />
-              <div className="mt-1 flex justify-between text-sm">
-                <div>
-                  {deptNameError && (
-                    <p className="font-medium text-red-600">{deptNameError}</p>
-                  )}
-                </div>
-                <span className="text-gray-400 dark:text-gray-500">
-                  {deptName.length}/50
-                </span>
-              </div>
-            </div>
+            {renderDepartmentFormFields(false)}
           </form>
         </ModalBody>
         <ModalFooter>
           <Button
             onClick={handleSubmit}
-            disabled={!deptName.trim() || Boolean(deptNameError)}
+            disabled={
+              !deptName.trim() ||
+              Boolean(deptNameError) ||
+              Boolean(deptHeadEmailError) ||
+              selectedPrograms.length === 0
+            }
           >
             Save
           </Button>
@@ -490,30 +849,7 @@ export default function DepartmentManagement() {
             className="flex flex-col gap-4"
             onSubmit={(e) => e.preventDefault()}
           >
-            <div>
-              <div className="mb-2 block">
-                <Label htmlFor="edit_dept_name_input">Department Name</Label>
-              </div>
-              <TextInput
-                id="edit_dept_name_input"
-                placeholder="e.g. College of Computer Studies"
-                value={newDeptName}
-                onChange={handleNewDeptNameChange}
-                maxLength={50}
-                color={deptNameError ? "failure" : "gray"}
-                required
-              />
-              <div className="mt-1 flex justify-between text-sm">
-                <div>
-                  {deptNameError && (
-                    <p className="font-medium text-red-600">{deptNameError}</p>
-                  )}
-                </div>
-                <span className="text-gray-400 dark:text-gray-500">
-                  {newDeptName.length}/50
-                </span>
-              </div>
-            </div>
+            {renderDepartmentFormFields(true)}
           </form>
         </ModalBody>
         <ModalFooter className="flex w-full justify-between">
@@ -522,8 +858,9 @@ export default function DepartmentManagement() {
               onClick={handleUpdate}
               disabled={
                 Boolean(deptNameError) ||
+                Boolean(deptHeadEmailError) ||
                 !newDeptName.trim() ||
-                initialDeptName === newDeptName.trim()
+                selectedPrograms.length === 0
               }
             >
               Save
@@ -553,7 +890,7 @@ export default function DepartmentManagement() {
         <ModalBody className="max-h-[70vh] overflow-y-auto">
           <div className="text-center">
             <HiOutlineExclamationCircle className="mx-auto mb-4 h-14 w-14 text-gray-400 dark:text-gray-200" />
-            <h3 className="mx-auto mb-5 max-w-prose break-words text-sm leading-6 font-normal text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+            <h3 className="mx-auto mb-5 max-w-prose text-sm leading-6 font-normal [overflow-wrap:anywhere] break-words text-gray-700 sm:text-base dark:text-gray-300">
               Permanently delete this department?
             </h3>
             <DeleteConfirmationDetails

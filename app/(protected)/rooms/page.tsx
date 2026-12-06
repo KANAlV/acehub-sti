@@ -76,6 +76,7 @@ interface WorksheetWithValidation extends ExcelJS.Worksheet {
 
 const REQUIRED_HEADERS = ["Room Name", "Room Type", "Floor Level"];
 const MAX_ROW_ROOM = 10;
+const MAX_FLOOR_LEVEL = 14;
 
 export default function RoomsManagement() {
     const { instance, accounts } = useMsal();
@@ -499,15 +500,15 @@ export default function RoomsManagement() {
             error: "Please select a valid room type from the dropdown list.",
         });
 
-        // Add dropdown validation for Floor Level (Floor 1 - Floor 10)
-        const floorLevels = Array.from({ length: 10 }, (_, i) => `Floor ${i + 1}`).join(",");
+        // Add dropdown validation for Floor Level (Floor 1 - Floor 14)
+        const floorLevels = Array.from({ length: MAX_FLOOR_LEVEL }, (_, i) => `Floor ${i + 1}`).join(",");
         worksheet.dataValidations.add("C2:C1000", {
             type: "list",
             allowBlank: false,
             formulae: [`"${floorLevels}"`],
             showErrorMessage: true,
             errorTitle: "Invalid Floor Level",
-            error: "Please select a valid floor level (Floor 1 - Floor 10) from the dropdown list.",
+            error: `Please select a valid floor level (Floor 1 - Floor ${MAX_FLOOR_LEVEL}) from the dropdown list.`,
         });
 
         const buffer = await workbook.xlsx.writeBuffer();
@@ -552,7 +553,7 @@ export default function RoomsManagement() {
                 formulae: [`"${typeValues}"`],
             });
 
-            const floorLevels = Array.from({ length: 10 }, (_, i) => `Floor ${i + 1}`).join(",");
+            const floorLevels = Array.from({ length: MAX_FLOOR_LEVEL }, (_, i) => `Floor ${i + 1}`).join(",");
             worksheet.dataValidations.add("D2:D1000", {
                 type: "list",
                 allowBlank: false,
@@ -697,7 +698,7 @@ export default function RoomsManagement() {
                     const numericFloor = Number(rawFloorValue);
                     floorLevel = isNaN(numericFloor) ? 1 : numericFloor;
                 }
-                floorLevel = Math.max(1, Math.min(10, floorLevel));
+                floorLevel = Math.max(1, Math.min(MAX_FLOOR_LEVEL, floorLevel));
                 rowsToProcess.push({
                     rowNum: rowNumber,
                     name: rawName,
@@ -1163,14 +1164,14 @@ export default function RoomsManagement() {
                         </div>
 
                         <div>
-                            <Label htmlFor="floor_level">Floor Level (1 - 10) *</Label>
+                            <Label htmlFor="floor_level">Floor Level (1 - {MAX_FLOOR_LEVEL}) *</Label>
                             <Select
                                 id="floor_level"
                                 value={addFloorLevel}
                                 onChange={(e) => setAddFloorLevel(e.target.value)}
                                 className="[&_select]:max-h-40 [&_select]:overflow-y-auto"
                             >
-                                {Array.from({ length: 10 }, (_, i) => i + 1).map((floor) => (
+                                {Array.from({ length: MAX_FLOOR_LEVEL }, (_, i) => i + 1).map((floor) => (
                                     <option key={floor} value={String(floor)}>
                                         Floor {floor}
                                     </option>
@@ -1240,14 +1241,14 @@ export default function RoomsManagement() {
                         </div>
 
                         <div>
-                            <Label htmlFor="edit_floor_level">Floor Level (1 - 10) *</Label>
+                            <Label htmlFor="edit_floor_level">Floor Level (1 - {MAX_FLOOR_LEVEL}) *</Label>
                             <Select
                                 id="edit_floor_level"
                                 value={editFloorLevel}
                                 onChange={(e) => setEditFloorLevel(e.target.value)}
                                 className="[&_select]:max-h-40 [&_select]:overflow-y-auto"
                             >
-                                {Array.from({ length: 10 }, (_, i) => i + 1).map((floor) => (
+                                {Array.from({ length: MAX_FLOOR_LEVEL }, (_, i) => i + 1).map((floor) => (
                                     <option key={floor} value={String(floor)}>
                                         Floor {floor}
                                     </option>

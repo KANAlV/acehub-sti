@@ -7,11 +7,16 @@ const DAYS_OF_WEEK = [
   "Saturday",
 ];
 
-interface AvailabilityWindow {
+export interface TeacherAvailabilityWindow {
   days: string[];
   startMinutes: number;
   endMinutes: number;
 }
+
+export type TeacherEmploymentCategory =
+  | "full_time"
+  | "part_time_full_load"
+  | "part_time";
 
 function parseTime(value: unknown): number | null {
   if (typeof value !== "string") return null;
@@ -77,7 +82,26 @@ function getSlots(value: unknown): unknown[] {
   return [];
 }
 
-function getAvailabilityWindows(availability: unknown): AvailabilityWindow[] {
+function hasConfiguredAvailability(value: unknown): boolean {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    if (!parsed.trim()) return false;
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return true;
+    }
+  }
+
+  if (parsed === null || parsed === undefined) return false;
+  if (Array.isArray(parsed)) return parsed.length > 0;
+  if (typeof parsed === "object") return Object.keys(parsed).length > 0;
+  return true;
+}
+
+function getAvailabilityWindows(
+  availability: unknown,
+): TeacherAvailabilityWindow[] {
   return getSlots(availability).flatMap((slot) => {
     if (typeof slot !== "object" || slot === null) return [];
 
@@ -98,11 +122,29 @@ function getAvailabilityWindows(availability: unknown): AvailabilityWindow[] {
   });
 }
 
+export function getTeacherAvailabilityWindows(
+  availability: unknown,
+  employmentCategory?: TeacherEmploymentCategory,
+): TeacherAvailabilityWindow[] {
+  const configuredWindows = getAvailabilityWindows(availability);
+  if (configuredWindows.length > 0) return configuredWindows;
+  if (hasConfiguredAvailability(availability)) return [];
+  const days =
+    employmentCategory === "full_time" ? DAYS_OF_WEEK.slice(0, 5) : DAYS_OF_WEEK;
+  const endMinutes = employmentCategory === "full_time" ? 18 * 60 : 22 * 60;
+  return days.map((day) => ({
+    days: [day],
+    startMinutes: 7 * 60,
+    endMinutes,
+  }));
+}
+
 export function isTeacherTimeWithinAvailability(
   availability: unknown,
   day: string,
   startTime: string,
   endTime: string,
+  employmentCategory?: TeacherEmploymentCategory,
 ): boolean {
   const startMinutes = parseTime(startTime);
   const endMinutes = parseTime(endTime);
@@ -110,15 +152,7 @@ export function isTeacherTimeWithinAvailability(
     return false;
   }
 
-  const configuredWindows = getAvailabilityWindows(availability);
-  const windows =
-    configuredWindows.length > 0
-      ? configuredWindows
-      : DAYS_OF_WEEK.map((availableDay) => ({
-          days: [availableDay],
-          startMinutes: 7 * 60,
-          endMinutes: 22 * 60,
-        }));
+  const windows = getTeacherAvailabilityWindows(availability, employmentCategory);
 
   return windows.some(
     (window) =>

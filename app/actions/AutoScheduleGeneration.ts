@@ -54,7 +54,10 @@ import {
   getSubjectTimeSlotKey,
 } from "@/utils/autoScheduleSlotKeys";
 import { parseSubjectYearTerm } from "@/utils/subjectYearTerm";
-import { isTeacherTimeWithinAvailability } from "@/utils/teacherAvailability";
+import {
+  getTeacherAvailabilityWindows,
+  isTeacherTimeWithinAvailability,
+} from "@/utils/teacherAvailability";
 import {
   getSectionSubjectOfferingKey,
   getSectionSubjectOfferings,
@@ -64,6 +67,7 @@ import {
 } from "@/utils/autoScheduleTeacherAssignments";
 import { solveScheduleWithCpSat } from "@/app/actions/cpSatSolver";
 import { buildCpSatSchedulingEntries } from "@/utils/cpSatSchedule";
+import { filterRoomsByComponentType } from "@/utils/roomCompatibility";
 
 /** --- INTERFACES --- **/
 
@@ -1023,10 +1027,7 @@ export async function generateRoomAndClassSchedules(
             meetingUnits,
             meetings.length > 1 ? meetingIndex : undefined,
             componentType === "LECTURE"
-              ? getYearRoomPreferenceIds(
-                  yearRoomPreferences,
-                  subject.year_term,
-                )
+              ? getYearRoomPreferenceIds(yearRoomPreferences, subject.year_term)
               : undefined,
           );
           if (result) scheduledComponentDays.add(result.day);
@@ -1908,10 +1909,10 @@ export async function generateRoomAndClassSchedules(
 /**
  * Teacher-aware schedule generation for full auto mode.
  * Integrates teacher assignment during scheduling with employment type constraints:
+ * - All assigned teachers follow their availability windows
  * - Full-Time: weekdays only (M-F), 7AM-6PM
- * - Part-Time Full Load: follows availability and can handle evening classes
- * - Part-Time: follows availability, including Saturdays when available
- * - Part-time availability defaults to Monday-Saturday, 7AM-10PM when unset
+ * - Part-Time Full Load and Part-Time: availability can include evenings and Saturdays
+ * - Unset availability defaults to FT Monday-Friday, 7AM-6PM, or PT Monday-Saturday, 7AM-10PM
  */
 export async function generateRoomAndClassSchedulesWithTeachers(
   _name: string,
@@ -1928,8 +1929,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
   try {
     const needsAvailabilityLookup = teachersForGeneration.some(
       (teacher) =>
-        (teacher.employment_type || "").toLowerCase().includes("part") &&
-        teacher.availability === undefined,
+        teacher.availability === undefined || teacher.availability === null,
     );
     const availabilityByTeacherId = new Map<string, unknown>();
     if (needsAvailabilityLookup) {
@@ -2440,11 +2440,20 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         teacherLoad.set(teacherId, load);
       }
 
+      const teacherlessEntryCount =
+        matchingOptimization.unassignedOfferingKeys.reduce(
+          (count, offeringKey) =>
+            count +
+            (seedScheduleEntriesByOfferingKey.get(offeringKey)?.length ?? 0),
+          0,
+        );
+
       console.info("[AutoScheduleGeneration] Teacher assignment optimization", {
         offeringCount: offeringsForOptimization.length,
         assignedOfferingCount: matchingOptimization.assignments.size,
         unassignedOfferingCount:
           matchingOptimization.unassignedOfferingKeys.length,
+        teacherlessEntryCount,
         utilizedTeacherCount:
           activeTeachers.length - matchingOptimization.unusedTeacherIds.length,
         unusedTeacherCount: matchingOptimization.unusedTeacherIds.length,
@@ -2521,6 +2530,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         day,
         startTime,
         endTime,
+        getEmploymentCategory(teacher),
       );
     }
 
@@ -2900,18 +2910,16 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         const teacher = entry.teacherId
           ? teacherInfoMap.get(entry.teacherId)
           : undefined;
-        if (!teacher) return true;
+        if (!teacher) return !entry.teacherId;
+
+        if (!isTeacherWithinAvailability(teacher, day, startTime, endTime)) {
+          return false;
+        }
 
         const category = getEmploymentCategory(teacher);
         if (
           category === "full_time" &&
           (!isWeekday(day) || !isWithinDaytime(startTime, endTime))
-        ) {
-          return false;
-        }
-        if (
-          isPartTimeCategory(category) &&
-          !isTeacherWithinAvailability(teacher, day, startTime, endTime)
         ) {
           return false;
         }
@@ -3081,6 +3089,14 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         dayEndMinutes: 22 * 60,
         seedEntries: preferredRoomEntries,
         isTimeAllowed: cpSatPlacementOptions.isTimeAllowed,
+        isAvailabilityAllowed: (entry, day, startTime, endTime) => {
+          if (!entry.teacherId) return true;
+          const teacher = teacherInfoMap.get(entry.teacherId);
+          return Boolean(
+            teacher &&
+            isTeacherWithinAvailability(teacher, day, startTime, endTime),
+          );
+        },
         isBreakTime: cpSatPlacementOptions.isBreakTime,
         getRooms: cpSatPlacementOptions.getRooms,
         getPreferencePenalty: (entry) => {
@@ -3122,29 +3138,137 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         (entry) => entry.candidates.length === 0,
       );
       if (entriesWithoutCandidates.length > 0) {
-        console.error(
-          "CP-SAT has required entries without placement candidates.",
-          {
-            entries: entriesWithoutCandidates.map(
-              ({ id, sectionCode, subjectId, teacherId, durationMinutes }) => ({
-                id,
-                sectionCode,
-                subjectId,
-                teacherId,
-                durationMinutes,
-              }),
-            ),
+        const requiredEntriesById = new Map(
+          requiredEntries.map((entry) => [
+            `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
+            entry,
+          ]),
+        );
+        const candidateDiagnostics = entriesWithoutCandidates.map(
+          ({ id, sectionCode, subjectId, teacherId, durationMinutes }) => {
+            const teacher = teacherId
+              ? teacherInfoMap.get(teacherId)
+              : undefined;
+            const requiredEntry = requiredEntriesById.get(id);
+            let availableTimeSlotCount: number | null = null;
+            if (teacher) {
+              availableTimeSlotCount = 0;
+              for (const day of days) {
+                for (
+                  let startMinute = 7 * 60;
+                  startMinute + durationMinutes <= 22 * 60;
+                  startMinute += 30
+                ) {
+                  if (
+                    isTeacherWithinAvailability(
+                      teacher,
+                      day,
+                      formatRepairTime(startMinute),
+                      formatRepairTime(startMinute + durationMinutes),
+                    )
+                  ) {
+                    availableTimeSlotCount++;
+                  }
+                }
+              }
+            }
+            const roomOptionCount = requiredEntry
+              ? cpSatPlacementOptions.getRooms(requiredEntry).length
+              : null;
+
+            const candidateFailureReasons = [
+              !teacherId
+                ? "no_assigned_teacher"
+                : !teacher
+                  ? "teacher_not_found"
+                  : availableTimeSlotCount === 0
+                    ? "no_available_teacher_time_slot"
+                    : null,
+              roomOptionCount === 0 ? "no_compatible_rooms" : null,
+            ].filter((reason): reason is string => reason !== null);
+
+            return {
+              id,
+              sectionCode,
+              subjectId,
+              teacherId,
+              durationMinutes,
+              teacherFound: Boolean(teacher),
+              employmentCategory: teacher
+                ? getEmploymentCategory(teacher)
+                : null,
+              availabilityWindows: teacher
+                ? getTeacherAvailabilityWindows(
+                    teacher.availability ??
+                      availabilityByTeacherId.get(teacherId!),
+                    getEmploymentCategory(teacher),
+                  )
+                : null,
+              availableTimeSlotCount,
+              roomOptionCount,
+              candidateFailureReasons:
+                candidateFailureReasons.length > 0
+                  ? candidateFailureReasons
+                  : ["unexpected_candidate_generation_failure"],
+            };
           },
         );
+
+        console.error(
+          "CP-SAT has required entries without placement candidates.",
+          { entries: candidateDiagnostics },
+        );
+
         const missingCount = entriesWithoutCandidates.length;
+        const unassignedTeacherCount = candidateDiagnostics.filter((entry) =>
+          entry.candidateFailureReasons.includes("no_assigned_teacher"),
+        ).length;
+        const missingTeacherCount = candidateDiagnostics.filter((entry) =>
+          entry.candidateFailureReasons.includes("teacher_not_found"),
+        ).length;
+        const unavailableTimeCount = candidateDiagnostics.filter((entry) =>
+          entry.candidateFailureReasons.includes(
+            "no_available_teacher_time_slot",
+          ),
+        ).length;
+        const noCompatibleRoomCount = candidateDiagnostics.filter((entry) =>
+          entry.candidateFailureReasons.includes("no_compatible_rooms"),
+        ).length;
+        const otherCount = candidateDiagnostics.filter((entry) =>
+          entry.candidateFailureReasons.includes(
+            "unexpected_candidate_generation_failure",
+          ),
+        ).length;
         return {
           success: false,
           scheduleEntries: [],
-          error: `CP-SAT could not create placement candidates for ${missingCount} required schedule entr${missingCount === 1 ? "y" : "ies"}.`,
+          error: `No valid time and room options were found for ${missingCount} class meeting${missingCount === 1 ? "" : "s"}. Candidate issue counts: no teacher assigned=${unassignedTeacherCount}; missing teacher=${missingTeacherCount}; unavailable teacher time=${unavailableTimeCount}; no compatible room=${noCompatibleRoomCount}; other=${otherCount}.`,
         };
       }
 
-      const cpSatResult = await solveScheduleWithCpSat(cpSatEntries);
+      const teacherIds = [
+        ...new Set(
+          cpSatEntries.flatMap((entry) =>
+            entry.teacherId ? [entry.teacherId] : [],
+          ),
+        ),
+      ];
+      const teacherAvailability = Object.fromEntries(
+        teacherIds.map((teacherId) => {
+          const teacher = teacherInfoMap.get(teacherId);
+          return [
+            teacherId,
+            getTeacherAvailabilityWindows(
+              teacher?.availability ?? availabilityByTeacherId.get(teacherId),
+              teacher ? getEmploymentCategory(teacher) : undefined,
+            ),
+          ];
+        }),
+      );
+      const cpSatResult = await solveScheduleWithCpSat(
+        cpSatEntries,
+        teacherAvailability,
+      );
       if (!cpSatResult.success || !cpSatResult.assignments) {
         const error = cpSatResult.error || "CP-SAT did not return a schedule.";
         console.error("CP-SAT schedule generation failed.", { error });
@@ -3153,19 +3277,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           scheduleEntries: [],
           error,
         };
-      }
-
-      const restrictedTimeAssignments = cpSatResult.assignments.filter(
-        (assignment) => assignment.penalty >= 500_000,
-      );
-      if (restrictedTimeAssignments.length > 0) {
-        console.warn(
-          "CP-SAT used fallback placements outside configured time rules.",
-          {
-            count: restrictedTimeAssignments.length,
-            entries: restrictedTimeAssignments.map(({ id }) => id),
-          },
-        );
       }
 
       const assignmentsById = new Map(
@@ -3790,25 +3901,12 @@ function getFilteredRooms(
   requiredLabTypeId?: string | null,
   lectureRoomTypeId?: string | null,
 ): RoomForGeneration[] {
-  const availableRooms = rooms.filter((r: RoomForGeneration) => {
-    if (componentType === "LECTURE") {
-      if (lectureRoomTypeId) {
-        return r.room_type === lectureRoomTypeId;
-      }
-      return r.room_type !== requiredLabTypeId;
-    } else {
-      return r.room_type === requiredLabTypeId;
-    }
-  });
-
-  return availableRooms.length > 0
-    ? availableRooms
-    : rooms.filter((r) => {
-        if (componentType === "LECTURE" && requiredLabTypeId) {
-          return r.room_type !== requiredLabTypeId;
-        }
-        return true;
-      });
+  return filterRoomsByComponentType(
+    componentType,
+    rooms,
+    requiredLabTypeId,
+    lectureRoomTypeId,
+  );
 }
 
 function scheduleSession(

@@ -272,9 +272,6 @@ export default function ScheduleManagement() {
   // Auto Assign / Generation Specific State
   const [selectedTertiaryTerm, setSelectedTertiaryTerm] = useState("Semester 1");
   const [selectedShsTerm, setSelectedShsTerm] = useState("Term 1");
-  const [yearRoomPreferenceEnabled, setYearRoomPreferenceEnabled] = useState<
-    Record<string, boolean>
-  >({});
   const [yearRoomPreferences, setYearRoomPreferences] =
     useState<YearRoomPreferences>({});
   const [selectedRoomPreferenceYear, setSelectedRoomPreferenceYear] =
@@ -448,7 +445,6 @@ export default function ScheduleManagement() {
     setSelectedPreassignmentTemplate(null);
     setTemplateSearch("");
     setPendingTemplateConfig(null);
-    setYearRoomPreferenceEnabled({});
     setYearRoomPreferences({});
     setSelectedRoomPreferenceYear("");
     setCurriculumAdd([]);
@@ -1651,8 +1647,6 @@ export default function ScheduleManagement() {
       [...selectedLevels]
         .filter(
           (year) =>
-            yearRoomPreferenceEnabled[year] &&
-            selectedLevels.has(year) &&
             (yearRoomPreferences[year]?.length ?? 0) > 0,
         )
         .map((year) => [year, yearRoomPreferences[year]]),
@@ -2189,7 +2183,6 @@ export default function ScheduleManagement() {
     setSelectedPreassignmentTemplate(null);
     setTemplateSearch("");
     setPendingTemplateConfig(null);
-    setYearRoomPreferenceEnabled({});
     setYearRoomPreferences({});
     setSelectedRoomPreferenceYear("");
     setPendingAutoPayload(null);
@@ -2272,7 +2265,6 @@ export default function ScheduleManagement() {
               setCopyEntriesToCarry([]);
               setPendingAutoPayload(null);
               setPendingTemplateConfig(null);
-              setYearRoomPreferenceEnabled({});
               setYearRoomPreferences({});
               setSelectedRoomPreferenceYear("");
               setAddStep("selection");
@@ -2658,111 +2650,168 @@ export default function ScheduleManagement() {
                 preferences are enforced unless a teacher has preferences
                 or the selected rooms are fully occupied.
               </p>
-              <div className="grid gap-4 md:grid-cols-[minmax(210px,0.8fr)_minmax(0,1.8fr)]">
-                <div className="space-y-2">
+              <div className="grid h-[min(55vh,32rem)] min-h-0 grid-rows-2 gap-4 md:grid-cols-[minmax(210px,0.8fr)_minmax(0,1.8fr)] md:grid-rows-1">
+                <div className="flex min-h-0 flex-col gap-2">
                   <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                     Grade / Year
                   </h3>
-                  {yearRoomPreferenceOptions.map((option) => (
-                    <div
-                      key={option.value}
-                      className={`flex items-center justify-between gap-2 rounded-lg border p-3 ${
-                        selectedRoomPreferenceYear === option.value
-                          ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20"
-                          : "border-gray-200 dark:border-gray-700"
-                      }`}
-                    >
+                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 scrollbar-track-transparent scrollbar-thumb-gray-400 dark:scrollbar-thumb-gray-600">
+                    {yearRoomPreferenceOptions.map((option) => (
                       <button
                         type="button"
+                        key={option.value}
                         aria-pressed={
                           selectedRoomPreferenceYear === option.value
                         }
                         onClick={() =>
                           setSelectedRoomPreferenceYear(option.value)
                         }
-                        className="flex-1 text-left text-sm font-medium text-gray-900 dark:text-white"
+                        className={`flex items-center justify-between gap-2 rounded-lg border p-3 ${
+                          selectedRoomPreferenceYear === option.value
+                            ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20"
+                            : "border-gray-200 dark:border-gray-700"
+                        } w-full cursor-pointer text-left`}
                       >
-                        {option.label}
+                        <span className="text-sm font-medium text-gray-900 dark:text-white">
+                          {option.label}
+                        </span>
+                        <span
+                          className={`shrink-0 text-sm font-medium ${
+                            (yearRoomPreferences[option.value]?.length ?? 0) > 0
+                              ? "text-green-600 dark:text-green-400"
+                              : "text-red-600 dark:text-red-400"
+                          }`}
+                        >
+                          {(yearRoomPreferences[option.value]?.length ?? 0) > 0
+                            ? "Enabled"
+                            : "Disabled"}
+                        </span>
                       </button>
-                      <ToggleSwitch
-                        checked={!!yearRoomPreferenceEnabled[option.value]}
-                        label="Enable"
-                        onChange={(checked) =>
-                          setYearRoomPreferenceEnabled((current) => ({
-                            ...current,
-                            [option.value]: checked,
-                          }))
-                        }
-                      />
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
 
-                <div className="min-w-0 space-y-3">
-                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-                    {yearRoomPreferenceOptions.find(
-                      (option) =>
-                        option.value === selectedRoomPreferenceYear,
-                    )?.label || "Rooms"} lecture rooms
-                  </h3>
-                  {isLoadingGenerationRooms ? (
-                    <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-600 dark:text-gray-300">
-                      <Spinner size="sm" />
-                      Loading lecture rooms...
-                    </div>
-                  ) : generationRoomsByFloor.length === 0 ? (
-                    <p className="rounded-lg border border-gray-200 p-4 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                      No lecture rooms are available.
-                    </p>
-                  ) : (
-                    <Accordion alwaysOpen className="border-0 divide-y-0">
-                      {generationRoomsByFloor.map(([floor, rooms]) => (
-                        <AccordionPanel key={floor}>
-                          <AccordionTitle>{floor}</AccordionTitle>
-                          <AccordionContent>
-                            <div className="grid gap-2 sm:grid-cols-2">
-                              {rooms.map((room) => (
-                                <label
-                                  key={room.room_id}
-                                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-800 dark:border-gray-700 dark:text-gray-200"
-                                >
-                                  <Checkbox
-                                    checked={(
-                                      yearRoomPreferences[
-                                        selectedRoomPreferenceYear
-                                      ] || []
-                                    ).includes(room.room_id)}
-                                    onChange={(event) => {
-                                      const checked = event.target.checked;
-                                      setYearRoomPreferences((current) => {
-                                        const selectedRooms = new Set(
-                                          current[
-                                            selectedRoomPreferenceYear
-                                          ] || [],
-                                        );
-                                        if (checked) {
-                                          selectedRooms.add(room.room_id);
+                <div className="flex min-h-0 min-w-0 flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                      {yearRoomPreferenceOptions.find(
+                        (option) =>
+                          option.value === selectedRoomPreferenceYear,
+                      )?.label || "Rooms"} lecture rooms
+                    </h3>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto pr-1 scrollbar-track-transparent scrollbar-thumb-gray-400 dark:scrollbar-thumb-gray-600">
+                    {isLoadingGenerationRooms ? (
+                      <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-600 dark:text-gray-300">
+                        <Spinner size="sm" />
+                        Loading lecture rooms...
+                      </div>
+                    ) : generationRoomsByFloor.length === 0 ? (
+                      <p className="rounded-lg border border-gray-200 p-4 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                        No lecture rooms are available.
+                      </p>
+                    ) : (
+                      <Accordion alwaysOpen className="border-0 divide-y-0">
+                        {generationRoomsByFloor.map(([floor, rooms]) => {
+                          const selectedRooms = new Set(
+                            yearRoomPreferences[selectedRoomPreferenceYear] ||
+                              [],
+                          );
+                          const selectedRoomCount = rooms.filter((room) =>
+                            selectedRooms.has(room.room_id),
+                          ).length;
+                          const allRoomsSelected =
+                            rooms.length > 0 && selectedRoomCount === rooms.length;
+                          const someRoomsSelected =
+                            selectedRoomCount > 0 && !allRoomsSelected;
+
+                          return (
+                            <AccordionPanel key={floor}>
+                              <div className="relative">
+                                <input
+                                  type="checkbox"
+                                  checked={allRoomsSelected}
+                                  ref={(element) => {
+                                    if (element) {
+                                      element.indeterminate = someRoomsSelected;
+                                    }
+                                  }}
+                                  onChange={() =>
+                                    setYearRoomPreferences((current) => {
+                                      const selectedRoomIds = new Set(
+                                        current[selectedRoomPreferenceYear] ||
+                                          [],
+                                      );
+                                      const shouldSelectAll = rooms.some(
+                                        (room) =>
+                                          !selectedRoomIds.has(room.room_id),
+                                      );
+
+                                      rooms.forEach((room) => {
+                                        if (shouldSelectAll) {
+                                          selectedRoomIds.add(room.room_id);
                                         } else {
-                                          selectedRooms.delete(room.room_id);
+                                          selectedRoomIds.delete(room.room_id);
                                         }
-                                        return {
-                                          ...current,
-                                          [selectedRoomPreferenceYear]: [
-                                            ...selectedRooms,
-                                          ],
-                                        };
                                       });
-                                    }}
-                                  />
-                                  <span>{room.room_name || "Unnamed room"}</span>
-                                </label>
-                              ))}
-                            </div>
-                          </AccordionContent>
-                        </AccordionPanel>
-                      ))}
-                    </Accordion>
-                  )}
+
+                                      return {
+                                        ...current,
+                                        [selectedRoomPreferenceYear]: [
+                                          ...selectedRoomIds,
+                                        ],
+                                      };
+                                    })
+                                  }
+                                  className="absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 cursor-pointer rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                  aria-label={`Select all rooms on ${floor}`}
+                                />
+                                <AccordionTitle className="pl-10">
+                                  {floor}
+                                </AccordionTitle>
+                              </div>
+                              <AccordionContent>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  {rooms.map((room) => (
+                                    <label
+                                      key={room.room_id}
+                                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-800 dark:border-gray-700 dark:text-gray-200"
+                                    >
+                                      <Checkbox
+                                        checked={selectedRooms.has(room.room_id)}
+                                        onChange={(event) => {
+                                          const checked = event.target.checked;
+                                          setYearRoomPreferences((current) => {
+                                            const selectedRooms = new Set(
+                                              current[
+                                                selectedRoomPreferenceYear
+                                              ] || [],
+                                            );
+                                            if (checked) {
+                                              selectedRooms.add(room.room_id);
+                                            } else {
+                                              selectedRooms.delete(room.room_id);
+                                            }
+                                            return {
+                                              ...current,
+                                              [selectedRoomPreferenceYear]: [
+                                                ...selectedRooms,
+                                              ],
+                                            };
+                                          });
+                                        }}
+                                      />
+                                      <span>{room.room_name || "Unnamed room"}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </AccordionContent>
+                            </AccordionPanel>
+                          );
+                        })}
+                      </Accordion>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

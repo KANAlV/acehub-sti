@@ -958,6 +958,7 @@ export default function TeachersManagement() {
 
   /** --- Table Functions --- **/
   const handleTeacherSorting = useCallback((sortBy: string) => {
+    setLoading(true);
     setSortTeachersBy((prevSort) => {
       setSortTeachersDir((prevDir) => {
         const newDir = sortBy === prevSort && prevDir === "ASC" ? "DESC" : "ASC";

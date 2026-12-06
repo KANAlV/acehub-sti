@@ -44,6 +44,12 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
     startTime: string,
     endTime: string,
   ) => boolean;
+  isAvailabilityAllowed?: (
+    entry: T,
+    day: string,
+    startTime: string,
+    endTime: string,
+  ) => boolean;
   isBreakTime: (day: string, startTime: string, endTime: string) => boolean;
   getRooms: (entry: T) => readonly CpSatRoomOption[];
   getPreferencePenalty: (entry: T) => number;
@@ -105,6 +111,10 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
       ) {
         const startTime = formatTime(startMinute);
         const endTime = formatTime(startMinute + durationMinutes);
+        const availabilityAllowed =
+          options.isAvailabilityAllowed?.(entry, day, startTime, endTime) ??
+          true;
+        if (!availabilityAllowed) continue;
         const timeAllowed = options.isTimeAllowed(
           entry,
           day,

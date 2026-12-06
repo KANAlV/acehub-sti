@@ -4,6 +4,7 @@ import type {
   CpSatPlacementCandidate,
   CpSatSchedulingEntry,
 } from "@/utils/cpSatSchedule";
+import type { TeacherAvailabilityWindow } from "@/utils/teacherAvailability";
 
 export interface CpSatScheduleAssignment extends CpSatPlacementCandidate {
   id: string;
@@ -16,9 +17,14 @@ export interface CpSatSolveResult {
   error?: string;
 }
 
-const DEFAULT_SOLVER_URL = "https://cp-sat-acehub.vercel.app/api/solve";
+export type CpSatTeacherAvailability = Record<
+  string,
+  TeacherAvailabilityWindow[]
+>;
+
+const DEFAULT_SOLVER_URL = "http://cp-sat-acehub.vercel.app";
 const CP_SAT_REQUEST_TIMEOUT_MS = 210_000;
-const MAX_ENTRIES = 400;
+const MAX_ENTRIES = 1_000;
 const MAX_CANDIDATES = 30_000;
 const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
 const VALID_DAYS = new Set([
@@ -56,6 +62,7 @@ function isValidCandidate(
 
 export async function solveScheduleWithCpSat(
   entries: CpSatSchedulingEntry[],
+  teacherAvailability: CpSatTeacherAvailability = {},
 ): Promise<CpSatSolveResult> {
   if (
     !Array.isArray(entries) ||
@@ -69,6 +76,7 @@ export async function solveScheduleWithCpSat(
   }
 
   const ids = new Set<string>();
+  const teacherIds = new Set<string>();
   let totalCandidates = 0;
   for (const entry of entries) {
     if (
@@ -106,7 +114,49 @@ export async function solveScheduleWithCpSat(
       };
     }
     ids.add(entry.id);
+    if (entry.teacherId) teacherIds.add(entry.teacherId);
     totalCandidates += entry.candidates.length;
+  }
+
+  if (
+    !teacherAvailability ||
+    typeof teacherAvailability !== "object" ||
+    Array.isArray(teacherAvailability)
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid teacher availability data.",
+    };
+  }
+  for (const teacherId of teacherIds) {
+    const windows = teacherAvailability[teacherId];
+    if (
+      !Object.hasOwn(teacherAvailability, teacherId) ||
+      !Array.isArray(windows) ||
+      windows.length === 0 ||
+      windows.length > 64 ||
+      !windows.every(
+        (window) =>
+          window &&
+          Array.isArray(window.days) &&
+          window.days.length > 0 &&
+          window.days.length <= VALID_DAYS.size &&
+          window.days.every(
+            (day) => typeof day === "string" && VALID_DAYS.has(day),
+          ) &&
+          Number.isInteger(window.startMinutes) &&
+          window.startMinutes >= 0 &&
+          window.startMinutes < 24 * 60 &&
+          Number.isInteger(window.endMinutes) &&
+          window.endMinutes > window.startMinutes &&
+          window.endMinutes <= 24 * 60,
+      )
+    ) {
+      return {
+        success: false,
+        error: "The CP-SAT request has invalid teacher availability data.",
+      };
+    }
   }
 
   if (totalCandidates > MAX_CANDIDATES) {
@@ -141,7 +191,7 @@ export async function solveScheduleWithCpSat(
     return { success: false, error: "The CP-SAT service URL must use HTTPS." };
   }
 
-  const payload = JSON.stringify({ version: 1, entries });
+  const payload = JSON.stringify({ version: 1, entries, teacherAvailability });
   if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
     return {
       success: false,
@@ -165,6 +215,16 @@ export async function solveScheduleWithCpSat(
       status?: unknown;
       assignments?: unknown;
     } | null;
+    if (
+      response.status === 409 &&
+      body?.version === 1 &&
+      body.status === "INFEASIBLE"
+    ) {
+      return {
+        success: false,
+        error: "CP-SAT did not find a feasible schedule.",
+      };
+    }
     if (!response.ok || !body || body.version !== 1) {
       return {
         success: false,

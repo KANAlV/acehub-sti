@@ -33,6 +33,180 @@ export async function fetchActiveScheduleName() {
   }
 }
 
+/** --- Program Heads --- **/
+
+export interface ProgramHeadRecord {
+  department: string;
+  email: string | null;
+  courses: unknown | null;
+}
+
+export interface ProgramHeadInput {
+  department: string;
+  email?: string | null;
+  courses?: unknown | null;
+}
+
+function serializeProgramHeadCourses(courses: unknown): string | null {
+  if (courses == null) return null;
+
+  const serialized = JSON.stringify(courses);
+  if (serialized === undefined) {
+    throw new Error("Courses must be a valid JSON value.");
+  }
+
+  return serialized;
+}
+
+export async function fetchProgramHeads(
+  limit: number = 10,
+  page: number = 1,
+  search?: string | null,
+): Promise<{
+  success: boolean;
+  data: ProgramHeadRecord[];
+  error?: string;
+}> {
+  try {
+    const safeLimit = Number.isFinite(limit)
+      ? Math.max(1, Math.trunc(limit))
+      : 10;
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.trunc(page)) : 1;
+    const offset = (safePage - 1) * safeLimit;
+    const searchParam = search?.trim() ? search.trim() : null;
+
+    const data = await sql<ProgramHeadRecord[]>`
+      SELECT * FROM public.program_head_read(
+        ${safeLimit},
+        ${offset},
+        ${searchParam}
+      );
+    `;
+
+    return { success: true, data: [...data] };
+  } catch (error) {
+    console.error("Failed to fetch program heads:", error);
+    return {
+      success: false,
+      data: [],
+      error: (error as Error).message || "Failed to fetch program heads.",
+    };
+  }
+}
+
+export async function fetchProgramHeadsCount(search?: string | null): Promise<{
+  success: boolean;
+  count: number;
+  error?: string;
+}> {
+  try {
+    const searchParam = search?.trim() ? search.trim() : null;
+    const [result] = await sql<{ program_head_count: number | string }[]>`
+      SELECT public.program_head_count(${searchParam}) AS program_head_count;
+    `;
+
+    return { success: true, count: Number(result?.program_head_count ?? 0) };
+  } catch (error) {
+    console.error("Failed to fetch program head count:", error);
+    return {
+      success: false,
+      count: 0,
+      error: (error as Error).message || "Failed to fetch program head count.",
+    };
+  }
+}
+
+export async function createProgramHead(input: ProgramHeadInput): Promise<{
+  success: boolean;
+  data?: ProgramHeadRecord;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<ProgramHeadRecord[]>`
+      SELECT * FROM public.program_head_create(
+        ${input.department},
+        ${input.email ?? null},
+        ${serializeProgramHeadCourses(input.courses)}::jsonb
+      );
+    `;
+
+    if (!data)
+      return { success: false, error: "Program head was not created." };
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to create program head:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create program head.",
+    };
+  }
+}
+
+export async function updateProgramHead(
+  currentDepartment: string,
+  input: ProgramHeadInput,
+): Promise<{
+  success: boolean;
+  data?: ProgramHeadRecord;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<ProgramHeadRecord[]>`
+      SELECT * FROM public.program_head_update(
+        ${currentDepartment},
+        ${input.department},
+        ${input.email ?? null},
+        ${serializeProgramHeadCourses(input.courses)}::jsonb
+      );
+    `;
+
+    if (!data) {
+      const [createdData] = await sql<ProgramHeadRecord[]>`
+        SELECT * FROM public.program_head_create(
+          ${input.department},
+          ${input.email ?? null},
+          ${serializeProgramHeadCourses(input.courses)}::jsonb
+        );
+      `;
+
+      if (!createdData) {
+        return { success: false, error: "Program head could not be created." };
+      }
+
+      return { success: true, data: createdData };
+    }
+
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to update program head:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to update program head.",
+    };
+  }
+}
+
+export async function deleteProgramHead(department: string): Promise<{
+  success: boolean;
+  data?: ProgramHeadRecord;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<ProgramHeadRecord[]>`
+      SELECT * FROM public.program_head_delete(${department});
+    `;
+
+    if (!data) return { success: false, error: "Program head was not found." };
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to delete program head:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to delete program head.",
+    };
+  }
+}
+
 /*************
  * TIMETABLE *
  *************/
@@ -548,7 +722,10 @@ export async function checkScheduleNameAvailability(scheduleName: string) {
     console.error("Failed to check schedule name availability:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to check schedule name.",
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to check schedule name.",
       data: false,
     };
   }
@@ -3723,11 +3900,7 @@ export async function createMaqCluster(actor: string, clusterName: string) {
       SELECT maq_cluster_create(${clusterName});
     `;
 
-    await createLog(
-      "",
-      "create_maq_cluster",
-      `cluster_name: '${clusterName}'`,
-    );
+    await createLog("", "create_maq_cluster", `cluster_name: '${clusterName}'`);
 
     return {
       success: true,
@@ -3837,11 +4010,7 @@ export async function deleteMaqCluster(actor: string, clusterName: string) {
       SELECT maq_cluster_delete(${clusterName});
     `;
 
-    await createLog(
-      "",
-      "delete_maq_cluster",
-      `cluster_name: '${clusterName}'`,
-    );
+    await createLog("", "delete_maq_cluster", `cluster_name: '${clusterName}'`);
 
     return { success: true };
   } catch (error) {
@@ -5374,11 +5543,7 @@ export async function removeFromBlacklist(actor: string, blacklistId: string) {
       SELECT manage_blacklist_delete(${blacklistId}::UUID);
     `;
 
-    await createLog(
-      "",
-      "remove_blacklist",
-      `blacklist_id: '${blacklistId}'`,
-    );
+    await createLog("", "remove_blacklist", `blacklist_id: '${blacklistId}'`);
 
     return { success: true };
   } catch (error) {
