@@ -35,6 +35,12 @@ import {
   updateUser,
   fetchRoles,
 } from "@/app/actions/system";
+import {
+  grantSuperadmin,
+  hasMaxSuperadmins,
+  fetchSuperadminCandidates,
+  manageSuperadminAccount,
+} from "@/app/actions/superadmin";
 import { fetchUserRole } from "@/app/actions/user";
 import { FaPlus, FaSortDown, FaSortUp, FaUserSlash } from "react-icons/fa6";
 import { HiCheck, HiExclamation, HiX, HiSearch, HiTrash } from "react-icons/hi";
@@ -50,6 +56,14 @@ interface User {
   email: string;
   role_name: string;
   is_blacklisted: boolean;
+}
+
+interface SuperadminCandidate {
+  user_id: string;
+  username: string | null;
+  email: string;
+  role_name: string | null;
+  is_blacklisted: boolean | null;
 }
 
 interface Roles {
@@ -89,11 +103,11 @@ function RoleSearchDropdown({
 
   const availableRoles = roles.filter((role) => {
     const roleName = normalizeRoleName(role.role_name);
+    if (roleName === "superadmin") return false;
     return (
-      (roleName !== "superuser" && roleName !== "superadmin") ||
-      (currentRoleName === "superuser" && roleName === "superuser") ||
-      (currentRoleName === "superadmin" &&
-        (roleName === "superuser" || roleName === "superadmin"))
+      roleName !== "superuser" ||
+      currentRoleName === "superuser" ||
+      currentRoleName === "superadmin"
     );
   });
   const filteredRoles = availableRoles.filter((role) =>
@@ -235,6 +249,33 @@ export default function UsersManagement() {
   const [openEditUserModal, setOpenEditUserModal] = useState(false);
   const [openBlacklistModal, setOpenBlacklistModal] = useState(false);
   const [openDeleteUserModal, setOpenDeleteUserModal] = useState(false);
+  const [openManageSuperadminModal, setOpenManageSuperadminModal] =
+    useState(false);
+  const [openGrantSuperadminModal, setOpenGrantSuperadminModal] =
+    useState(false);
+  const [managedSuperadminId, setManagedSuperadminId] = useState("");
+  const [grantTargetId, setGrantTargetId] = useState("");
+  const [successorUserId, setSuccessorUserId] = useState("");
+  const [successorSearch, setSuccessorSearch] = useState("");
+  const [successorCandidates, setSuccessorCandidates] = useState<
+    SuperadminCandidate[]
+  >([]);
+  const [isLoadingSuccessors, setIsLoadingSuccessors] = useState(false);
+  const [superadminManagementMode, setSuperadminManagementMode] = useState<
+    "transfer" | "demote"
+  >("transfer");
+  const [outgoingRole, setOutgoingRole] = useState<"superuser" | "viewer">(
+    "viewer",
+  );
+  const [outgoingAccountAction, setOutgoingAccountAction] = useState<
+    "viewer" | "blacklist"
+  >("viewer");
+  const [transferCountdown, setTransferCountdown] = useState(3);
+  const [isManagingSuperadmin, setIsManagingSuperadmin] =
+    useState(false);
+  const [isGrantingSuperadmin, setIsGrantingSuperadmin] = useState(false);
+  const [isCheckingSuperadminLimit, setIsCheckingSuperadminLimit] =
+    useState(false);
 
   // --- Toggle Switch States for Edit Mode --- //
   const [isEditUsernameEnabled, setIsEditUsernameEnabled] = useState(false);
@@ -260,6 +301,13 @@ export default function UsersManagement() {
   const [baseEmail, setBaseEmail] = useState("");
   const [baseRoleName, setBaseRoleName] = useState("viewer");
   const selectedUser = users.find((item) => item.user_id === rowID);
+  const managedSuperadmin = users.find(
+    (item) => item.user_id === managedSuperadminId,
+  );
+  const grantTarget = users.find((item) => item.user_id === grantTargetId);
+  const successor = successorCandidates.find(
+    (item) => item.user_id === successorUserId,
+  );
 
   // --- Pagination Constants --- //
   const maxRowUser = 10;
@@ -528,6 +576,185 @@ export default function UsersManagement() {
     );
   }
 
+  function showSuperadminError(message: string) {
+    setToastMessage(message);
+    setToastType("error");
+    setShowToast(true);
+  }
+
+  function openManageSuperadmin(user: User) {
+    if (
+      currentRoleName !== "superadmin" ||
+      normalizeRoleName(user.role_name) !== "superadmin" ||
+      user.email.trim().toLowerCase() === username?.trim().toLowerCase() ||
+      isManagingSuperadmin
+    ) {
+      return;
+    }
+
+    setManagedSuperadminId(user.user_id);
+    setSuccessorUserId("");
+    setSuccessorSearch("");
+    setSuperadminManagementMode("transfer");
+    setOutgoingRole("viewer");
+    setOutgoingAccountAction("viewer");
+    setTransferCountdown(3);
+    setOpenManageSuperadminModal(true);
+  }
+
+  async function openGrantSuperadmin(user: User) {
+    if (
+      currentRoleName !== "superadmin" ||
+      normalizeRoleName(user.role_name) === "superadmin" ||
+      user.is_blacklisted ||
+      user.email.trim().toLowerCase() === username?.trim().toLowerCase() ||
+      isCheckingSuperadminLimit
+    ) {
+      return;
+    }
+
+    setGrantTargetId(user.user_id);
+    setIsCheckingSuperadminLimit(true);
+    try {
+      const response = await hasMaxSuperadmins();
+      if (!response.success) {
+        setGrantTargetId("");
+        showSuperadminError(
+          response.error ?? "Could not check the Superadmin limit.",
+        );
+        return;
+      }
+
+      if (response.hasMaxSuperadmins) {
+        setGrantTargetId("");
+        showSuperadminError(
+          "The Superadmin limit has been reached. Select another Superadmin in the Superadmin Management column to transfer or demote their access.",
+        );
+        return;
+      }
+
+      setTransferCountdown(3);
+      setOpenGrantSuperadminModal(true);
+    } catch {
+      setGrantTargetId("");
+      showSuperadminError(
+        "Could not check the Superadmin limit. Please try again.",
+      );
+    } finally {
+      setIsCheckingSuperadminLimit(false);
+    }
+  }
+
+  function closeSuperadminModals() {
+    if (isManagingSuperadmin || isGrantingSuperadmin) return;
+    setOpenManageSuperadminModal(false);
+    setOpenGrantSuperadminModal(false);
+    setManagedSuperadminId("");
+    setGrantTargetId("");
+    setSuccessorUserId("");
+    setSuccessorSearch("");
+    setOutgoingRole("viewer");
+    setTransferCountdown(3);
+  }
+
+  async function handleSuperadminManagement() {
+    if (
+      !managedSuperadmin ||
+      (superadminManagementMode === "transfer" && !successor) ||
+      transferCountdown > 0 ||
+      isManagingSuperadmin
+    ) {
+      return;
+    }
+
+    setIsManagingSuperadmin(true);
+    try {
+      const isTransfer = superadminManagementMode === "transfer";
+      const response = await manageSuperadminAccount(
+        managedSuperadmin.user_id,
+        managedSuperadmin.email,
+        isTransfer ? successor?.user_id ?? null : null,
+        isTransfer ? successor?.email ?? null : null,
+        outgoingRole,
+        outgoingAccountAction,
+      );
+
+      if (response.success) {
+        const accountName =
+          managedSuperadmin.username || managedSuperadmin.email;
+        const outgoingRoleLabel =
+          outgoingRole === "superuser" ? "Admin" : "Viewer";
+        const successMessage = isTransfer
+          ? `Superadmin access transferred from ${accountName} to ${successor?.email}. ${accountName}'s role is now ${outgoingRoleLabel}.${outgoingAccountAction === "blacklist" ? ` ${accountName} was also blacklisted.` : ""}`
+          : `${accountName}'s role is now ${outgoingRoleLabel}${outgoingAccountAction === "blacklist" ? " and the account was blacklisted" : ""}.`;
+        setToastMessage(successMessage);
+        setToastType("success");
+        toastTimer();
+        setOpenManageSuperadminModal(false);
+        setManagedSuperadminId("");
+        setSuccessorUserId("");
+        void getUsers(
+          searchTerm,
+          sortUsersBy,
+          sortUsersDir,
+          maxRowUser,
+          currentUserPage,
+        );
+      } else {
+        showSuperadminError(
+          response.error ?? "Failed to update Superadmin access.",
+        );
+      }
+    } catch {
+      showSuperadminError(
+        "Superadmin access could not be updated. Please try again.",
+      );
+    } finally {
+      setIsManagingSuperadmin(false);
+    }
+  }
+
+  async function handleSuperadminGrant() {
+    if (!grantTarget || transferCountdown > 0 || isGrantingSuperadmin) {
+      return;
+    }
+
+    setIsGrantingSuperadmin(true);
+    try {
+      const response = await grantSuperadmin(
+        grantTarget.user_id,
+        grantTarget.email,
+      );
+
+      if (response.success) {
+        setToastMessage(
+          `Superadmin access granted to ${grantTarget.email}. Your role was not changed.`,
+        );
+        setToastType("success");
+        toastTimer();
+        setOpenGrantSuperadminModal(false);
+        setGrantTargetId("");
+        void getUsers(
+          searchTerm,
+          sortUsersBy,
+          sortUsersDir,
+          maxRowUser,
+          currentUserPage,
+        );
+      } else {
+        showSuperadminError(
+          response.error ?? "Failed to grant Superadmin access.",
+        );
+      }
+    } catch {
+      showSuperadminError(
+        "Superadmin access could not be granted. Please try again.",
+      );
+    } finally {
+      setIsGrantingSuperadmin(false);
+    }
+  }
+
   async function handleUserDelete() {
     if (!canDeleteUser(selectedUser)) return;
 
@@ -631,6 +858,66 @@ export default function UsersManagement() {
 
     void getCurrentRole();
   }, [username]);
+
+  useEffect(() => {
+    if (
+      !openManageSuperadminModal ||
+      superadminManagementMode !== "transfer"
+    ) {
+      setSuccessorCandidates([]);
+      return;
+    }
+
+    let isCurrentRequest = true;
+    setIsLoadingSuccessors(true);
+    const searchTimer = setTimeout(() => {
+      void fetchSuperadminCandidates(successorSearch)
+        .then((response) => {
+          if (!isCurrentRequest) return;
+
+          if (response.success) {
+            setSuccessorCandidates(response.data ?? []);
+          } else {
+            setSuccessorCandidates([]);
+            setToastMessage(
+              response.error ?? "Could not load eligible successor accounts.",
+            );
+            setToastType("error");
+            setShowToast(true);
+          }
+        })
+        .catch(() => {
+          if (!isCurrentRequest) return;
+          setSuccessorCandidates([]);
+          setToastMessage("Could not load eligible successor accounts.");
+          setToastType("error");
+          setShowToast(true);
+        })
+        .finally(() => {
+          if (isCurrentRequest) setIsLoadingSuccessors(false);
+        });
+    }, 250);
+
+    return () => {
+      isCurrentRequest = false;
+      clearTimeout(searchTimer);
+    };
+  }, [openManageSuperadminModal, successorSearch, superadminManagementMode]);
+
+  useEffect(() => {
+    if (
+      (!openManageSuperadminModal && !openGrantSuperadminModal) ||
+      transferCountdown <= 0
+    ) {
+      return;
+    }
+
+    const countdownTimer = setTimeout(() => {
+      setTransferCountdown((remaining) => Math.max(0, remaining - 1));
+    }, 1000);
+
+    return () => clearTimeout(countdownTimer);
+  }, [openGrantSuperadminModal, openManageSuperadminModal, transferCountdown]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -775,6 +1062,12 @@ export default function UsersManagement() {
                 </div>
               </TableHeadCell>
 
+              {currentRoleName === "superadmin" && (
+                <TableHeadCell className="whitespace-nowrap">
+                  Superadmin Management
+                </TableHeadCell>
+              )}
+
               <TableHeadCell>
                 <span className="sr-only">Edit</span>
               </TableHeadCell>
@@ -801,15 +1094,49 @@ export default function UsersManagement() {
                   </TableCell>
                   <TableCell>{item.email}</TableCell>
                   <TableCell className="capitalize">{item.role_name}</TableCell>
+                  {currentRoleName === "superadmin" && (
+                    <TableCell className="min-w-40">
+                      {normalizeRoleName(item.role_name) === "superadmin" ? (
+                        item.email.trim().toLowerCase() ===
+                        username?.trim().toLowerCase() ? (
+                          <span className="text-sm text-gray-500 dark:text-gray-400">
+                            Current account
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isManagingSuperadmin}
+                            onClick={() => openManageSuperadmin(item)}
+                            className="text-primary-600 dark:text-primary-500 cursor-pointer text-left font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            Manage Superadmin
+                          </button>
+                        )
+                      ) : !item.is_blacklisted &&
+                        item.email.trim().toLowerCase() !==
+                          username?.trim().toLowerCase() ? (
+                        <button
+                          type="button"
+                          disabled={isCheckingSuperadminLimit}
+                          onClick={() => void openGrantSuperadmin(item)}
+                          className="text-primary-600 dark:text-primary-500 cursor-pointer text-left font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isCheckingSuperadminLimit
+                            ? "Checking limit..."
+                            : "Grant Superadmin"}
+                        </button>
+                      ) : null}
+                    </TableCell>
+                  )}
                   <TableCell>
-                    {canEditUser(item) && (
-                      <a
+                    {canEditUser(item) && !item.is_blacklisted && (
+                      <button
+                        type="button"
                         onClick={() => loadEditData(item.user_id)}
                         className="text-primary-600 dark:text-primary-500 cursor-pointer font-medium hover:underline"
-                        hidden={item.is_blacklisted}
                       >
                         Edit
-                      </a>
+                      </button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -817,7 +1144,7 @@ export default function UsersManagement() {
             ) : isLoading ? (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={currentRoleName === "superadmin" ? 5 : 4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   <div className="flex items-center justify-center">
@@ -829,7 +1156,7 @@ export default function UsersManagement() {
             ) : (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={currentRoleName === "superadmin" ? 5 : 4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   {searchTerm
@@ -1092,6 +1419,441 @@ export default function UsersManagement() {
             </div>
           </div>
         </ModalBody>
+      </Modal>
+
+      {/* --- Superadmin Management Modal --- */}
+      <Modal
+        show={openManageSuperadminModal}
+        size="lg"
+        onClose={closeSuperadminModals}
+      >
+        <ModalHeader className="px-4 py-4 sm:p-5">
+          Manage Superadmin Account
+        </ModalHeader>
+        <ModalBody className="min-h-0 max-h-[calc(90dvh-11rem)] overflow-y-auto p-4 sm:max-h-[calc(90dvh-12rem)] sm:p-6">
+          <div className="space-y-4">
+            <div
+              role="alert"
+              className="flex gap-3 rounded-lg border border-yellow-300 bg-yellow-50 p-4 text-sm text-yellow-900 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200"
+            >
+              <HiExclamation className="mt-0.5 h-5 w-5 shrink-0" />
+              <p>
+                This changes another Superadmin account. The selected account
+                can be managed even if its owner is unavailable to sign in.
+                Review the account and action before confirming.
+              </p>
+            </div>
+
+            <section className="min-w-0 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+              <h3 className="mb-3 text-sm font-semibold text-gray-900 dark:text-white">
+                Selected Superadmin
+              </h3>
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div className="min-w-0">
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Name
+                  </dt>
+                  <dd className="break-words font-medium text-gray-900 dark:text-white">
+                    {managedSuperadmin?.username ||
+                      managedSuperadmin?.email.split("@")[0] ||
+                      "—"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Email
+                  </dt>
+                  <dd className="break-words font-medium text-gray-900 dark:text-white">
+                    {managedSuperadmin?.email || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Current role
+                  </dt>
+                  <dd className="capitalize font-medium text-gray-900 dark:text-white">
+                    {managedSuperadmin?.role_name || "—"}
+                  </dd>
+                </div>
+              </dl>
+              {managedSuperadmin?.is_blacklisted && (
+                <p className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+                  This account is currently blacklisted.
+                </p>
+              )}
+            </section>
+
+            <fieldset className="space-y-3">
+              <legend className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
+                Choose an action
+              </legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                    superadminManagementMode === "transfer"
+                      ? "border-cyan-500 bg-cyan-50 dark:border-cyan-500 dark:bg-cyan-900/20"
+                      : "border-gray-200 dark:border-gray-700"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="superadmin-management-mode"
+                    value="transfer"
+                    checked={superadminManagementMode === "transfer"}
+                    onChange={() => {
+                      setSuperadminManagementMode("transfer");
+                      setTransferCountdown(3);
+                    }}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium text-gray-900 dark:text-white">
+                      Transfer this Superadmin role
+                    </span>
+                    <span className="mt-1 block text-sm text-gray-600 dark:text-gray-300">
+                      Promote an eligible user and choose the role for this
+                      account.
+                    </span>
+                  </span>
+                </label>
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                    superadminManagementMode === "demote"
+                      ? "border-cyan-500 bg-cyan-50 dark:border-cyan-500 dark:bg-cyan-900/20"
+                      : "border-gray-200 dark:border-gray-700"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="superadmin-management-mode"
+                    value="demote"
+                    checked={superadminManagementMode === "demote"}
+                    onChange={() => {
+                      setSuperadminManagementMode("demote");
+                      setSuccessorUserId("");
+                      setTransferCountdown(3);
+                    }}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium text-gray-900 dark:text-white">
+                      Demote this Superadmin
+                    </span>
+                    <span className="mt-1 block text-sm text-gray-600 dark:text-gray-300">
+                      Remove Superadmin access and choose the resulting role.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            {superadminManagementMode === "transfer" && (
+              <div className="space-y-3">
+                <div>
+                  <Label htmlFor="successor-search">
+                    Search eligible successor accounts
+                  </Label>
+                  <TextInput
+                    id="successor-search"
+                    type="search"
+                    icon={HiSearch}
+                    placeholder="Search name, email, or role..."
+                    value={successorSearch}
+                    onChange={(event) => {
+                      setSuccessorSearch(event.target.value);
+                      setSuccessorUserId("");
+                      setTransferCountdown(3);
+                    }}
+                  />
+                </div>
+                <div
+                  role="listbox"
+                  aria-label="Eligible successor accounts"
+                  aria-busy={isLoadingSuccessors}
+                  className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700"
+                >
+                  {isLoadingSuccessors ? (
+                    <div className="flex items-center justify-center gap-2 p-4 text-sm text-gray-500 dark:text-gray-400">
+                      <Spinner size="sm" />
+                      Searching eligible accounts...
+                    </div>
+                  ) : successorCandidates.length > 0 ? (
+                    <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+                      {successorCandidates.map((candidate) => {
+                        const isSelected =
+                          successorUserId === candidate.user_id;
+
+                        return (
+                          <li key={candidate.user_id}>
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                if (successorUserId !== candidate.user_id) {
+                                  setSuccessorUserId(candidate.user_id);
+                                  setTransferCountdown(3);
+                                }
+                              }}
+                              className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors ${
+                                isSelected
+                                  ? "bg-cyan-50 dark:bg-cyan-900/30"
+                                  : "bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700"
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-medium text-gray-900 dark:text-white">
+                                  {candidate.username ||
+                                    candidate.email.split("@")[0]}
+                                </span>
+                                <span className="block break-all text-xs text-gray-500 dark:text-gray-400">
+                                  {candidate.email}
+                                </span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-2">
+                                <span className="rounded-full bg-gray-100 px-2 py-1 text-xs capitalize text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                                  {candidate.role_name || "No role"}
+                                </span>
+                                {isSelected && (
+                                  <HiCheck
+                                    aria-hidden="true"
+                                    className="h-4 w-4 text-cyan-700 dark:text-cyan-300"
+                                  />
+                                )}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                      No eligible accounts found. Try another search or choose
+                      demotion.
+                    </p>
+                  )}
+                </div>
+                {successor && (
+                  <div className="rounded-lg bg-cyan-50 p-3 text-sm text-cyan-900 dark:bg-cyan-900/20 dark:text-cyan-100">
+                    Successor: {successor.username || successor.email} ·{" "}
+                    {successor.email} · Current role: {successor.role_name || "No role"}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold text-gray-900 dark:text-white">
+                Role after Superadmin access is removed
+              </legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {([
+                  {
+                    value: "viewer",
+                    label: "Viewer",
+                    description: "Basic access (recommended).",
+                  },
+                  {
+                    value: "superuser",
+                    label: "Admin",
+                    description: "Retains Admin access to user management.",
+                  },
+                ] as const).map((role) => (
+                  <label
+                    key={role.value}
+                    className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 ${
+                      outgoingRole === role.value
+                        ? "border-cyan-500 bg-cyan-50 dark:border-cyan-500 dark:bg-cyan-900/20"
+                        : "border-gray-200 dark:border-gray-700"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="superadmin-outgoing-role"
+                      value={role.value}
+                      checked={outgoingRole === role.value}
+                      onChange={() => {
+                        setOutgoingRole(role.value);
+                        setTransferCountdown(3);
+                      }}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-gray-900 dark:text-white">
+                        {role.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-gray-600 dark:text-gray-300">
+                        {role.description}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                    Blacklist the selected account
+                  </h3>
+                  <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+                    {outgoingAccountAction === "blacklist"
+                      ? `The selected account will be assigned ${outgoingRole === "superuser" ? "Admin" : "Viewer"} and blacklisted.`
+                      : `Off by default. The account will be assigned ${outgoingRole === "superuser" ? "Admin" : "Viewer"} and remain active.`}
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={outgoingAccountAction === "blacklist"}
+                  label="Blacklist selected account"
+                  onChange={(checked) => {
+                    setOutgoingAccountAction(checked ? "blacklist" : "viewer");
+                    setTransferCountdown(3);
+                  }}
+                />
+              </div>
+            </div>
+
+            <p
+              aria-live="polite"
+              className="text-center text-sm text-gray-600 dark:text-gray-300"
+            >
+              {transferCountdown > 0
+                ? `Review the details. Confirmation will be available in ${transferCountdown} second${transferCountdown === 1 ? "" : "s"}.`
+                : "Review complete. You may now confirm this change."}
+            </p>
+          </div>
+        </ModalBody>
+        <ModalFooter className="flex flex-col-reverse items-stretch gap-2 p-4 sm:flex-row sm:items-center sm:justify-end sm:p-6">
+          <Button
+            className="w-full sm:w-auto"
+            color="alternative"
+            disabled={isManagingSuperadmin}
+            onClick={closeSuperadminModals}
+          >
+            Cancel
+          </Button>
+          <Button
+            className="w-full !bg-red-700 !text-white hover:!bg-red-800 focus:ring-4 focus:ring-red-300 disabled:!bg-gray-500 disabled:!text-white disabled:opacity-100 sm:w-auto"
+            color="failure"
+            disabled={
+              !managedSuperadmin ||
+              (superadminManagementMode === "transfer" && !successor) ||
+              transferCountdown > 0 ||
+              isManagingSuperadmin
+            }
+            onClick={handleSuperadminManagement}
+          >
+            {isManagingSuperadmin ? (
+              <span className="flex items-center gap-2">
+                <Spinner size="sm" /> Updating...
+              </span>
+            ) : transferCountdown > 0 ? (
+              `Wait ${transferCountdown}s`
+            ) : superadminManagementMode === "transfer" ? (
+              "Confirm transfer"
+            ) : outgoingAccountAction === "blacklist" ? (
+              "Confirm demotion and blacklist"
+            ) : (
+              "Confirm demotion"
+            )}
+          </Button>
+        </ModalFooter>
+      </Modal>
+
+      {/* --- Grant Superadmin Modal --- */}
+      <Modal
+        show={openGrantSuperadminModal}
+        size="lg"
+        onClose={closeSuperadminModals}
+      >
+        <ModalHeader>Grant Superadmin Access</ModalHeader>
+        <ModalBody className="max-h-[75vh] overflow-y-auto">
+          <div className="space-y-5">
+            <div
+              role="alert"
+              className="flex gap-3 rounded-lg border border-yellow-300 bg-yellow-50 p-4 text-sm text-yellow-900 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200"
+            >
+              <HiExclamation className="mt-0.5 h-5 w-5 shrink-0" />
+              <p>
+                Are you sure you want to grant this account Superadmin access?
+                Your own role will remain unchanged. Review the account details
+                before confirming.
+              </p>
+            </div>
+
+            <section className="min-w-0 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+              <h3 className="mb-3 text-sm font-semibold text-gray-900 dark:text-white">
+                New Superadmin
+              </h3>
+              <dl className="space-y-3 text-sm">
+                <div>
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Name
+                  </dt>
+                  <dd className="break-words font-medium text-gray-900 dark:text-white">
+                    {grantTarget?.username ||
+                      grantTarget?.email.split("@")[0] ||
+                      "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Email
+                  </dt>
+                  <dd className="break-all font-medium text-gray-900 dark:text-white">
+                    {grantTarget?.email || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Current role
+                  </dt>
+                  <dd className="capitalize font-medium text-gray-900 dark:text-white">
+                    {grantTarget?.role_name || "—"}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            <p
+              aria-live="polite"
+              className="text-center text-sm text-gray-600 dark:text-gray-300"
+            >
+              {transferCountdown > 0
+                ? `Review the details. Confirmation will be available in ${transferCountdown} second${transferCountdown === 1 ? "" : "s"}.`
+                : "Review complete. You may now confirm the grant."}
+            </p>
+          </div>
+        </ModalBody>
+        <ModalFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            className="w-full sm:w-auto"
+            color="alternative"
+            disabled={isGrantingSuperadmin}
+            onClick={closeSuperadminModals}
+          >
+            Cancel
+          </Button>
+          <Button
+            className="w-full sm:w-auto"
+            color="failure"
+            disabled={
+              !grantTarget || transferCountdown > 0 || isGrantingSuperadmin
+            }
+            onClick={handleSuperadminGrant}
+          >
+            {isGrantingSuperadmin ? (
+              <span className="flex items-center gap-2">
+                <Spinner size="sm" /> Granting...
+              </span>
+            ) : transferCountdown > 0 ? (
+              `Wait ${transferCountdown}s`
+            ) : (
+              "Yes, grant Superadmin"
+            )}
+          </Button>
+        </ModalFooter>
       </Modal>
     </>
   );
