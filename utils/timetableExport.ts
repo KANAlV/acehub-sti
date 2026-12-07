@@ -77,39 +77,39 @@ function formatTimeSimple(hours: number, mins: number): string {
 /**
  * Try to infer a year label from a section name.
  * Examples:
- *   "SHS111" → "Grade 11"
- *   "SHS121" → "Grade 12"
+ *   "STEM111" → "Grade 11"
+ *   "STEM211" → "Grade 12"
+ *   "BSTM111" → "1st Year"
  *   "BSIT111" → "1st Year"
- *   "BSIT211" → "2nd Year"
- *   "BSIT311" → "3rd Year"
- *   "BSIT411" → "4th Year"
- *   "BSBA511" → "5th Year"
+ *   "BSIT311" → "2nd Year"
+ *   "BSIT511" → "3rd Year"
+ *   "BSIT711" → "4th Year"
  */
 function inferYearFromSection(section: string): string | null {
   const s = section.toUpperCase();
 
-  // SHS strands: ABM, HUMSS, STEM, TVL, GAS, BSTM, ITMAWD, etc.
-  // Section codes like "STEM111" (Grade 11) or "STEM211" (Grade 12)
-  // The digit after the strand name indicates the grade: 1 = Grade 11, 2 = Grade 12
-  const shsStrandMatch = s.match(/^(ABM|HUMSS|STEM|TVL|GAS|BSTM|ITMAWD)(\d)/);
+  // SHS section codes use 1 for Grade 11 and 2 for Grade 12 after the program code.
+  const shsStrandMatch = s.match(
+    /^(ASSH|SHS|ABM|HUMSS|STEM|TVL|GAS|ITMAWD)(\d)/,
+  );
   if (shsStrandMatch) {
     const gradeDigit = parseInt(shsStrandMatch[2], 10);
     if (gradeDigit === 1) return "Grade 11";
     if (gradeDigit === 2) return "Grade 12";
   }
 
-  // Tertiary – look for pattern like BSIT1xx, BSBA2xx etc.
+  // Tertiary sections encode the year and term in the first digit after the program.
   const match = s.match(/(\d)(\d{2})$/);
   if (match) {
-    const yearNum = parseInt(match[1], 10);
-    if (yearNum >= 1 && yearNum <= 5) {
+    const yearTermNum = parseInt(match[1], 10);
+    if (yearTermNum >= 1 && yearTermNum <= 8) {
+      const yearNum = Math.ceil(yearTermNum / 2);
       const ordinals = [
         "",
         "1st Year",
         "2nd Year",
         "3rd Year",
         "4th Year",
-        "5th Year",
       ];
       return ordinals[yearNum] || `${yearNum}th Year`;
     }
@@ -658,7 +658,6 @@ export async function exportByYear(
     "2nd Year",
     "3rd Year",
     "4th Year",
-    "5th Year",
   ];
 
   const sortedYears = Array.from(yearEntries.keys()).sort(
@@ -833,7 +832,6 @@ export function getUniqueYears(entries: LocalTimetableEntry[]): string[] {
     "2nd Year",
     "3rd Year",
     "4th Year",
-    "5th Year",
   ];
   return Array.from(years).sort(
     (a, b) => yearOrder.indexOf(a) - yearOrder.indexOf(b),
@@ -853,6 +851,45 @@ export function getUniqueSections(entries: LocalTimetableEntry[]): string[] {
     if (!isNaN(numB)) return 1;
     return a.localeCompare(b);
   });
+}
+
+export interface SectionsByProgram {
+  program: string;
+  years: { year: string; sections: string[] }[];
+}
+
+export function getSectionsByProgram(
+  entries: LocalTimetableEntry[],
+): SectionsByProgram[] {
+  const sectionsByProgram = new Map<string, Map<string, string[]>>();
+
+  getUniqueSections(entries).forEach((section) => {
+    const program = inferProgramFromSection(section);
+    const year = inferYearFromSection(section) ?? "Other";
+    const years = sectionsByProgram.get(program) ?? new Map<string, string[]>();
+    const sections = years.get(year) ?? [];
+
+    sections.push(section);
+    years.set(year, sections);
+    sectionsByProgram.set(program, years);
+  });
+
+  const yearOrder = [
+    "Grade 11",
+    "Grade 12",
+    "1st Year",
+    "2nd Year",
+    "3rd Year",
+    "4th Year",
+    "Other",
+  ];
+
+  return Array.from(sectionsByProgram, ([program, years]) => ({
+    program,
+    years: Array.from(years, ([year, sections]) => ({ year, sections })).sort(
+      (a, b) => yearOrder.indexOf(a.year) - yearOrder.indexOf(b.year),
+    ),
+  })).sort((a, b) => a.program.localeCompare(b.program));
 }
 
 export function getUniqueTeachers(entries: LocalTimetableEntry[]): string[] {

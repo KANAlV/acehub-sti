@@ -5,6 +5,7 @@ import React, {
   useState,
   useCallback,
   useRef,
+  useMemo,
   ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -73,6 +74,7 @@ import {
   getUniquePrograms,
   getUniqueYears,
   getUniqueSections,
+  getSectionsByProgram,
   getUniqueTeachers,
 } from "@/utils/timetableExport";
 import { generateSubjectAbv } from "@/utils/NameAbbreviator";
@@ -801,9 +803,43 @@ export default function ScheduleTimetableClient({
   const [selectedExportSections, setSelectedExportSections] = useState<
     string[]
   >([]);
+  const [sectionSearchQuery, setSectionSearchQuery] = useState("");
 
   // Teacher checkboxes
   const [selectedTeachers, setSelectedTeachers] = useState<string[]>([]);
+
+  const sectionSearchTerm = sectionSearchQuery.trim().toLowerCase();
+  const filteredSectionGroups = useMemo(
+    () =>
+      getSectionsByProgram(changedSchedules)
+        .map((group) => {
+          if (
+            !sectionSearchTerm ||
+            group.program.toLowerCase().includes(sectionSearchTerm)
+          ) {
+            return group;
+          }
+
+          return {
+            ...group,
+            years: group.years
+              .map((yearGroup) => {
+                if (yearGroup.year.toLowerCase().includes(sectionSearchTerm)) {
+                  return yearGroup;
+                }
+                return {
+                  ...yearGroup,
+                  sections: yearGroup.sections.filter((section) =>
+                    section.toLowerCase().includes(sectionSearchTerm),
+                  ),
+                };
+              })
+              .filter((yearGroup) => yearGroup.sections.length > 0),
+          };
+        })
+        .filter((group) => group.years.length > 0),
+    [changedSchedules, sectionSearchTerm],
+  );
 
   const DAYS_CONFIG = [
     { id: 0, name: "Whole Week" },
@@ -3355,7 +3391,7 @@ export default function ScheduleTimetableClient({
                         </span>
                       </label>
                     ))}
-                  </div>
+                </div>
                 </div>
               </div>
             )}
@@ -3451,45 +3487,157 @@ export default function ScheduleTimetableClient({
             {/* TAB: By Section */}
             {exportTab === "section" && (
               <div className="space-y-4">
-                <div>
-                  <h4 className="text-sm font-bold text-gray-900 dark:text-white">
-                    Select Sections
-                  </h4>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Each selected section will be exported as a separate sheet
-                    with one timetable.
-                  </p>
-                </div>
-                <div className="max-h-60 overflow-y-auto rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-                  <div className="grid grid-cols-4 gap-2 select-none">
-                    {getUniqueSections(changedSchedules).map((section) => (
-                      <label
-                        key={section}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedExportSections.includes(section)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedExportSections((prev) => [
-                                ...prev,
-                                section,
-                              ]);
-                            } else {
-                              setSelectedExportSections((prev) =>
-                                prev.filter((s) => s !== section),
-                              );
-                            }
-                          }}
-                          className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                        />
-                        <span className="text-gray-700 dark:text-gray-300">
-                          {section}
-                        </span>
-                      </label>
-                    ))}
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+                      Select Sections
+                    </h4>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Each selected section will be exported as a separate sheet
+                      with one timetable.
+                    </p>
                   </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedExportSections(
+                          getUniqueSections(changedSchedules),
+                        )
+                      }
+                      className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedExportSections([])}
+                      className="text-xs font-medium text-gray-600 hover:underline dark:text-gray-400"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <TextInput
+                  id="export-section-search"
+                  icon={HiSearch}
+                  sizing="sm"
+                  placeholder="Search program, year, or section..."
+                  value={sectionSearchQuery}
+                  onChange={(event) => setSectionSearchQuery(event.target.value)}
+                />
+                <div className="max-h-80 overflow-y-auto rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                  {filteredSectionGroups.length > 0 ? (
+                    <Accordion collapseAll className="space-y-2 border-none">
+                      {filteredSectionGroups.map((group) => (
+                        <AccordionPanel key={group.program}>
+                          <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                            <div className="flex w-full items-center justify-between gap-2 pr-2">
+                              <span>{group.program}</span>
+                              <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
+                                {group.years.reduce(
+                                  (total, yearGroup) =>
+                                    total + yearGroup.sections.length,
+                                  0,
+                                )} sections
+                              </span>
+                            </div>
+                          </AccordionTitle>
+                          <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                            <div className="space-y-4">
+                              {group.years.map((yearGroup) => {
+                                const selectedCount =
+                                  yearGroup.sections.filter((section) =>
+                                    selectedExportSections.includes(section),
+                                  ).length;
+                                const allSelected =
+                                  selectedCount === yearGroup.sections.length;
+
+                                return (
+                                  <div key={yearGroup.year} className="space-y-2">
+                                    <div className="flex items-center justify-between border-b border-gray-100 pb-1 dark:border-gray-700">
+                                      <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-200">
+                                        <input
+                                          type="checkbox"
+                                          checked={allSelected}
+                                          onChange={(event) => {
+                                            if (event.target.checked) {
+                                              setSelectedExportSections((prev) =>
+                                                Array.from(
+                                                  new Set([
+                                                    ...prev,
+                                                    ...yearGroup.sections,
+                                                  ]),
+                                                ),
+                                              );
+                                            } else {
+                                              setSelectedExportSections((prev) =>
+                                                prev.filter(
+                                                  (section) =>
+                                                    !yearGroup.sections.includes(
+                                                      section,
+                                                    ),
+                                                ),
+                                              );
+                                            }
+                                          }}
+                                          className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                        />
+                                        {yearGroup.year}
+                                      </label>
+                                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                                        {selectedCount}/
+                                        {yearGroup.sections.length} selected
+                                      </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                      {yearGroup.sections.map((section) => (
+                                        <label
+                                          key={section}
+                                          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={selectedExportSections.includes(
+                                              section,
+                                            )}
+                                            onChange={(event) => {
+                                              if (event.target.checked) {
+                                                setSelectedExportSections((prev) =>
+                                                  prev.includes(section)
+                                                    ? prev
+                                                    : [...prev, section],
+                                                );
+                                              } else {
+                                                setSelectedExportSections((prev) =>
+                                                  prev.filter(
+                                                    (selected) =>
+                                                      selected !== section,
+                                                  ),
+                                                );
+                                              }
+                                            }}
+                                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                          />
+                                          <span className="text-gray-700 dark:text-gray-300">
+                                            {section}
+                                          </span>
+                                        </label>
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </AccordionContent>
+                        </AccordionPanel>
+                      ))}
+                    </Accordion>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+                      No programs or sections match your search.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
