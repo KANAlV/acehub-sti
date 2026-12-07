@@ -37,7 +37,6 @@ import {
 } from "@/app/actions/system";
 import {
   grantSuperadmin,
-  hasMaxSuperadmins,
   fetchSuperadminCandidates,
   manageSuperadminAccount,
 } from "@/app/actions/superadmin";
@@ -75,7 +74,6 @@ interface RoleSearchDropdownProps {
   id: string;
   roles: Roles[];
   value: string;
-  currentRoleName: string;
   onChange: (roleName: string) => void;
 }
 
@@ -87,7 +85,6 @@ function RoleSearchDropdown({
   id,
   roles,
   value,
-  currentRoleName,
   onChange,
 }: RoleSearchDropdownProps) {
   const [searchTerm, setSearchTerm] = useState("");
@@ -103,12 +100,7 @@ function RoleSearchDropdown({
 
   const availableRoles = roles.filter((role) => {
     const roleName = normalizeRoleName(role.role_name);
-    if (roleName === "superadmin") return false;
-    return (
-      roleName !== "superuser" ||
-      currentRoleName === "superuser" ||
-      currentRoleName === "superadmin"
-    );
+    return roleName !== "superadmin" && roleName !== "superuser";
   });
   const filteredRoles = availableRoles.filter((role) =>
     role.role_name.toLowerCase().includes(searchTerm.trim().toLowerCase()),
@@ -164,7 +156,7 @@ function RoleSearchDropdown({
           autoComplete="off"
           placeholder="Search roles..."
           value={isOpen ? searchTerm : value}
-          onFocus={() => {
+          onClick={() => {
             setSearchTerm("");
             setIsOpen(true);
           }}
@@ -274,8 +266,6 @@ export default function UsersManagement() {
   const [isManagingSuperadmin, setIsManagingSuperadmin] =
     useState(false);
   const [isGrantingSuperadmin, setIsGrantingSuperadmin] = useState(false);
-  const [isCheckingSuperadminLimit, setIsCheckingSuperadminLimit] =
-    useState(false);
 
   // --- Toggle Switch States for Edit Mode --- //
   const [isEditUsernameEnabled, setIsEditUsernameEnabled] = useState(false);
@@ -580,69 +570,6 @@ export default function UsersManagement() {
     setToastMessage(message);
     setToastType("error");
     setShowToast(true);
-  }
-
-  function openManageSuperadmin(user: User) {
-    if (
-      currentRoleName !== "superadmin" ||
-      normalizeRoleName(user.role_name) !== "superadmin" ||
-      user.email.trim().toLowerCase() === username?.trim().toLowerCase() ||
-      isManagingSuperadmin
-    ) {
-      return;
-    }
-
-    setManagedSuperadminId(user.user_id);
-    setSuccessorUserId("");
-    setSuccessorSearch("");
-    setSuperadminManagementMode("transfer");
-    setOutgoingRole("viewer");
-    setOutgoingAccountAction("viewer");
-    setTransferCountdown(3);
-    setOpenManageSuperadminModal(true);
-  }
-
-  async function openGrantSuperadmin(user: User) {
-    if (
-      currentRoleName !== "superadmin" ||
-      normalizeRoleName(user.role_name) === "superadmin" ||
-      user.is_blacklisted ||
-      user.email.trim().toLowerCase() === username?.trim().toLowerCase() ||
-      isCheckingSuperadminLimit
-    ) {
-      return;
-    }
-
-    setGrantTargetId(user.user_id);
-    setIsCheckingSuperadminLimit(true);
-    try {
-      const response = await hasMaxSuperadmins();
-      if (!response.success) {
-        setGrantTargetId("");
-        showSuperadminError(
-          response.error ?? "Could not check the Superadmin limit.",
-        );
-        return;
-      }
-
-      if (response.hasMaxSuperadmins) {
-        setGrantTargetId("");
-        showSuperadminError(
-          "The Superadmin limit has been reached. Select another Superadmin in the Superadmin Management column to transfer or demote their access.",
-        );
-        return;
-      }
-
-      setTransferCountdown(3);
-      setOpenGrantSuperadminModal(true);
-    } catch {
-      setGrantTargetId("");
-      showSuperadminError(
-        "Could not check the Superadmin limit. Please try again.",
-      );
-    } finally {
-      setIsCheckingSuperadminLimit(false);
-    }
   }
 
   function closeSuperadminModals() {
@@ -1062,12 +989,6 @@ export default function UsersManagement() {
                 </div>
               </TableHeadCell>
 
-              {currentRoleName === "superadmin" && (
-                <TableHeadCell className="whitespace-nowrap">
-                  Superadmin Management
-                </TableHeadCell>
-              )}
-
               <TableHeadCell>
                 <span className="sr-only">Edit</span>
               </TableHeadCell>
@@ -1094,40 +1015,6 @@ export default function UsersManagement() {
                   </TableCell>
                   <TableCell>{item.email}</TableCell>
                   <TableCell className="capitalize">{item.role_name}</TableCell>
-                  {currentRoleName === "superadmin" && (
-                    <TableCell className="min-w-40">
-                      {normalizeRoleName(item.role_name) === "superadmin" ? (
-                        item.email.trim().toLowerCase() ===
-                        username?.trim().toLowerCase() ? (
-                          <span className="text-sm text-gray-500 dark:text-gray-400">
-                            Current account
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isManagingSuperadmin}
-                            onClick={() => openManageSuperadmin(item)}
-                            className="text-primary-600 dark:text-primary-500 cursor-pointer text-left font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            Manage Superadmin
-                          </button>
-                        )
-                      ) : !item.is_blacklisted &&
-                        item.email.trim().toLowerCase() !==
-                          username?.trim().toLowerCase() ? (
-                        <button
-                          type="button"
-                          disabled={isCheckingSuperadminLimit}
-                          onClick={() => void openGrantSuperadmin(item)}
-                          className="text-primary-600 dark:text-primary-500 cursor-pointer text-left font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {isCheckingSuperadminLimit
-                            ? "Checking limit..."
-                            : "Grant Superadmin"}
-                        </button>
-                      ) : null}
-                    </TableCell>
-                  )}
                   <TableCell>
                     {canEditUser(item) && !item.is_blacklisted && (
                       <button
@@ -1144,7 +1031,7 @@ export default function UsersManagement() {
             ) : isLoading ? (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={currentRoleName === "superadmin" ? 5 : 4}
+                  colSpan={4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   <div className="flex items-center justify-center">
@@ -1156,7 +1043,7 @@ export default function UsersManagement() {
             ) : (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={currentRoleName === "superadmin" ? 5 : 4}
+                  colSpan={4}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   {searchTerm
@@ -1235,7 +1122,6 @@ export default function UsersManagement() {
                 id="role_name"
                 roles={roles}
                 value={inputRoleName}
-                currentRoleName={currentRoleName}
                 onChange={setInputRoleName}
               />
             </div>
@@ -1295,7 +1181,6 @@ export default function UsersManagement() {
                 id="edit_role_name"
                 roles={roles}
                 value={newRoleName}
-                currentRoleName={currentRoleName}
                 onChange={editRoleName}
               />
             </div>
