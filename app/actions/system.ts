@@ -2350,6 +2350,7 @@ export async function deleteProgram(actor: string, programCode: string) {
 export interface SubjectInput {
   curriculum?: string | null;
   program_code?: string | null;
+  department?: string | null;
   course_code: string;
   course_name: string;
   lecture_units?: number;
@@ -2369,6 +2370,7 @@ export interface SubjectRecord {
   lab_type: string | null;
   lab_type_name: string | null;
   year_term: string | null;
+  department?: string | null;
 }
 
 /* SEARCH SUBJECTS WITH CURRICULUM ARRAY FILTER (LIMIT 10) */
@@ -2557,7 +2559,8 @@ export async function createSubject(actor: string, input: SubjectInput) {
                  ${input.lecture_units ?? 0.0},
                  ${input.lab_units ?? 0.0},
                  ${input.lab_type || null},
-                 ${input.year_term || null}
+                 ${input.year_term || null},
+                 ${input.department || null}
              );
     `;
 
@@ -2597,7 +2600,8 @@ export async function updateSubject(
                  ${input.lecture_units ?? null},
                  ${input.lab_units ?? null},
                  ${input.lab_type ?? null},
-                 ${input.year_term ?? null}
+                 ${input.year_term ?? null},
+                 ${input.department ?? null}
              );
     `;
 
@@ -2613,7 +2617,8 @@ export async function updateSubject(
         lecture_units: '${input.lecture_units ?? null}' |  
         lab_units: '${input.lab_units ?? null}' | 
         lab_type: '${input.lab_type ?? null}' |
-        year_term: '${input.year_term ?? null}'
+        year_term: '${input.year_term ?? null}' |
+        department: '${input.department ?? null}'
     `,
     );
 
