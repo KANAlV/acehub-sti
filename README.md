@@ -136,3 +136,13 @@ npm install @azure/msal-react @azure/msal-browser
 ```
 
 ---
+
+## Superadmin Login Configuration
+
+Local superadmin sign-in requires these server-only environment variables:
+
+- `SUPERADMIN_AUTH_SECRET`: a stable secret of at least 32 bytes, used for password hashing and signing the `HttpOnly` session cookie. Keep it unchanged while existing superadmin passwords are in use.
+- `SUPERADMIN_BOOTSTRAP_PASSWORD`: a private initial password of at least 12 characters, used only when the superadmin table is empty.
+- `SUPERADMIN_BOOTSTRAP_USERNAME`: optional initial user ID; defaults to `superadmin`.
+
+The first superadmin is created only when the table is empty and the submitted credentials match the configured bootstrap credentials. Do not use a public default password or commit secret values to source control.

@@ -2,6 +2,7 @@
 import sql from "@/lib/database";
 import { cookies } from "next/headers";
 import { authorizeUserAccess } from "@/utils/userAuthorization";
+import { getSuperadminSession } from "@/lib/superadmin-auth";
 
 export interface AuthSyncResponse {
   authorized: boolean;
@@ -59,6 +60,30 @@ export async function syncUserToDatabase(email: string, username: string) {
 }
 
 export async function fetchUserRole(email: string) {
+  const superadminSession = await getSuperadminSession();
+  if (superadminSession) {
+    return {
+      success: true,
+      data: {
+        username: superadminSession.name,
+        role_name: "superadmin",
+        superuser: true,
+        booking: true,
+        personal_schedule: true,
+        academic_qualification: true,
+        schedules: true,
+        courses: true,
+        rooms: true,
+        subjects: true,
+        teachers: true,
+        maq: true,
+        fcce: true,
+        help: true,
+        config: true,
+      },
+    };
+  }
+
   try {
     const cookieStore = await cookies();
     const cookie = cookieStore.get("user_email");

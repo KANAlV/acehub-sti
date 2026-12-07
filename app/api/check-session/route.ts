@@ -1,9 +1,20 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import sql from "@/lib/database";
+import { getSuperadminSession } from "@/lib/superadmin-auth";
 
 export async function GET() {
   try {
+    const superadminSession = await getSuperadminSession();
+    if (superadminSession) {
+      return NextResponse.json({
+        authenticated: true,
+        isSuperadmin: true,
+        email: `superadmin:${superadminSession.superadminId}`,
+        username: superadminSession.name,
+      });
+    }
+
     const cookieStore = await cookies();
     const cookie = cookieStore.get("user_email");
 

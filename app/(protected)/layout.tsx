@@ -83,18 +83,21 @@ export default function ProtectedLayout({
   children: React.ReactNode;
 }) {
   const { instance, accounts } = useMsal();
-  const { sessionEmail, sessionName } = useSession();
+  const { sessionEmail, sessionName, isSuperadmin } = useSession();
   const msalAccount = instance.getActiveAccount() || accounts[0];
 
-  // Fallback to cookie session when MSAL memory is empty (after page reload)
-  const account =
-    msalAccount ||
-    (sessionEmail
-      ? {
-          username: sessionEmail,
-          name: sessionName || sessionEmail.split("@")[0],
-        }
-      : null);
+  const account = isSuperadmin
+    ? {
+        username: sessionEmail || "superadmin",
+        name: sessionName || "Superadmin",
+      }
+    : msalAccount ||
+      (sessionEmail
+        ? {
+            username: sessionEmail,
+            name: sessionName || sessionEmail.split("@")[0],
+          }
+        : null);
 
   const router = useRouter();
   const pathname = usePathname();
@@ -201,6 +204,27 @@ export default function ProtectedLayout({
     setIsProgramHead(false);
     setIsTeacherAssignmentAdmin(false);
 
+    if (isSuperadmin) {
+      setIsTeacherAssignmentAdmin(true);
+      setPermissions({
+        booking: true,
+        personal_schedule: true,
+        academic_qualification: true,
+        schedules: true,
+        courses: true,
+        rooms: true,
+        subjects: true,
+        teachers: true,
+        maq: true,
+        fcce: true,
+        help: true,
+        config: true,
+        superuser: true,
+      });
+      setLoading(false);
+      return;
+    }
+
     const username = account.username;
 
     async function loadPermissions() {
@@ -248,7 +272,7 @@ export default function ProtectedLayout({
     }
 
     void loadPermissions();
-  }, [account?.username]);
+  }, [account?.username, isSuperadmin]);
 
   /* --- Permission Check ---*/
   useEffect(() => {
@@ -264,7 +288,7 @@ export default function ProtectedLayout({
 
   /** --- Logoff Checker --- **/
   useEffect(() => {
-    if (!account?.username) return;
+    if (!account?.username || isSuperadmin) return;
 
     let isCancelled = false;
     let isLoggingOut = false;
@@ -311,7 +335,7 @@ export default function ProtectedLayout({
       isCancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [account?.username, instance, pathname, router]);
+  }, [account?.username, instance, isSuperadmin, pathname, router]);
 
   function closeToast() {
     setShowToast(false);
@@ -322,7 +346,7 @@ export default function ProtectedLayout({
   useEffect(() => {
     async function fetchProfilePicture() {
       // Skip profile picture fetch if using cookie-only session (no MSAL tokens in memory)
-      if (!msalAccount) return;
+      if (!msalAccount || isSuperadmin) return;
 
       const request = {
         scopes: ["User.Read"],
@@ -374,7 +398,7 @@ export default function ProtectedLayout({
     }
 
     void fetchProfilePicture();
-  }, [msalAccount, instance]);
+  }, [isSuperadmin, msalAccount, instance]);
 
   const userInitials = account?.name
     ? account.name
@@ -386,14 +410,14 @@ export default function ProtectedLayout({
 
   // Set httpOnly cookie when the current account is available (fresh login or page reload)
   useEffect(() => {
-    if (account?.username) {
+    if (account?.username && !isSuperadmin) {
       fetch("/api/set-user-cookie", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: account.username }),
       }).catch((err) => console.warn("Failed to set user_email cookie:", err));
     }
-  }, [account?.username]);
+  }, [account?.username, isSuperadmin]);
 
   function redirectPage(page: string) {
     if (!pathname.toLowerCase().endsWith(page.toLowerCase())) {

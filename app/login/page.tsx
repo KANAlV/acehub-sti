@@ -5,25 +5,49 @@ import { DarkThemeToggle, Spinner } from "flowbite-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authorizeAndSyncUser } from "@/app/actions/user";
+import { authenticateSuperadmin } from "@/app/actions/superadmin";
 import {
   seedConfiguration,
   seedDepartments,
   seedRoomTypes,
 } from "@/app/actions/system";
 import Image from "next/image";
+import { useSession } from "@/app/providers";
+
+function HRText({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-3 py-1 text-xs text-gray-400">
+      <span className="h-px flex-1 bg-gray-200 dark:bg-gray-700" />
+      <span>{text}</span>
+      <span className="h-px flex-1 bg-gray-200 dark:bg-gray-700" />
+    </div>
+  );
+}
 
 export default function LoginPage() {
   const { instance, accounts, inProgress } = useMsal();
+  const { isSuperadmin } = useSession();
   const router = useRouter();
   const [isSyncing, setIsSyncing] = useState(false);
   const [isLoginLoading, setIsLoginLoading] = useState(false);
   const [isLoginCancelled, setIsLoginCancelled] = useState(false);
+  const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
+  const [adminUsername, setAdminUsername] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminLoginError, setAdminLoginError] = useState("");
+  const [isAdminLoginLoading, setIsAdminLoginLoading] = useState(false);
   const isAuthenticating =
     isLoginLoading || (inProgress !== "none" && !isLoginCancelled);
 
   useEffect(() => {
+    if (isSuperadmin) {
+      router.replace("/dashboard");
+      return;
+    }
+
     async function handleAuthAndSync() {
       if (
+        isSuperadmin ||
         isLoginLoading ||
         isLoginCancelled ||
         inProgress !== "none" ||
@@ -76,10 +100,12 @@ export default function LoginPage() {
     instance,
     isLoginCancelled,
     isLoginLoading,
+    isSuperadmin,
     router,
   ]);
 
   const handleLogin = async () => {
+    if (isSuperadmin) return;
     if (isLoginLoading || (inProgress !== "none" && !isLoginCancelled)) return;
 
     setIsLoginCancelled(false);
@@ -115,6 +141,27 @@ export default function LoginPage() {
       console.error("Login popup failed:", error);
     } finally {
       setIsLoginLoading(false);
+    }
+  };
+
+  const handleAdminLogin = async () => {
+    if (isAdminLoginLoading) return;
+
+    setAdminLoginError("");
+    setIsAdminLoginLoading(true);
+    try {
+      const result = await authenticateSuperadmin(adminUsername, adminPassword);
+      if (!result.success) {
+        setAdminLoginError(result.error || "Unable to sign in.");
+        return;
+      }
+
+      window.location.replace("/dashboard");
+    } catch (error) {
+      console.error("Admin login failed:", error);
+      setAdminLoginError("Admin sign-in is unavailable.");
+    } finally {
+      setIsAdminLoginLoading(false);
     }
   };
 
@@ -183,6 +230,17 @@ export default function LoginPage() {
                     ? "Redirecting..."
                     : "Login with Microsoft 365"}
                 </button>
+                <HRText text="or" />
+                <button
+                  onClick={() => {
+                    setAdminLoginError("");
+                    setIsAdminLoginOpen(true);
+                  }}
+                  type="button"
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-gray-200 bg-white px-5 py-3 text-sm font-medium text-gray-900 transition-colors duration-200 hover:bg-gray-50 hover:text-blue-700 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-600"
+                >
+                  Admin login
+                </button>
               </div>
 
               <div className="text-center text-xs text-gray-400">
@@ -192,6 +250,95 @@ export default function LoginPage() {
           </div>
         </div>
       </section>
+      {isAdminLoginOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-8"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsAdminLoginOpen(false);
+            }
+          }}
+        >
+          <div
+            aria-labelledby="admin-login-title"
+            aria-modal="true"
+            className="w-full max-w-md rounded-xl bg-white p-8 shadow-xl dark:bg-gray-800"
+            role="dialog"
+          >
+            <div className="mb-6 flex items-center justify-between">
+              <h2
+                className="text-xl font-semibold text-gray-900 dark:text-white"
+                id="admin-login-title"
+              >
+                Admin Login
+              </h2>
+              <button
+                aria-label="Close admin login"
+                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
+                onClick={() => setIsAdminLoginOpen(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <form
+              className="space-y-6"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleAdminLogin();
+              }}
+            >
+              <div className="space-y-2">
+                <label
+                  className="block text-sm font-semibold text-gray-900 dark:text-white"
+                  htmlFor="admin-user-id"
+                >
+                  User ID
+                </label>
+                <input
+                  autoComplete="username"
+                  autoFocus
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  id="admin-user-id"
+                  onChange={(event) => setAdminUsername(event.target.value)}
+                  required
+                  type="text"
+                  value={adminUsername}
+                />
+              </div>
+              <div className="space-y-2">
+                <label
+                  className="block text-sm font-semibold text-gray-900 dark:text-white"
+                  htmlFor="admin-password"
+                >
+                  Password
+                </label>
+                <input
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  id="admin-password"
+                  onChange={(event) => setAdminPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={adminPassword}
+                />
+              </div>
+              {adminLoginError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {adminLoginError}
+                </p>
+              )}
+              <button
+                className="w-full rounded-full bg-sky-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={isAdminLoginLoading}
+                type="submit"
+              >
+                {isAdminLoginLoading ? "Signing in..." : "Log in"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
