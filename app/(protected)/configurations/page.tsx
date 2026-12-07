@@ -4,7 +4,7 @@ import { HiClipboardDocumentList, HiMiniCog6Tooth } from "react-icons/hi2";
 import { Spinner, TabItem, Tabs, Toast, ToastToggle } from "flowbite-react";
 import { FaCoffee, FaUsersCog, FaWeight } from "react-icons/fa";
 import BreakPeriods from "@/components/configurations/BreakPeriods";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   FaAddressBook,
   FaBarsStaggered,
@@ -26,6 +26,7 @@ import UsersManagementPage from "@/components/configurations/Users";
 import BlacklistManagement from "@/components/configurations/Blacklist";
 import DepartmentManagement from "@/components/configurations/Departments"; // Import your new component
 import DatabaseFunctions from "@/components/configurations/DatabaseFunctions";
+import SuperadminAccount from "@/components/configurations/SuperadminAccount";
 
 interface UserPermissions {
   booking: boolean;
@@ -55,7 +56,7 @@ export default function Configuration() {
   const [toastMessage, setToastMessage] = useState("");
 
   const { instance, accounts } = useMsal();
-  const { sessionEmail, sessionName } = useSession();
+  const { sessionEmail, sessionName, isSuperadmin } = useSession();
   const msalAccount = instance.getActiveAccount() || accounts[0];
 
   // Fallback to cookie session when MSAL memory is empty (after page reload)
@@ -115,24 +116,35 @@ export default function Configuration() {
 
   const isSuperAdmin = userRoleName.trim().toLowerCase() === "superadmin";
 
-  // Define tab keys dynamically based on active permissions
-  const availableMainTabs: string[] = [];
+  const availableMainTabs = useMemo(() => {
+    const tabs: string[] = [];
 
-  if (permissions?.config) {
-    availableMainTabs.push(
-      "break-periods",
-      "faculty-load",
-      "class-settings",
-      "room-types",
-      "departments" // Added departments to main config tabs
-    );
-  }
-  if (permissions?.superuser) {
-    availableMainTabs.push("user-management", "logs");
-  }
-  if (isSuperAdmin) {
-    availableMainTabs.push("database-functions");
-  }
+    if (permissions?.config) {
+      tabs.push(
+        "break-periods",
+        "faculty-load",
+        "class-settings",
+        "room-types",
+        "departments",
+      );
+    }
+    if (permissions?.superuser) {
+      tabs.push("user-management", "logs");
+    }
+    if (isSuperAdmin) {
+      tabs.push("database-functions");
+    }
+    if (isSuperadmin) {
+      tabs.push("admin-account");
+    }
+
+    return tabs;
+  }, [
+    permissions?.config,
+    permissions?.superuser,
+    isSuperAdmin,
+    isSuperadmin,
+  ]);
 
   useEffect(() => {
     if (permissions !== null) {
@@ -308,6 +320,20 @@ export default function Configuration() {
               icon={FaDatabase}
             >
               {activeTabKey === "database-functions" && <DatabaseFunctions />}
+            </TabItem>
+          )}
+
+          {isSuperadmin && (
+            <TabItem
+              active={activeTabKey === "admin-account"}
+              title="Admin Account"
+              icon={FaUsersCog}
+            >
+              {activeTabKey === "admin-account" && (
+                <SuperadminAccount
+                  currentUsername={sessionName || "superadmin"}
+                />
+              )}
             </TabItem>
           )}
         </Tabs>

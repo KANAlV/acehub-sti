@@ -2,9 +2,11 @@
 
 import { useEffect } from "react";
 import { useMsal } from "@azure/msal-react";
+import { useSession } from "@/app/providers";
 
 export default function AutoLogoutPage() {
   const { instance, accounts } = useMsal();
+  const { isSuperadmin } = useSession();
 
   useEffect(() => {
     const handleLogout = async () => {
@@ -13,6 +15,17 @@ export default function AutoLogoutPage() {
         await fetch("/api/logout", { method: "POST" });
       } catch (error) {
         console.error("Failed to clear app session:", error);
+      }
+
+      if (isSuperadmin && accounts.length === 0) {
+        try {
+          await instance.clearCache();
+        } catch (error) {
+          console.error("Failed to clear MSAL cache:", error);
+        }
+        instance.setActiveAccount(null);
+        window.location.replace("/login");
+        return;
       }
 
       try {
@@ -34,7 +47,7 @@ export default function AutoLogoutPage() {
     };
 
     handleLogout();
-  }, [instance, accounts]);
+  }, [instance, accounts, isSuperadmin]);
 
   return null; // Render nothing since logout handles immediate redirection
 }
