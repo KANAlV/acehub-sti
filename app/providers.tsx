@@ -9,12 +9,14 @@ interface SessionContextType {
   sessionEmail: string | null;
   sessionName: string | null;
   sessionLoaded: boolean;
+  isSuperadmin: boolean;
 }
 
 export const SessionContext = createContext<SessionContextType>({
   sessionEmail: null,
   sessionName: null,
   sessionLoaded: false,
+  isSuperadmin: false,
 });
 
 export function useSession() {
@@ -26,6 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [isSuperadmin, setIsSuperadmin] = useState(false);
 
   useEffect(() => {
     const init = async () => {
@@ -35,6 +38,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       // 2. Check httpOnly cookie session for page reload persistence (needed before MSAL account selection)
       let cookieEmail: string | null = null;
       let cookieUsername: string | null = null;
+      let isLocalSuperadmin = false;
       try {
         const res = await fetch("/api/check-session");
         const data = await res.json();
@@ -55,6 +59,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         if (data.authenticated && data.email) {
           cookieEmail = data.email;
           cookieUsername = data.username || data.email.split("@")[0];
+          isLocalSuperadmin = data.isSuperadmin === true;
         }
       } catch (error) {
         console.error("Error checking cookie session:", error);
@@ -63,7 +68,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       // 3. Check for accounts in memory (popup auth stores tokens in memory)
       // Match the cached account to the cookie email so we pick the correct user after reload
       const currentAccounts = msalInstance.getAllAccounts();
-      const accountEmail = cookieEmail || currentAccounts[0]?.username;
+      const accountEmail = isLocalSuperadmin
+        ? null
+        : cookieEmail || currentAccounts[0]?.username;
 
       if (accountEmail) {
         const logoffStatus = await fetchUserLogoffStatus(accountEmail);
@@ -82,7 +89,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (currentAccounts.length > 0) {
+      if (currentAccounts.length > 0 && !isLocalSuperadmin) {
         if (cookieEmail) {
           const matchingAccount = currentAccounts.find(
             (acc) => acc.username.toLowerCase() === cookieEmail.toLowerCase(),
@@ -103,6 +110,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         setSessionEmail(cookieEmail);
         setSessionName(cookieUsername || cookieEmail.split("@")[0]);
       }
+      setIsSuperadmin(isLocalSuperadmin);
 
       setSessionLoaded(true);
       setIsInitialized(true);
@@ -117,7 +125,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionContext.Provider
-      value={{ sessionEmail, sessionName, sessionLoaded }}
+      value={{ sessionEmail, sessionName, sessionLoaded, isSuperadmin }}
     >
       <MsalProvider instance={msalInstance}>{children}</MsalProvider>
     </SessionContext.Provider>

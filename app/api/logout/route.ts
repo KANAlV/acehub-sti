@@ -11,13 +11,14 @@ export async function POST() {
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
     });
+    cookieStore.delete("superadmin_session");
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Failed to clear session cookie:", error);
     return NextResponse.json(
       { error: "Failed to clear session" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
