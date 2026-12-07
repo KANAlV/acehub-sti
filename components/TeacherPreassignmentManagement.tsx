@@ -125,6 +125,8 @@ function haveSameCurriculumSubjects(
 
 interface TeacherPreassignmentManagementProps {
   preassignmentName: string;
+  department?: string;
+  initialDepartment?: string;
 }
 
 interface DisplayWarningProps {
@@ -145,6 +147,8 @@ interface AutoAssignProgressState {
 
 export default function TeacherPreassignmentManagement({
   preassignmentName = "",
+  department,
+  initialDepartment,
 }: TeacherPreassignmentManagementProps) {
   const router = useRouter();
 
@@ -169,8 +173,10 @@ export default function TeacherPreassignmentManagement({
     useState(true);
   const [unassignedSubjectsError, setUnassignedSubjectsError] = useState("");
   const unassignedSubjectsLoadId = useRef(0);
-  const [unassignedSubjectRequirementsById, setUnassignedSubjectRequirementsById] =
-    useState<Record<string, SubjectRequirementRecord>>({});
+  const [
+    unassignedSubjectRequirementsById,
+    setUnassignedSubjectRequirementsById,
+  ] = useState<Record<string, SubjectRequirementRecord>>({});
   const [isUnassignedSubjectAQLoading, setIsUnassignedSubjectAQLoading] =
     useState(true);
   const [templateExists, setTemplateExists] = useState<boolean>(true);
@@ -194,8 +200,9 @@ export default function TeacherPreassignmentManagement({
   // --- Search & Filter State ---
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
-  const [departmentFilter, setDepartmentFilter] =
-    useState<string>("All Departments");
+  const [departmentFilter, setDepartmentFilter] = useState<string>(
+    department || initialDepartment || "All Departments",
+  );
 
   // --- Pagination & Sorting State ---
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -283,6 +290,7 @@ export default function TeacherPreassignmentManagement({
   const [selectedShsTerm, setSelectedShsTerm] = useState("Term 1");
   const [initialTemplateConfig, setInitialTemplateConfig] =
     useState<PreassignmentTemplateConfig>({
+      active: false,
       tertiary_term: "Semester 1",
       shs_term: "Term 1",
       curricula: [],
@@ -569,6 +577,7 @@ export default function TeacherPreassignmentManagement({
         setSelectedTertiaryTerm("Semester 1");
         setSelectedShsTerm("Term 1");
         setInitialTemplateConfig({
+          active: false,
           tertiary_term: "Semester 1",
           shs_term: "Term 1",
           curricula: [],
@@ -594,7 +603,9 @@ export default function TeacherPreassignmentManagement({
         }
 
         const configObject =
-          rawConfig && !Array.isArray(rawConfig) && typeof rawConfig === "object"
+          rawConfig &&
+          !Array.isArray(rawConfig) &&
+          typeof rawConfig === "object"
             ? (rawConfig as Record<string, unknown>)
             : {};
         const configuredCurricula = Array.isArray(rawConfig)
@@ -730,13 +741,16 @@ export default function TeacherPreassignmentManagement({
             ? configObject.shs_term
             : "Term 1";
         const loadedConfig: PreassignmentTemplateConfig = {
+          active:
+            typeof configObject.active === "boolean"
+              ? configObject.active
+              : false,
           tertiary_term: tertiaryTerm,
           shs_term: shsTerm,
           curricula: selectedItems.map(({ entry, curriculum }) => ({
             curriculum_id: curriculum.curriculum_id,
             curriculum_version: curriculum.curriculum_version,
-            selected_year_levels:
-              entry.selected_year_levels,
+            selected_year_levels: entry.selected_year_levels,
           })),
         };
 
@@ -752,6 +766,7 @@ export default function TeacherPreassignmentManagement({
         setSelectedTertiaryTerm("Semester 1");
         setSelectedShsTerm("Term 1");
         setInitialTemplateConfig({
+          active: false,
           tertiary_term: "Semester 1",
           shs_term: "Term 1",
           curricula: [],
@@ -830,7 +845,9 @@ export default function TeacherPreassignmentManagement({
         "Active",
         departmentFilter,
       ),
-      getTeachersWithoutPreassignmentCount(preassignmentName),
+      department
+        ? Promise.resolve({ success: true, count: 0 })
+        : getTeachersWithoutPreassignmentCount(preassignmentName),
       loadConfig(),
     ]);
 
@@ -850,8 +867,10 @@ export default function TeacherPreassignmentManagement({
     if (countUnassignedRes.success) {
       setUnassignedCount(countUnassignedRes.count);
     } else {
+      const countUnassignedError =
+        "error" in countUnassignedRes ? countUnassignedRes.error : undefined;
       triggerToast(
-        countUnassignedRes.error ||
+        countUnassignedError ||
           "Failed to fetch unassigned teachers count with pre-assignment metrics.",
         "error",
       );
@@ -883,8 +902,8 @@ export default function TeacherPreassignmentManagement({
 
       if (curriculaData.success) {
         const normalizedCurricula = await Promise.all(
-          curriculaData.data.map(async (item) =>
-            (await getDuplicateCtParent(item)) ?? item,
+          curriculaData.data.map(
+            async (item) => (await getDuplicateCtParent(item)) ?? item,
           ),
         );
         const uniqueCurricula = Array.from(
@@ -921,6 +940,8 @@ export default function TeacherPreassignmentManagement({
   }, [curriculaSearch, getDuplicateCtParent, triggerToast]);
 
   useEffect(() => {
+    if (department) return;
+
     async function loadAllDepartments() {
       const response = await fetchDepartments("", "dept_name", "ASC", 0, 1);
       if (response?.success && response.data) {
@@ -931,7 +952,7 @@ export default function TeacherPreassignmentManagement({
       }
     }
     void loadAllDepartments();
-  }, []);
+  }, [department]);
 
   // Sorting Handler
   const handleSorting = (column: string) => {
@@ -1423,7 +1444,9 @@ export default function TeacherPreassignmentManagement({
 
   const handleRemoveCurriculum = (curriculum: CurriculumRecord) => {
     setCurriculumAdd((previous) =>
-      previous.filter((item) => item.curriculum_id !== curriculum.curriculum_id),
+      previous.filter(
+        (item) => item.curriculum_id !== curriculum.curriculum_id,
+      ),
     );
     setCurriculumYearSelections((previous) => {
       const next = { ...previous };
@@ -1443,6 +1466,7 @@ export default function TeacherPreassignmentManagement({
 
   function getCurrentTemplateConfig(): PreassignmentTemplateConfig {
     return {
+      active: initialTemplateConfig.active,
       tertiary_term: selectedTertiaryTerm,
       shs_term: selectedShsTerm,
       curricula: curriculumAdd.map((curriculum) => {
@@ -1560,7 +1584,7 @@ export default function TeacherPreassignmentManagement({
           preassignmentName,
           null,
           "Active",
-          "All Departments",
+          departmentFilter,
         ),
         fetchTeachersWithAqFcceAndPreferences(),
         fetchFacultyLoadConfig(),
@@ -1597,7 +1621,7 @@ export default function TeacherPreassignmentManagement({
             preassignmentName,
             null,
             "Active",
-            "All Departments",
+            departmentFilter,
             "surname",
             "ASC",
             teacherPageSize,
@@ -1892,9 +1916,7 @@ export default function TeacherPreassignmentManagement({
           sortedCandidates.find(
             (candidate) => candidate.aqMatch && isEligible(candidate.teacher),
           ) ||
-          sortedCandidates.find((candidate) =>
-            isEligible(candidate.teacher),
-          );
+          sortedCandidates.find((candidate) => isEligible(candidate.teacher));
 
         if (!bestCandidate) {
           unassignedCount += 1;
@@ -2163,8 +2185,8 @@ export default function TeacherPreassignmentManagement({
   });
 
   const groupedUnassignedSubjects = Array.from(
-    filteredUnassignedSubjects.reduce(
-      (groups, subject) => {
+    filteredUnassignedSubjects
+      .reduce((groups, subject) => {
         const curriculum = subject.curriculum || "Other curriculum";
         const term = subject.year_term || "Term not specified";
         let group = groups.get(curriculum);
@@ -2178,12 +2200,8 @@ export default function TeacherPreassignmentManagement({
         subjects.push(subject);
         group.terms.set(term, subjects);
         return groups;
-      },
-      new Map<
-        string,
-        { curriculum: string; terms: Map<string, SubjectRecord[]> }
-      >(),
-    ).values(),
+      }, new Map<string, { curriculum: string; terms: Map<string, SubjectRecord[]> }>())
+      .values(),
   );
 
   const handleSelectUnassignedSubject = (subject: SubjectRecord) => {
@@ -2476,9 +2494,11 @@ export default function TeacherPreassignmentManagement({
 
           <div className="min-w-0 space-y-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className={"sm:hidden"}>
-                <DisplayWarning count={unassignedCount} dm={isDarkMode} />
-              </div>
+              {!department && (
+                <div className={"sm:hidden"}>
+                  <DisplayWarning count={unassignedCount} dm={isDarkMode} />
+                </div>
+              )}
 
               {/* Search Input */}
               <div className="w-full sm:w-64">
@@ -2492,27 +2512,34 @@ export default function TeacherPreassignmentManagement({
                 />
               </div>
 
-              {/* Department Filter */}
-              <div className="w-full sm:w-48">
-                <Select
-                  value={departmentFilter}
-                  onChange={(e) => {
-                    setDepartmentFilter(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                >
-                  <option value="All Departments">All Departments</option>
-                  {allDepartments.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              {department ? (
+                <div className="flex items-center rounded-lg border border-gray-200 px-3 text-sm text-gray-700 dark:border-gray-600 dark:text-gray-300">
+                  Department: {department}
+                </div>
+              ) : (
+                <div className="w-full sm:w-48">
+                  <Select
+                    value={departmentFilter}
+                    onChange={(e) => {
+                      setDepartmentFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                  >
+                    <option value="All Departments">All Departments</option>
+                    {allDepartments.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
-              <div className={"hidden sm:block"}>
-                <DisplayWarning count={unassignedCount} dm={isDarkMode} />
-              </div>
+              {!department && (
+                <div className={"hidden sm:block"}>
+                  <DisplayWarning count={unassignedCount} dm={isDarkMode} />
+                </div>
+              )}
             </div>
 
             {/* Table Section */}
@@ -3539,13 +3566,17 @@ export default function TeacherPreassignmentManagement({
           </div>
         </ModalHeader>
         <ModalBody className="max-h-[70vh] overflow-y-auto">
-          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
-            Permanently delete this pre-assignment template? This action cannot be undone and will redirect you to the teachers page.
+          <p className="max-w-prose text-sm leading-6 [overflow-wrap:anywhere] break-words text-gray-700 sm:text-base dark:text-gray-300">
+            Permanently delete this pre-assignment template? This action cannot
+            be undone and will redirect you to the teachers page.
           </p>
           <DeleteConfirmationDetails
             items={[
               { label: "Template", value: preassignmentName },
-              { label: "Tertiary term", value: initialTemplateConfig.tertiary_term },
+              {
+                label: "Tertiary term",
+                value: initialTemplateConfig.tertiary_term,
+              },
               { label: "SHS term", value: initialTemplateConfig.shs_term },
               {
                 label: "Curricula and year levels",
@@ -4258,7 +4289,7 @@ export default function TeacherPreassignmentManagement({
           </div>
         </ModalHeader>
         <ModalBody>
-          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+          <p className="max-w-prose text-sm leading-6 [overflow-wrap:anywhere] break-words text-gray-700 sm:text-base dark:text-gray-300">
             This subject has <b>no Academic Qualifications (AQs) assigned</b> to
             it in the system. Are you sure you want to assign{" "}
             <b>{selectedSubjectToAssign?.course_name}</b> to{" "}
@@ -4304,14 +4335,15 @@ export default function TeacherPreassignmentManagement({
           </div>
         </ModalHeader>
         <ModalBody className="max-h-[70vh] overflow-y-auto">
-          <p className="max-w-prose break-words text-sm leading-6 text-gray-700 dark:text-gray-300 sm:text-base [overflow-wrap:anywhere]">
+          <p className="max-w-prose text-sm leading-6 [overflow-wrap:anywhere] break-words text-gray-700 sm:text-base dark:text-gray-300">
             Remove this subject from the selected teacher&apos;s pre-assignment?
           </p>
           <DeleteConfirmationDetails
             items={[
               {
                 label: "Subject",
-                value: subjectToDelete?.subject_name || subjectToDelete?.subject_id,
+                value:
+                  subjectToDelete?.subject_name || subjectToDelete?.subject_id,
               },
               { label: "Subject ID", value: subjectToDelete?.subject_id },
               { label: "Teacher", value: selectedTeacherName },

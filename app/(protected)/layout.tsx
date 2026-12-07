@@ -35,6 +35,7 @@ import {
   HiMiniCog6Tooth,
   HiMoon,
   HiQuestionMarkCircle,
+  HiArrowDownOnSquareStack,
   HiSun,
   HiUser,
   HiUsers,
@@ -46,6 +47,7 @@ import {
 import Image from "next/image";
 import { FaCubes } from "react-icons/fa6";
 import { fetchUserRole } from "@/app/actions/user";
+import { fetchProgramHeadDepartments } from "@/app/actions/system";
 import {
   isUserBlacklisted,
   isUserLoggedOff,
@@ -96,7 +98,7 @@ export default function ProtectedLayout({
 
   const router = useRouter();
   const pathname = usePathname();
-  const hasFetchedPermissions = useRef(false);
+  const hasFetchedPermissions = useRef<string | null>(null);
 
   const { mode, toggleMode } = useThemeMode();
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
@@ -107,6 +109,9 @@ export default function ProtectedLayout({
 
   const [loading, setLoading] = useState(true);
   const [permissions, setPermissions] = useState<UserPermissions | null>(null);
+  const [isProgramHead, setIsProgramHead] = useState(false);
+  const [isTeacherAssignmentAdmin, setIsTeacherAssignmentAdmin] =
+    useState(false);
 
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
@@ -184,19 +189,38 @@ export default function ProtectedLayout({
   // Fetch permissions safely ONCE when username changes
   useEffect(() => {
     if (!account?.username) {
+      hasFetchedPermissions.current = null;
+      setIsProgramHead(false);
+      setIsTeacherAssignmentAdmin(false);
       setLoading(false);
       return;
     }
 
-    if (hasFetchedPermissions.current) return;
-    hasFetchedPermissions.current = true;
+    if (hasFetchedPermissions.current === account.username) return;
+    hasFetchedPermissions.current = account.username;
+    setIsProgramHead(false);
+    setIsTeacherAssignmentAdmin(false);
 
     const username = account.username;
 
     async function loadPermissions() {
       try {
-        const result = await fetchUserRole(username);
+        const [result, programHeadResult] = await Promise.all([
+          fetchUserRole(username),
+          fetchProgramHeadDepartments(username),
+        ]);
+        setIsProgramHead(
+          programHeadResult.success && programHeadResult.data.length > 0,
+        );
         if (result.success && result.data) {
+          const roleName = String(result.data.role_name ?? "")
+            .trim()
+            .toLowerCase();
+          setIsTeacherAssignmentAdmin(
+            Boolean(result.data.superuser) ||
+              roleName === "superuser" ||
+              roleName === "superadmin",
+          );
           setPermissions({
             booking: Boolean(result.data.booking),
             personal_schedule: Boolean(result.data.personal_schedule),
@@ -493,7 +517,7 @@ export default function ProtectedLayout({
         )}
 
         <Sidebar
-          className={`absolute inset-y-0 left-0 z-30 h-full transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:flex-col [&>div]:scrollbar-thin [&>div]:scrollbar-thumb-gray-400 [&>div]:scrollbar-track-transparent ${
+          className={`absolute inset-y-0 left-0 z-30 h-full transition-[width] duration-300 ease-in-out md:relative md:translate-x-0 dark:bg-gray-800 dark:text-white [&>div]:flex [&>div]:h-full [&>div]:scrollbar-thin [&>div]:scrollbar-thumb-gray-400 [&>div]:scrollbar-track-transparent [&>div]:flex-col ${
             collapsed ? "md:w-16" : "md:w-64"
           } ${collapsed ? "-translate-x-full md:translate-x-0" : "w-64 translate-x-0 shadow-2xl"}`}
           aria-label="Sidebar"
@@ -592,6 +616,30 @@ export default function ProtectedLayout({
                     <Button
                       outline
                       color="alternative"
+                      onClick={() => redirectPage("/preassignment-templates")}
+                      className={`w-full justify-start text-left hover:bg-gray-500/20 ${isActive("/preassignment-templates") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.schedules || isTeacherAssignmentAdmin ? "" : "hidden"}`}
+                    >
+                      <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      {!collapsed && (
+                        <span className="ml-2">Preassignment Templates</span>
+                      )}
+                    </Button>
+
+                    <Button
+                      outline
+                      color="alternative"
+                      onClick={() => redirectPage("/teacher_assignment")}
+                      className={`w-full justify-start text-left hover:bg-gray-500/20 ${pathname.toLowerCase().startsWith("/teacher_assignment") ? "bg-gray-500/20" : "cursor-pointer"} ${isProgramHead || isTeacherAssignmentAdmin ? "" : "hidden"}`}
+                    >
+                      <HiMiniAcademicCap className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      {!collapsed && (
+                        <span className="ml-2">Teachers assignment</span>
+                      )}
+                    </Button>
+
+                    <Button
+                      outline
+                      color="alternative"
                       onClick={() => redirectPage("/rooms")}
                       className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/rooms") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.rooms ? "" : "hidden"}`}
                     >
@@ -642,12 +690,12 @@ export default function ProtectedLayout({
                     <Button
                       outline
                       color="alternative"
-                      onClick={() => redirectPage(`/room_reservation`)}
-                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
+                      onClick={() => redirectPage(`/room_scheduling`)}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/room_scheduling") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
                     >
                       <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && (
-                        <span className="ml-2">Room Reservation</span>
+                        <span className="ml-2">Room Scheduling</span>
                       )}
                     </Button>
                   </div>
@@ -743,6 +791,34 @@ export default function ProtectedLayout({
                       </Tooltip>
                     </div>
 
+                    <Tooltip
+                      content={"Preassignment Templates"}
+                      placement={"right"}
+                    >
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/preassignment-templates")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isTeacherAssignmentAdmin || permissions?.schedules ? "" : "hidden"} ${isActive("/preassignment-templates") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                      >
+                        <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+
+                    <Tooltip
+                      content={"Teachers assignment"}
+                      placement={"right"}
+                    >
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/teacher_assignment")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${pathname.toLowerCase().startsWith("/teacher_assignment") ? "bg-gray-500/20" : "cursor-pointer"} ${isProgramHead || isTeacherAssignmentAdmin ? "" : "hidden"}`}
+                      >
+                        <HiMiniAcademicCap className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+
                     <Tooltip content={"Rooms"} placement={"right"}>
                       <Button
                         outline
@@ -798,12 +874,12 @@ export default function ProtectedLayout({
                       </Button>
                     </Tooltip>
 
-                    <Tooltip content={"Room Reservation"} placement={"right"}>
+                    <Tooltip content={"Room Scheduling"} placement={"right"}>
                       <Button
                         outline
                         color="alternative"
-                        onClick={() => redirectPage(`/room_reservation`)}
-                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/room_reservation") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
+                        onClick={() => redirectPage(`/room_scheduling`)}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/room_scheduling") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.booking ? "" : "hidden"}`}
                       >
                         <MdOutlineEditCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>

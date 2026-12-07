@@ -93,3 +93,165 @@ export async function executeDatabaseFunction(
     };
   }
 }
+
+export interface SuperadminRecord {
+  superadmin_id: string;
+  name: string;
+  updated_at: Date | string | null;
+}
+
+export async function createSuperadmin(
+  name: string,
+  passwordHash: string,
+): Promise<{
+  success: boolean;
+  data: SuperadminRecord | null;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<SuperadminRecord[]>`
+      SELECT * FROM public.superadmin_create(${name}, ${passwordHash});
+    `;
+
+    if (!data) {
+      return {
+        success: false,
+        data: null,
+        error: "Superadmin was not created.",
+      };
+    }
+
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to create superadmin:", error);
+    return {
+      success: false,
+      data: null,
+      error: (error as Error).message || "Failed to create superadmin.",
+    };
+  }
+}
+
+export async function fetchSuperadmins(superadminId?: string | null): Promise<{
+  success: boolean;
+  data: SuperadminRecord[];
+  error?: string;
+}> {
+  try {
+    const data = await sql<SuperadminRecord[]>`
+      SELECT * FROM public.superadmin_read(${superadminId ?? null}::uuid);
+    `;
+
+    return { success: true, data: [...data] };
+  } catch (error) {
+    console.error("Failed to fetch superadmins:", error);
+    return {
+      success: false,
+      data: [],
+      error: (error as Error).message || "Failed to fetch superadmins.",
+    };
+  }
+}
+
+export async function updateSuperadmin(
+  superadminId: string,
+  name?: string | null,
+  passwordHash?: string | null,
+): Promise<{
+  success: boolean;
+  data: SuperadminRecord | null;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<SuperadminRecord[]>`
+      SELECT * FROM public.superadmin_update(
+        ${superadminId}::uuid,
+        ${name ?? null},
+        ${passwordHash ?? null}
+      );
+    `;
+
+    if (!data) {
+      return { success: false, data: null, error: "Superadmin was not found." };
+    }
+
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to update superadmin:", error);
+    return {
+      success: false,
+      data: null,
+      error: (error as Error).message || "Failed to update superadmin.",
+    };
+  }
+}
+
+export async function deleteSuperadmin(superadminId: string): Promise<{
+  success: boolean;
+  data: SuperadminRecord | null;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<SuperadminRecord[]>`
+      SELECT * FROM public.superadmin_delete(${superadminId}::uuid);
+    `;
+
+    if (!data) {
+      return { success: false, data: null, error: "Superadmin was not found." };
+    }
+
+    return { success: true, data };
+  } catch (error) {
+    console.error("Failed to delete superadmin:", error);
+    return {
+      success: false,
+      data: null,
+      error: (error as Error).message || "Failed to delete superadmin.",
+    };
+  }
+}
+
+export async function loginSuperadmin(
+  name: string,
+  passwordHash: string,
+): Promise<{
+  success: boolean;
+  data: SuperadminRecord | null;
+  error?: string;
+}> {
+  try {
+    const [data] = await sql<SuperadminRecord[]>`
+      SELECT * FROM public.superadmin_login(${name}, ${passwordHash});
+    `;
+
+    return { success: true, data: data ?? null };
+  } catch (error) {
+    console.error("Failed to log in superadmin:", error);
+    return {
+      success: false,
+      data: null,
+      error: (error as Error).message || "Failed to log in superadmin.",
+    };
+  }
+}
+
+export async function hasSuperadminRows(): Promise<{
+  success: boolean;
+  data: boolean;
+  error?: string;
+}> {
+  try {
+    const [result] = await sql<{ has_rows: boolean }[]>`
+      SELECT public.superadmin_has_rows() AS has_rows;
+    `;
+
+    return { success: true, data: result?.has_rows ?? false };
+  } catch (error) {
+    console.error("Failed to check superadmin rows:", error);
+    return {
+      success: false,
+      data: false,
+      error: (error as Error).message || "Failed to check superadmin rows.",
+    };
+  }
+}
