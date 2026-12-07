@@ -1,0 +1,77 @@
+import { redirect } from "next/navigation";
+import {
+  fetchDepartments,
+  fetchPreassignmentTemplates,
+} from "@/app/actions/system";
+import TeacherPreassignmentManagement from "@/components/TeacherPreassignmentManagement";
+import { getTeacherAssignmentAccess } from "@/utils/teacherAssignmentAccess";
+
+export default async function TeacherAssignmentPage() {
+  const access = await getTeacherAssignmentAccess();
+  if (!access.authorized) redirect("/unauthorized_access");
+
+  const templatesResult = await fetchPreassignmentTemplates(
+    null,
+    "preassignment_name",
+    "ASC",
+    0,
+    1,
+  );
+
+  if (!templatesResult.success) {
+    return (
+      <main className="p-6">
+        <p className="text-sm text-red-500">
+          {templatesResult.error ||
+            "Failed to load the active assignment template."}
+        </p>
+      </main>
+    );
+  }
+
+  const activeTemplates = templatesResult.data.filter(
+    (template) => template.config.active,
+  );
+
+  if (activeTemplates.length !== 1) {
+    return (
+      <main className="p-6">
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">
+          Teacher Assignments
+        </h1>
+        <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          {activeTemplates.length === 0
+            ? "There is no active preassignment template. Activate a template from Preassignment Templates to manage teacher assignments."
+            : "Multiple preassignment templates are active. Activate only one template before managing teacher assignments."}
+        </p>
+      </main>
+    );
+  }
+
+  const isScheduleRole = access.hasScheduleAccess && !access.isAdmin;
+  let department = access.department ?? "";
+
+  if (access.isAdmin || access.hasScheduleAccess) {
+    const departmentsResult = await fetchDepartments(
+      "",
+      "dept_name",
+      "ASC",
+      0,
+      1,
+    );
+    const departments = departmentsResult.success
+      ? departmentsResult.data.map((item) => item.dept_name)
+      : [];
+    department = department || departments[0] || "";
+  }
+
+  return (
+    <main className="p-6">
+      <TeacherPreassignmentManagement
+        preassignmentName={activeTemplates[0].preassignment_name}
+        department={isScheduleRole ? undefined : department || undefined}
+        initialDepartment={department || undefined}
+      />
+    </main>
+  );
+}

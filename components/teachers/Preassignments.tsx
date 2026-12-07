@@ -44,6 +44,7 @@ import {
   fetchPreassignmentTemplates,
   fetchPreassignmentTemplatesCount,
   createPreassignmentTemplate,
+  updateTeacherPreassignmentConfig,
   fetchCurricula,
   fetchPrograms,
   CurriculumRecord,
@@ -57,6 +58,11 @@ import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
 
 export default function PreassignmentTemplatesManagement() {
   const router = useRouter();
+  const currentYear = new Date().getFullYear();
+  const yearOptions = Array.from(
+    { length: 21 },
+    (_, i) => currentYear - 10 + i,
+  );
 
   // --- MSAL Auth State for Actor/Logging if needed ---
   const { instance, accounts } = useMsal();
@@ -65,6 +71,9 @@ export default function PreassignmentTemplatesManagement() {
   // --- Data State ---
   const [templates, setTemplates] = useState<PreassignmentTemplateRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [activatingTemplate, setActivatingTemplate] = useState<string | null>(
+    null,
+  );
   const [isPending, startTransition] = useTransition();
 
   // --- Search & Pagination State ---
@@ -79,7 +88,9 @@ export default function PreassignmentTemplatesManagement() {
 
   // --- Modal States ---
   const [openCreateModal, setOpenCreateModal] = useState<boolean>(false);
-  const [newTemplateNameInput, setNewTemplateNameInput] = useState<string>("");
+  const [newTemplateNameInput, setNewTemplateNameInput] = useState<string>(
+    String(currentYear),
+  );
   const [selectedTertiaryTerm, setSelectedTertiaryTerm] =
     useState<string>("Semester 1");
   const [selectedShsTerm, setSelectedShsTerm] = useState<string>("Term 1");
@@ -336,6 +347,49 @@ export default function PreassignmentTemplatesManagement() {
     void loadData();
   }, [loadData]);
 
+  const handleSetTemplateActive = async (
+    template: PreassignmentTemplateRecord,
+  ) => {
+    setActivatingTemplate(template.preassignment_name);
+
+    try {
+      const response = await updateTeacherPreassignmentConfig(
+        template.preassignment_name,
+        { ...template.config, active: true } as PreassignmentTemplateConfig,
+      );
+
+      if (!response.success) {
+        triggerToast(
+          response.error || "Failed to activate pre-assignment template.",
+          "error",
+        );
+        return;
+      }
+
+      setTemplates((currentTemplates) =>
+        currentTemplates.map((currentTemplate) => ({
+          ...currentTemplate,
+          config: {
+            ...currentTemplate.config,
+            active:
+              currentTemplate.preassignment_name ===
+              template.preassignment_name,
+          },
+        })),
+      );
+      triggerToast(`${template.preassignment_name} is now active.`);
+    } catch (error) {
+      triggerToast(
+        error instanceof Error
+          ? error.message
+          : "Failed to activate pre-assignment template.",
+        "error",
+      );
+    } finally {
+      setActivatingTemplate(null);
+    }
+  };
+
   // Sorting Handler
   const handleSorting = (column: string) => {
     if (sortBy === column) {
@@ -348,7 +402,7 @@ export default function PreassignmentTemplatesManagement() {
 
   // --- Create Submission Handler & Redirect ---
   const resetCreateForm = () => {
-    setNewTemplateNameInput("");
+    setNewTemplateNameInput(String(currentYear));
     setSelectedTertiaryTerm("Semester 1");
     setSelectedShsTerm("Term 1");
     setCurriculaSearch("");
@@ -359,11 +413,17 @@ export default function PreassignmentTemplatesManagement() {
   };
 
   const handleCreateSubmit = async () => {
-    const trimmedName = newTemplateNameInput.trim();
-    if (!trimmedName || selectedCurricula.length === 0 || !hasSelectedCurriculumYear)
+    const selectedYear = Number(newTemplateNameInput);
+    const trimmedName = `${selectedYear} - ${selectedYear + 1} - ${selectedTertiaryTerm} - ${selectedShsTerm}`;
+    if (
+      !newTemplateNameInput ||
+      selectedCurricula.length === 0 ||
+      !hasSelectedCurriculumYear
+    )
       return;
 
     const config: PreassignmentTemplateConfig = {
+      active: false,
       tertiary_term: selectedTertiaryTerm,
       shs_term: selectedShsTerm,
       curricula: selectedCurricula.map((curriculum) => ({
@@ -397,7 +457,7 @@ export default function PreassignmentTemplatesManagement() {
         resetCreateForm();
         // Redirect to the new template workspace
         router.push(
-          `/teachers/teacher_pre-assignments/${encodeURIComponent(trimmedName)}`,
+          `/teacher_assignment/${encodeURIComponent(trimmedName)}`,
         );
       } else {
         triggerToast(
@@ -509,7 +569,7 @@ export default function PreassignmentTemplatesManagement() {
                   key={`template-${index}`}
                   onClick={() =>
                     router.push(
-                      `/teachers/teacher_pre-assignments/${encodeURIComponent(item.preassignment_name.trim())}`,
+                      `/teacher_assignment/${encodeURIComponent(item.preassignment_name.trim())}`,
                     )
                   }
                   className="cursor-pointer bg-white dark:border-gray-700 dark:bg-gray-800"
@@ -525,11 +585,30 @@ export default function PreassignmentTemplatesManagement() {
                     </Tooltip>
                   </TableCell>
                   <TableCell>
-                    <Tooltip content={"Click to Open Subject Assignment"}>
-                      <HiChevronRight
-                        className={"font-extrabold text-black dark:text-white"}
-                      />
-                    </Tooltip>
+                    <div className="flex items-center justify-between gap-3">
+                      <Button
+                        size="xs"
+                        color={item.config.active ? "alternative" : "blue"}
+                        disabled={
+                          item.config.active || activatingTemplate !== null
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleSetTemplateActive(item);
+                        }}
+                      >
+                        {item.config.active
+                          ? "Active"
+                          : activatingTemplate === item.preassignment_name
+                            ? "Setting..."
+                            : "Set as active"}
+                      </Button>
+                      <Tooltip content={"Click to Open Subject Assignment"}>
+                        <HiChevronRight
+                          className={"font-extrabold text-black dark:text-white"}
+                        />
+                      </Tooltip>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -562,13 +641,32 @@ export default function PreassignmentTemplatesManagement() {
           <ModalBody className="max-h-[70vh] space-y-4 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
             <div>
               <span className="mb-1 block text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">
-                Template Name
+                School Year
               </span>
-              <TextInput
-                placeholder="Enter preassignment template name..."
-                value={newTemplateNameInput}
-                onChange={(e) => setNewTemplateNameInput(e.target.value)}
-              />
+              <div className="flex items-center gap-2">
+                <Select
+                  id="template-school-year"
+                  value={newTemplateNameInput}
+                  onChange={(event) =>
+                    setNewTemplateNameInput(event.target.value)
+                  }
+                  className="w-28 text-gray-900 dark:text-white"
+                >
+                  {yearOptions.map((year) => (
+                    <option
+                      key={year}
+                      value={year}
+                      className="bg-white text-gray-900 dark:bg-gray-800 dark:text-white"
+                    >
+                      {year}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-gray-700 dark:text-white">-</span>
+                <span className="text-gray-900 dark:text-white">
+                  {Number(newTemplateNameInput) + 1}
+                </span>
+              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -899,7 +997,7 @@ export default function PreassignmentTemplatesManagement() {
             <Button
               onClick={handleCreateSubmit}
               disabled={
-                !newTemplateNameInput.trim() ||
+                !newTemplateNameInput ||
                 selectedCurricula.length === 0 ||
                 !hasSelectedCurriculumYear ||
                 isPending

@@ -116,6 +116,36 @@ export async function fetchProgramHeadsCount(search?: string | null): Promise<{
   }
 }
 
+export async function fetchProgramHeadDepartments(email: string): Promise<{
+  success: boolean;
+  data: string[];
+  error?: string;
+}> {
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      return { success: false, data: [], error: "Email is required." };
+    }
+
+    const data = await sql<{ department: string }[]>`
+      SELECT DISTINCT BTRIM(ph.department) AS department
+      FROM public.program_head AS ph
+      WHERE LOWER(BTRIM(COALESCE(ph.email, ''))) = ${normalizedEmail}
+      ORDER BY department;
+    `;
+
+    return { success: true, data: data.map((row) => row.department) };
+  } catch (error) {
+    console.error("Failed to fetch Program Head departments:", error);
+    return {
+      success: false,
+      data: [],
+      error:
+        (error as Error).message || "Failed to fetch Program Head departments.",
+    };
+  }
+}
+
 export async function createProgramHead(input: ProgramHeadInput): Promise<{
   success: boolean;
   data?: ProgramHeadRecord;
@@ -3013,10 +3043,11 @@ export async function archiveTeacher(actor: string, teacherId: string) {
 
 export interface PreassignmentTemplateRecord {
   preassignment_name: string;
-  config: Record<string, unknown>;
+  config: Record<string, unknown> & { active: boolean };
   date_added: string;
 }
 export interface PreassignmentTemplateConfig {
+  active: boolean;
   tertiary_term: string;
   shs_term: string;
   curricula: {
@@ -3025,6 +3056,33 @@ export interface PreassignmentTemplateConfig {
     selected_year_levels: string[];
   }[];
 }
+
+function withDefaultPreassignmentActive(
+  config: unknown,
+): Record<string, unknown> & { active: boolean } {
+  let parsedConfig = config;
+  if (typeof parsedConfig === "string") {
+    try {
+      parsedConfig = JSON.parse(parsedConfig);
+    } catch {
+      parsedConfig = null;
+    }
+  }
+
+  const configObject =
+    parsedConfig &&
+    typeof parsedConfig === "object" &&
+    !Array.isArray(parsedConfig)
+      ? (parsedConfig as Record<string, unknown>)
+      : {};
+
+  return {
+    ...configObject,
+    active:
+      typeof configObject.active === "boolean" ? configObject.active : false,
+  };
+}
+
 /* FETCH BY ID */
 export interface CurriculumRecord {
   curriculum_id: string;
@@ -3059,7 +3117,7 @@ export async function createPreassignmentTemplate(
     await sql`
       SELECT preassignment_template_create(
         ${preassignmentName},
-        ${JSON.stringify(config)}::jsonb
+        ${JSON.stringify(withDefaultPreassignmentActive(config))}::jsonb
       );
     `;
     await createLog(
@@ -3116,7 +3174,10 @@ export async function fetchPreassignmentTemplates(
 
     return {
       success: true,
-      data,
+      data: data.map((record) => ({
+        ...record,
+        config: withDefaultPreassignmentActive(record.config),
+      })),
     };
   } catch (error) {
     console.error("Failed to fetch preassignment templates:", error);
@@ -3462,17 +3523,18 @@ export async function updateTeacherPreassignmentConfig(
   config: PreassignmentTemplateConfig,
 ) {
   try {
+    const normalizedConfig = withDefaultPreassignmentActive(config);
     await sql`
       SELECT preassignment_template_update_config(
         ${preassignment_name},
-        ${JSON.stringify(config)}::jsonb
+        ${JSON.stringify(normalizedConfig)}::jsonb
       );
     `;
 
     await createLog(
       "",
       "update_pre-assignment_constraints",
-      `pre-assignment_name: ${preassignment_name} | constraints: ${JSON.stringify(config)}`,
+      `pre-assignment_name: ${preassignment_name} | constraints: ${JSON.stringify(normalizedConfig)}`,
     );
     return { success: true };
   } catch (error) {

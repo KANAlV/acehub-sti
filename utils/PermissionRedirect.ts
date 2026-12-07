@@ -26,9 +26,10 @@ export default function PermissionRedirect(permissions: UserPermissions) {
 
   switch (targetModule) {
     case "schedules":
+    case "preassignment-templates":
       hasAccess = permissions.schedules;
       break;
-    case "room_reservation":
+    case "room_scheduling":
       hasAccess = permissions.booking;
       break;
     case "courses":

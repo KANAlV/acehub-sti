@@ -116,7 +116,7 @@ export default function HelpPage() {
 
     // Map each permission key to the module IDs that require it
     const permissionToModules: Record<keyof UserPermissions, string[]> = {
-        booking: ["room_reservation"],
+        booking: ["room_scheduling"],
         personal_schedule: ["personal_info"],
         academic_qualification: ["teachers"],
         schedules: ["schedules", "teacher_pre-assignments"],
@@ -168,9 +168,9 @@ export default function HelpPage() {
         if (roleLower.includes("registrar") && perms.courses) {
             return "courses";
         }
-        // Academic Assistant — start with Room Reservation if available
+        // Academic Assistant — start with Room Scheduling if available
         if (roleLower.includes("assistant") && perms.booking) {
-            return "room_reservation";
+            return "room_scheduling";
         }
         // Fallback: first accessible module
         if (accessible.length > 0) {
@@ -1328,9 +1328,9 @@ export default function HelpPage() {
             ],
         },
         {
-            id: "booking",
-            title: "Room Reservation & Facility Bookings",
-            route: "/room_reservation",
+            id: "room_scheduling",
+            title: "Room Scheduling & Facility Bookings",
+            route: "/room_scheduling",
             icon: HiBookmark,
             description:
                 "Reserve classrooms and laboratories for special events, makeup classes, examinations, and other activities that fall outside the regular timetable schedule.",
@@ -1345,18 +1345,18 @@ export default function HelpPage() {
             steps: [
                 {
                     stepNumber: 1,
-                    title: "Open the Room Reservation Module",
-                    description: "Access the facility room_reservation workspace from the main navigation.",
+                    title: "Open Room Scheduling",
+                    description: "Access the facility booking workspace from the main navigation.",
                     details: [
-                        "Click 'Room Reservation' in the left navigation sidebar.",
+                        "Click 'Room Scheduling' in the left navigation sidebar.",
                         "The module displays a summary of upcoming reservations and quick-access buttons for creating new bookings.",
-                        "If you do not see the Room Reservation link, confirm with your administrator that your role has the 'Booking' permission enabled.",
+                        "If you do not see the Room Scheduling link, confirm with your administrator that your role has the 'Booking' permission enabled.",
                     ],
                 },
                 {
                     stepNumber: 2,
                     title: "Check Room Availability",
-                    description: "Verify which rooms are free for your desired date and time window before room_reservation.",
+                    description: "Verify which rooms are free for your desired date and time window before making a reservation.",
                     details: [
                         "Select the target date using the date picker at the top of the reservation page.",
                         "The system displays all rooms and their scheduled class entries for the selected date.",
@@ -1366,7 +1366,7 @@ export default function HelpPage() {
                 },
                 {
                     stepNumber: 3,
-                    title: "Create a New Room Reservation",
+                    title: "Schedule a Room",
                     description: "Book a specific room for a defined date and time range.",
                     details: [
                         "Click '+ New Reservation' or 'Create Booking' to open the reservation form.",
@@ -1374,8 +1374,8 @@ export default function HelpPage() {
                         "Set the Date using the calendar picker.",
                         "Specify the Start Time and End Time — the system validates that the range does not overlap with existing class schedules or other reservations.",
                         "Enter the Reservation Purpose (e.g., 'Makeup Class', 'Department Meeting', 'Final Examination').",
-                        "Select the Requesting Faculty member if room_reservation on behalf of another instructor.",
-                        "Click 'Submit Reservation' to create the room_reservation. A conflict error will appear if the slot is already occupied.",
+                        "Select the Requesting Faculty member if making a reservation on behalf of another instructor.",
+                        "Click 'Submit Reservation' to create the reservation. A conflict error will appear if the slot is already occupied.",
                     ],
                 },
                 {
@@ -1393,7 +1393,7 @@ export default function HelpPage() {
                 {
                     stepNumber: 5,
                     title: "Resolve Reservation Conflicts",
-                    description: "Handle situations where a new reservation overlaps with an existing class or room_reservation.",
+                    description: "Handle situations where a new reservation overlaps with an existing class or reservation.",
                     details: [
                         "If the system reports a conflict, review the conflicting entry shown in the error message.",
                         "Adjust the Start Time or End Time to avoid the overlap, or select a different room.",

@@ -2,22 +2,13 @@
 import TeachersManagement from "@/components/teachers/TeachersManagement";
 import { TabItem, Tabs } from "flowbite-react";
 import { useEffect, useState } from "react";
-import {
-  HiArrowDownOnSquareStack,
-  HiDocumentCheck,
-  HiUsers,
-} from "react-icons/hi2";
-import PreassignmentTemplatesManagement from "@/components/teachers/Preassignments";
+import { HiDocumentCheck, HiUsers } from "react-icons/hi2";
 import TeacherAQs from "@/components/teachers/TeacherAQs";
 
 export default function TeachersPage() {
   const [activeTabKey, setActiveTabKey] = useState("teachers management");
 
-  const availableMainTabs = [
-    "teachers management",
-    "pre-assign subjects",
-    "academic qualifications",
-  ];
+  const availableMainTabs = ["teachers management", "academic qualifications"];
 
   useEffect(() => {
     document.title = "AceHub | Teachers";
@@ -44,19 +35,11 @@ export default function TeachersPage() {
         </TabItem>
 
         <TabItem
-          title={"Pre-assign Subjects"}
-          active={activeTabKey === "pre-assign subjects"}
-          icon={HiArrowDownOnSquareStack}
-        >
-          {activeTabKey === "pre-assign subjects" && <PreassignmentTemplatesManagement />}
-        </TabItem>
-
-        <TabItem
           title={"Teacher AQ"}
           active={activeTabKey === "academic qualifications"}
           icon={HiDocumentCheck}
         >
-            {activeTabKey === "academic qualifications" && <TeacherAQs />}
+          {activeTabKey === "academic qualifications" && <TeacherAQs />}
         </TabItem>
       </Tabs>
     </div>

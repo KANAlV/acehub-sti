@@ -1252,7 +1252,7 @@ export default function BookingPage() {
   ]);
 
   useEffect(() => {
-    document.title = "AceHub | Room Reservation";
+    document.title = "AceHub | Room Scheduling";
   }, []);
 
   useEffect(() => {
