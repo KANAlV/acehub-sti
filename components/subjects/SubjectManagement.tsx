@@ -64,6 +64,7 @@ import {
   fetchPrograms,
   fetchCurricula,
   fetchRoomTypeList,
+  fetchDepartments,
   fetchSubjectsDistinct,
   fetchSubjectsAQClusters,
   CurriculumRecord,
@@ -105,6 +106,7 @@ const REQUIRED_HEADERS = [
   "Curriculum",
   "Year/Semester",
   "Program",
+  "Department",
   "Course Code",
   "Course Name",
   "Lecture",
@@ -135,6 +137,8 @@ export default function SubjectsManagement() {
   const [isLoadingPrograms, setIsLoadingPrograms] = useState<boolean>(false);
   const [roomTypeList, setRoomTypeList] = useState<RoomType[]>([]);
   const [isLoadingRoomTypes, setIsLoadingRoomTypes] = useState<boolean>(false);
+  const [allDepartments, setAllDepartments] = useState<string[]>([]);
+  const [isLoadingDepartments, setIsLoadingDepartments] = useState<boolean>(true);
 
   // Hoisted roomTypeMap to prevent TS2448 block-scoped variable usage error
   const roomTypeMap = useMemo(() => {
@@ -188,6 +192,7 @@ export default function SubjectsManagement() {
   const initialFormState: SubjectInput = useMemo(() => ({
     curriculum: "",
     program_code: "",
+    department: "",
     course_code: "",
     course_name: "",
     lecture_units: 3,
@@ -207,6 +212,7 @@ export default function SubjectsManagement() {
   const [lecUnitsError, setLecUnitsError] = useState<string>("");
   const [labUnitsError, setLabUnitsError] = useState<string>("");
   const [labTypeError, setLabTypeError] = useState<string>("");
+  const [departmentError, setDepartmentError] = useState<string>("");
   const [yearLevelError, setYearLevelError] = useState<string>("");
   const [termError, setTermError] = useState<string>("");
 
@@ -332,6 +338,24 @@ export default function SubjectsManagement() {
     loadInitialData();
   }, []);
 
+  useEffect(() => {
+    const loadAllDepartments = async () => {
+      try {
+        const response = await fetchDepartments("", "dept_name", "ASC", 0, 1);
+        if (response?.success && Array.isArray(response.data)) {
+          setAllDepartments(response.data.map((department) => department.dept_name));
+        }
+      } catch (err) {
+        console.error("Failed to load departments:", err);
+        setAllDepartments([]);
+      } finally {
+        setIsLoadingDepartments(false);
+      }
+    };
+
+    void loadAllDepartments();
+  }, []);
+
   // Combined Year/Term options: format is "year - term" (e.g. "11 - 1" = SHS 11 Term 1, "1 - 2" = 1st Year Semester 2)
   const yearTermOptions = useMemo(() => [
     // SHS options (3 terms)
@@ -447,6 +471,7 @@ export default function SubjectsManagement() {
     setFormData((prev) => ({
       ...prev,
       program_code: subj.program_code ?? "",
+      department: subj.department ?? "",
       course_code: subj.course_code || "",
       course_name: subj.course_name || "",
       lecture_units: subj.lecture_units ?? 3,
@@ -454,6 +479,7 @@ export default function SubjectsManagement() {
       lab_type: labUnits > 0 ? (subj.lab_type ?? null) : null,
       year_term: subj.year_term ?? null,
     }));
+    setDepartmentError(subj.department?.trim() ? "" : "Department is required.");
 
     setIsAQLoading(true);
     try {
@@ -584,6 +610,12 @@ export default function SubjectsManagement() {
       return;
     }
 
+    if (id === "department" || id === "department_edit") {
+      setDepartmentError(value.trim() === "" ? "Department is required." : "");
+      setFormData((prev) => ({ ...prev, department: value }));
+      return;
+    }
+
     if (id === "course_code") {
       const filtered = filterCourseCode(value);
       setCourseCodeError(filtered.trim() === "" ? "Course code is required." : "");
@@ -655,6 +687,7 @@ export default function SubjectsManagement() {
     setCourseSuffix("");
     setLecUnitsError("");
     setLabUnitsError("");
+    setDepartmentError("");
     setYearLevelError("");
     setTermError("");
     setImportFile(null);
@@ -679,6 +712,7 @@ export default function SubjectsManagement() {
     setFormData({
       curriculum: currVal,
       program_code: subject.program_code ?? "",
+      department: subject.department ?? "",
       course_code: subject.course_code || "",
       course_name: subject.course_name || "",
       lecture_units: Math.min(Math.max(subject.lecture_units ?? 0, 0), 8),
@@ -686,6 +720,7 @@ export default function SubjectsManagement() {
       lab_type: labUnits > 0 ? (subject.lab_type ?? null) : null,
       year_term: subject.year_term ?? null,
     });
+    setDepartmentError(subject.department?.trim() ? "" : "Department is required.");
     setOpenEditModal(true);
   }, [curriculaList]);
 
@@ -693,6 +728,7 @@ export default function SubjectsManagement() {
     if (
       !formData.curriculum?.trim() ||
       !formData.program_code?.trim() ||
+      !formData.department?.trim() ||
       !formData.course_code?.trim() ||
       !formData.course_name?.trim() ||
       !selectedYearTerm.trim()
@@ -727,6 +763,7 @@ export default function SubjectsManagement() {
     if (
       !formData.curriculum?.trim() ||
       !formData.program_code?.trim() ||
+      !formData.department?.trim() ||
       !formData.course_code?.trim() ||
       !formData.course_name?.trim() ||
       !selectedYearTerm.trim()
@@ -780,6 +817,7 @@ export default function SubjectsManagement() {
       { header: "Curriculum", key: "curriculum", width: 18 },
       { header: "Year/Semester", key: "year_semester", width: 22 },
       { header: "Program", key: "program", width: 15 },
+      { header: "Department", key: "department", width: 25 },
       { header: "Course Code", key: "course_code", width: 15 },
       { header: "Course Name", key: "course_name", width: 30 },
       { header: "Lecture", key: "lecture", width: 12 },
@@ -791,6 +829,7 @@ export default function SubjectsManagement() {
       curriculum: "BSIT-22-01",
       year_semester: "1 - 1",
       program: "BSIT",
+      department: allDepartments[0] || "",
       course_code: "CC101",
       course_name: "Introduction to Computing",
       lecture: 3,
@@ -802,6 +841,7 @@ export default function SubjectsManagement() {
       curriculum: "BSIT-22-01",
       year_semester: "11 - 1",
       program: "ICT",
+      department: allDepartments[0] || "",
       course_code: "PR1",
       course_name: "Practical Research 1",
       lecture: 2,
@@ -810,7 +850,7 @@ export default function SubjectsManagement() {
     });
 
     const typeValues = roomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
-    worksheet.dataValidations.add("H2:H1000", {
+    worksheet.dataValidations.add("I2:I1000", {
       type: "list",
       allowBlank: true,
       formulae: [typeValues ? `"${typeValues}"` : '""'],
@@ -818,6 +858,18 @@ export default function SubjectsManagement() {
       errorTitle: "Invalid Laboratory Type",
       error: "Please select a valid laboratory type from the dropdown list.",
     });
+
+    const departmentValues = allDepartments.map((department) => department.replace(/"/g, '""')).join(",");
+    if (departmentValues) {
+      worksheet.dataValidations.add("D2:D1000", {
+        type: "list",
+        allowBlank: false,
+        formulae: [`"${departmentValues}"`],
+        showErrorMessage: true,
+        errorTitle: "Invalid Department",
+        error: "Please select a valid department from the dropdown list.",
+      });
+    }
 
     const yearSemesterList = "11 - 1,11 - 2,11 - 3,12 - 1,12 - 2,12 - 3,1 - 1,1 - 2,2 - 1,2 - 2,3 - 1,3 - 2,4 - 1,4 - 2";
     worksheet.dataValidations.add("B2:B1000", {
@@ -847,7 +899,7 @@ export default function SubjectsManagement() {
     const buffer = await workbook.xlsx.writeBuffer();
     downloadWorkbook(buffer, "Subjects_Import_Template.xlsx");
     triggerToast("Blank Excel template downloaded successfully with combined Year/Semester dropdown!", "success");
-  }, [roomTypeList, allProgramsFilterList, triggerToast]);
+  }, [roomTypeList, allProgramsFilterList, allDepartments, triggerToast]);
 
   const handleExportExcel = useCallback(async () => {
     try {
@@ -867,6 +919,7 @@ export default function SubjectsManagement() {
         { header: "Curriculum", key: "curriculum", width: 18 },
         { header: "Year/Semester", key: "year_semester", width: 22 },
         { header: "Program", key: "program", width: 15 },
+        { header: "Department", key: "department", width: 25 },
         { header: "Course Code", key: "course_code", width: 15 },
         { header: "Course Name", key: "course_name", width: 30 },
         { header: "Lecture", key: "lecture", width: 12 },
@@ -882,6 +935,7 @@ export default function SubjectsManagement() {
           curriculum: item.curriculum || "",
           year_semester: combinedYearSemester,
           program: item.program_code || "",
+          department: item.department || "",
           course_code: item.course_code || "",
           course_name: item.course_name || "",
           lecture: item.lecture_units ?? 0,
@@ -891,11 +945,20 @@ export default function SubjectsManagement() {
       });
 
       const typeValues = roomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
-      worksheet.dataValidations.add("H2:H1000", {
+      worksheet.dataValidations.add("I2:I1000", {
         type: "list",
         allowBlank: true,
         formulae: [typeValues ? `"${typeValues}"` : '""'],
       });
+
+      const departmentValues = allDepartments.map((department) => department.replace(/"/g, '""')).join(",");
+      if (departmentValues) {
+        worksheet.dataValidations.add("D2:D1000", {
+          type: "list",
+          allowBlank: false,
+          formulae: [`"${departmentValues}"`],
+        });
+      }
 
       const programCodes = allProgramsFilterList.map((p) => p.program_code.replace(/"/g, '""')).join(",");
       if (programCodes) {
@@ -916,7 +979,7 @@ export default function SubjectsManagement() {
       console.error(err);
       triggerToast("Failed to export subjects to Excel", "error");
     }
-  }, [debouncedSearch, selectedProgramFilter, sortBy, sortDir, subjects, roomTypeList, allProgramsFilterList, triggerToast]);
+  }, [debouncedSearch, selectedProgramFilter, sortBy, sortDir, subjects, roomTypeList, allProgramsFilterList, allDepartments, triggerToast]);
 
   const validateAndSelectFile = useCallback((file: File | null) => {
     setFormatError("");
@@ -1007,11 +1070,12 @@ export default function SubjectsManagement() {
       const currCol = headerIndexMap["curriculum"] || 1;
       const yrSemCol = headerIndexMap["year/semester"] || 2;
       const progCol = headerIndexMap["program"] || 3;
-      const codeCol = headerIndexMap["course code"] || 4;
-      const nameCol = headerIndexMap["course name"] || 5;
-      const lecCol = headerIndexMap["lecture"] || 6;
-      const labCol = headerIndexMap["laboratory"] || 7;
-      const labTypeCol = headerIndexMap["laboratory type"] || 8;
+      const departmentCol = headerIndexMap["department"] || 4;
+      const codeCol = headerIndexMap["course code"] || 5;
+      const nameCol = headerIndexMap["course name"] || 6;
+      const lecCol = headerIndexMap["lecture"] || 7;
+      const labCol = headerIndexMap["laboratory"] || 8;
+      const labTypeCol = headerIndexMap["laboratory type"] || 9;
 
       const roomTypeNameToIdMap = new Map<string, string>();
       roomTypeList.forEach((rt) => {
@@ -1020,12 +1084,16 @@ export default function SubjectsManagement() {
       });
 
       const validProgramCodes = new Set(allProgramsFilterList.map((p) => p.program_code.trim()));
+      const departmentByName = new Map(
+        allDepartments.map((department) => [department.trim().toLowerCase(), department]),
+      );
 
       const rowsToProcess: {
         rowNum: number;
         curr: string;
         yearTerm: string;
         prog: string;
+        department: string;
         code: string;
         name: string;
         lec: number;
@@ -1038,6 +1106,7 @@ export default function SubjectsManagement() {
         const rawCurr = String(row.getCell(currCol).value || "").trim();
         const rawYearSem = String(row.getCell(yrSemCol).value || "").trim();
         const rawProg = String(row.getCell(progCol).value || "").trim();
+        const rawDepartment = String(row.getCell(departmentCol).value || "").trim();
         const rawCode = String(row.getCell(codeCol).value || "").trim();
         const rawName = String(row.getCell(nameCol).value || "").trim();
         const rawLec = Number(row.getCell(lecCol).value || 3);
@@ -1058,6 +1127,13 @@ export default function SubjectsManagement() {
         }
         if (!validProgramCodes.has(rawProg)) {
           appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Program "${rawProg}" is not recognized. Please use a valid program code.`);
+          failCount++;
+          return;
+        }
+
+        const department = departmentByName.get(rawDepartment.toLowerCase());
+        if (!department) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Department is required and must match a department in the system.`);
           failCount++;
           return;
         }
@@ -1134,6 +1210,7 @@ export default function SubjectsManagement() {
           curr: rawCurr,
           yearTerm: combinedYearTerm,
           prog: rawProg,
+          department,
           code: rawCode,
           name: rawName,
           lec: lecUnitsNum,
@@ -1148,6 +1225,7 @@ export default function SubjectsManagement() {
         const payload: SubjectInput = {
           curriculum: item.curr,
           program_code: item.prog,
+          department: item.department,
           course_code: item.code,
           course_name: item.name,
           lecture_units: item.lec,
@@ -1183,16 +1261,18 @@ export default function SubjectsManagement() {
     } finally {
       setIsImporting(false);
     }
-  }, [importFile, actor, roomTypeList, allProgramsFilterList, loadData, triggerToast]);
+  }, [importFile, actor, roomTypeList, allProgramsFilterList, allDepartments, loadData, triggerToast]);
 
   const isFormInvalid = useMemo(() =>
       !formData.curriculum?.trim() ||
       !formData.program_code?.trim() ||
+      !formData.department?.trim() ||
       !formData.course_code?.trim() ||
       !formData.course_name?.trim() ||
       !selectedYearTerm.trim() ||
       Boolean(curriculumError) ||
       Boolean(programError) ||
+      Boolean(departmentError) ||
       Boolean(courseCodeError) ||
       Boolean(courseNameError) ||
       Boolean(lecUnitsError) ||
@@ -1200,7 +1280,7 @@ export default function SubjectsManagement() {
       Boolean(labTypeError) ||
       Boolean(yearLevelError) ||
       Boolean(termError),
-    [formData, selectedYearTerm, curriculumError, programError, courseCodeError, courseNameError, lecUnitsError, labUnitsError, labTypeError, yearLevelError, termError]);
+    [formData, selectedYearTerm, curriculumError, programError, departmentError, courseCodeError, courseNameError, lecUnitsError, labUnitsError, labTypeError, yearLevelError, termError]);
 
   return (
     <div>
@@ -1305,6 +1385,7 @@ export default function SubjectsManagement() {
                 setSubjectAQClusters([]);
                 setCurriculumError("");
                 setProgramError("");
+                setDepartmentError("");
                 setYearLevelError("");
                 setTermError("");
                 setOpenAddModal(true);
@@ -1357,6 +1438,7 @@ export default function SubjectsManagement() {
                 </TableHeadCell>
 
                 <TableHeadCell>Program / Strand</TableHeadCell>
+                <TableHeadCell>Department</TableHeadCell>
                 <TableHeadCell>Year & Semester/Term</TableHeadCell>
                 <TableHeadCell>Lec Units</TableHeadCell>
                 <TableHeadCell>Lab Units</TableHeadCell>
@@ -1383,6 +1465,7 @@ export default function SubjectsManagement() {
                     </TableCell>
                     <TableCell>{item.course_name}</TableCell>
                     <TableCell>{item.program_code || "—"}</TableCell>
+                    <TableCell>{item.department || "—"}</TableCell>
                     <TableCell className="font-medium text-blue-600 dark:text-blue-400">
                       {item.year_term || "—"}
                     </TableCell>
@@ -1411,7 +1494,7 @@ export default function SubjectsManagement() {
               ) : isLoading ? (
                 <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                   <TableCell
-                    colSpan={9}
+                    colSpan={10}
                     className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                   >
                     <div className="flex items-center justify-center">
@@ -1423,7 +1506,7 @@ export default function SubjectsManagement() {
               ) : (
                 <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                   <TableCell
-                    colSpan={9}
+                    colSpan={10}
                     className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                   >
                     {searchTerm || selectedProgramFilter !== "ALL"
@@ -1625,6 +1708,7 @@ export default function SubjectsManagement() {
                     setExistingSubjectSearchResults([]);
                     setFormData(initialFormState);
                     setSelectedYearTerm("");
+                    setDepartmentError("");
                   }
                 }}
               />
@@ -1771,6 +1855,30 @@ export default function SubjectsManagement() {
               </Select>
               {programError && (
                 <HelperText color="failure">{programError}</HelperText>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="department">Department *</Label>
+              <Select
+                id="department"
+                required
+                value={formData.department || ""}
+                onChange={handleInputChange}
+                disabled={isLoadingDepartments}
+                color={departmentError ? "failure" : "gray"}
+              >
+                <option value="" disabled>
+                  {isLoadingDepartments ? "Loading departments..." : "Select a department..."}
+                </option>
+                {allDepartments.map((department) => (
+                  <option key={department} value={department}>
+                    {department}
+                  </option>
+                ))}
+              </Select>
+              {departmentError && (
+                <HelperText color="failure">{departmentError}</HelperText>
               )}
             </div>
 
@@ -2095,6 +2203,30 @@ export default function SubjectsManagement() {
               </Select>
               {programError && (
                 <HelperText color="failure">{programError}</HelperText>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="department_edit">Department *</Label>
+              <Select
+                id="department_edit"
+                required
+                value={formData.department || ""}
+                onChange={handleInputChange}
+                disabled={isLoadingDepartments}
+                color={departmentError ? "failure" : "gray"}
+              >
+                <option value="" disabled>
+                  {isLoadingDepartments ? "Loading departments..." : "Select a department..."}
+                </option>
+                {allDepartments.map((department) => (
+                  <option key={department} value={department}>
+                    {department}
+                  </option>
+                ))}
+              </Select>
+              {departmentError && (
+                <HelperText color="failure">{departmentError}</HelperText>
               )}
             </div>
 

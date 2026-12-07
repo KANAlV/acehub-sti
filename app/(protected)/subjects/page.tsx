@@ -10,12 +10,12 @@ import {
 } from "react-icons/hi2";
 
 export default function SubjectsPage() {
-    const [activeTabKey, setActiveTabKey] = useState("subject curriculum");
+    const [activeTabKey, setActiveTabKey] = useState("subject management");
 
     // Define statically so it's available on the first render, matching all 3 tabs in order
     const availableMainTabs = [
-        "subject curriculum",
         "subject management",
+        "subject curriculum",
         "subject aq",
     ];
 
@@ -36,19 +36,19 @@ export default function SubjectsPage() {
                 }}
             >
                 <TabItem
-                    title={"Subject Curriculum"}
-                    active={activeTabKey === "subject curriculum"}
-                    icon={HiUsers}
-                >
-                    {activeTabKey === "subject curriculum" && <SubjectCurriculumManagement />}
-                </TabItem>
-
-                <TabItem
                     title={"Subject Management"}
                     active={activeTabKey === "subject management"}
                     icon={HiUsers}
                 >
                     {activeTabKey === "subject management" && <SubjectManagement />}
+                </TabItem>
+
+                <TabItem
+                    title={"Subject Curriculum"}
+                    active={activeTabKey === "subject curriculum"}
+                    icon={HiUsers}
+                >
+                    {activeTabKey === "subject curriculum" && <SubjectCurriculumManagement />}
                 </TabItem>
 
                 <TabItem
