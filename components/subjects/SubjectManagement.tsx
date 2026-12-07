@@ -65,6 +65,7 @@ import {
   fetchCurricula,
   fetchRoomTypeList,
   fetchDepartments,
+  createDepartment,
   fetchSubjectsDistinct,
   fetchSubjectsAQClusters,
   CurriculumRecord,
@@ -1131,12 +1132,12 @@ export default function SubjectsManagement() {
           return;
         }
 
-        const department = departmentByName.get(rawDepartment.toLowerCase());
-        if (!department) {
-          appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Department is required and must match a department in the system.`);
+        if (!rawDepartment) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Department is required.`);
           failCount++;
           return;
         }
+        const department = departmentByName.get(rawDepartment.toLowerCase()) || rawDepartment;
 
         // Validate Year/Semester format
         const yearSemValidation = validateYearSemester(rawYearSem);
@@ -1222,10 +1223,26 @@ export default function SubjectsManagement() {
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
       for (const item of rowsToProcess) {
+        const departmentKey = item.department.trim().toLowerCase();
+        let department = departmentByName.get(departmentKey);
+        if (!department) {
+          const departmentResult = await createDepartment(actor, item.department);
+          if (!departmentResult?.success || !departmentResult.deptName) {
+            const errorMsg = departmentResult?.error || "Department creation failed.";
+            appendImportLog(`Row ${item.rowNum} (${item.code}): Failed to create department "${item.department}": ${errorMsg}`);
+            failCount++;
+            continue;
+          }
+
+          department = departmentResult.deptName;
+          departmentByName.set(departmentKey, department);
+          appendImportLog(`Department "${department}" created.`);
+        }
+
         const payload: SubjectInput = {
           curriculum: item.curr,
           program_code: item.prog,
-          department: item.department,
+          department,
           course_code: item.code,
           course_name: item.name,
           lecture_units: item.lec,
