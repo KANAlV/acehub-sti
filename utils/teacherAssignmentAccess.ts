@@ -1,8 +1,19 @@
 import { cookies } from "next/headers";
 import { fetchProgramHeadDepartments } from "@/app/actions/system";
 import { fetchUserRole } from "@/app/actions/user";
+import { getSuperadminSession } from "@/lib/superadmin-auth";
 
 export async function getTeacherAssignmentAccess() {
+  if (await getSuperadminSession()) {
+    return {
+      authorized: true,
+      isAdmin: true,
+      isLocalSuperadmin: true,
+      hasScheduleAccess: false,
+      department: null,
+    };
+  }
+
   const cookieStore = await cookies();
   const email = cookieStore.get("user_email")?.value?.trim() ?? "";
 
@@ -10,6 +21,7 @@ export async function getTeacherAssignmentAccess() {
     return {
       authorized: false,
       isAdmin: false,
+      isLocalSuperadmin: false,
       hasScheduleAccess: false,
       department: null,
     };
@@ -38,6 +50,7 @@ export async function getTeacherAssignmentAccess() {
   return {
     authorized: isAdmin || hasScheduleAccess || Boolean(department),
     isAdmin,
+    isLocalSuperadmin: false,
     hasScheduleAccess,
     department,
   };

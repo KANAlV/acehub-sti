@@ -5,6 +5,7 @@ import {
 } from "@/app/actions/system";
 import TeacherPreassignmentManagement from "@/components/TeacherPreassignmentManagement";
 import { getTeacherAssignmentAccess } from "@/utils/teacherAssignmentAccess";
+import TeacherAssignmentNoticeModal from "@/components/teachers/TeacherAssignmentNoticeModal";
 
 export default async function TeacherAssignmentPage() {
   const access = await getTeacherAssignmentAccess();
@@ -33,16 +34,23 @@ export default async function TeacherAssignmentPage() {
     (template) => template.config.active,
   );
 
-  if (activeTemplates.length !== 1) {
+  if (activeTemplates.length === 0) {
+    return (
+      <TeacherAssignmentNoticeModal
+        message="There is no active teaching assignment period. Activate a period from Assignment Periods to manage teacher assignments."
+      />
+    );
+  }
+
+  if (activeTemplates.length > 1) {
     return (
       <main className="p-6">
         <h1 className="text-xl font-bold text-gray-900 dark:text-white">
           Teacher Assignments
         </h1>
         <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-          {activeTemplates.length === 0
-            ? "There is no active preassignment template. Activate a template from Preassignment Templates to manage teacher assignments."
-            : "Multiple preassignment templates are active. Activate only one template before managing teacher assignments."}
+          Multiple teaching assignment periods are active. Activate only one
+          period before managing teacher assignments.
         </p>
       </main>
     );
@@ -69,8 +77,13 @@ export default async function TeacherAssignmentPage() {
     <main className="p-6">
       <TeacherPreassignmentManagement
         preassignmentName={activeTemplates[0].preassignment_name}
-        department={isScheduleRole ? undefined : department || undefined}
+        department={
+          isScheduleRole || access.isLocalSuperadmin
+            ? undefined
+            : department || undefined
+        }
         initialDepartment={department || undefined}
+        canChooseDepartment={access.isAdmin}
       />
     </main>
   );

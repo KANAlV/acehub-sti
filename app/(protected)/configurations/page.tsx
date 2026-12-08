@@ -114,8 +114,6 @@ export default function Configuration() {
     setToastMessage("");
   }
 
-  const isSuperAdmin = userRoleName.trim().toLowerCase() === "superadmin";
-
   const availableMainTabs = useMemo(() => {
     const tabs: string[] = [];
 
@@ -131,7 +129,7 @@ export default function Configuration() {
     if (permissions?.superuser) {
       tabs.push("user-management", "logs");
     }
-    if (isSuperAdmin) {
+    if (permissions?.superuser) {
       tabs.push("database-functions");
     }
     if (isSuperadmin) {
@@ -139,12 +137,7 @@ export default function Configuration() {
     }
 
     return tabs;
-  }, [
-    permissions?.config,
-    permissions?.superuser,
-    isSuperAdmin,
-    isSuperadmin,
-  ]);
+  }, [permissions?.config, permissions?.superuser, isSuperadmin]);
 
   useEffect(() => {
     if (permissions !== null) {
@@ -313,7 +306,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {isSuperAdmin && (
+          {permissions.superuser && (
             <TabItem
               active={activeTabKey === "database-functions"}
               title="Database Functions"

@@ -4,7 +4,15 @@ import { Button } from "flowbite-react";
 import { useRouter } from "next/navigation";
 import { HiCalendar } from "react-icons/hi";
 
-export default function NoActiveScheduleState() {
+interface NoActiveScheduleStateProps {
+  title?: string;
+  message?: string;
+}
+
+export default function NoActiveScheduleState({
+  title = "No Active Schedule Available",
+  message = "There is currently no active schedule published for your account. Please check back later or contact your department administrator once class assignments are finalized.",
+}: NoActiveScheduleStateProps) {
   const router = useRouter();
 
   return (
@@ -14,12 +22,10 @@ export default function NoActiveScheduleState() {
           <HiCalendar className="h-7 w-7" />
         </div>
         <h2 className="mb-2 text-xl font-bold tracking-tight text-gray-900 dark:text-white">
-          No Active Schedule Available
+          {title}
         </h2>
         <p className="mb-6 text-xs text-gray-500 dark:text-gray-400">
-          There is currently no active schedule published for your account.
-          Please check back later or contact your department administrator once
-          class assignments are finalized.
+          {message}
         </p>
         <Button
           size="sm"

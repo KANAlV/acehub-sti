@@ -585,7 +585,7 @@ export default function ScheduleManagement() {
       setTemplateOptions(response.success ? response.data || [] : []);
       if (!response.success) {
         setToastMessage(
-          response.error || "Failed to search pre-assignment templates.",
+          response.error || "Failed to search teaching assignment periods.",
         );
         setToastType("error");
         setShowToast(true);
@@ -683,7 +683,7 @@ export default function ScheduleManagement() {
     );
     if (!templateConfig) {
       showScheduleGenerationError(
-        "The selected pre-assignment template has no valid curriculum configuration.",
+        "The selected teaching assignment period has no valid curriculum configuration.",
       );
       return;
     }
@@ -3385,7 +3385,7 @@ export default function ScheduleManagement() {
 
               <div>
                 <Label htmlFor="template-search">
-                  Search Pre-assignment Templates
+                  Search Teaching Assignment Periods
                 </Label>
                 <TextInput
                   id="template-search"
@@ -3437,7 +3437,7 @@ export default function ScheduleManagement() {
                 </Select>
                 {!isLoadingTemplateOptions && templateOptions.length === 0 && (
                   <HelperText>
-                    No matching pre-assignment templates found.
+                    No matching teaching assignment periods found.
                   </HelperText>
                 )}
               </div>

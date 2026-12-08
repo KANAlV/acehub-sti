@@ -8,6 +8,7 @@ import {
   fetchPrograms,
   fetchRoomTypeList,
   fetchSubjectRequirements,
+  fetchSubjectRequirementsByDepartment,
   fetchTeachers,
   getRoomsForGeneration,
   getTeachersWithAqAndFcce,
@@ -341,20 +342,30 @@ export async function fetchSubjectsForGeneration(
   tertiaryTerm: string,
   shsTerm: string = "Term 1",
   curriculumSelections?: CurriculumGenerationSelection[],
+  department?: string | null,
 ): Promise<{
   success: boolean;
   data: SubjectRequirementRecord[];
   error?: string;
 }> {
   try {
-    const subjectResult = await fetchSubjectRequirements(curricula);
+    const subjectResult =
+      department === undefined
+        ? await fetchSubjectRequirements(curricula)
+        : await fetchSubjectRequirementsByDepartment(curricula);
     if (!subjectResult.success || !subjectResult.data) {
       throw new Error(
         subjectResult.error || "Failed to fetch subject requirements.",
       );
     }
-    const allSubjects: SubjectRequirementRecord[] =
-      subjectResult.data as SubjectRequirementRecord[];
+    const normalizedDepartment = department?.trim().toLowerCase();
+    const allSubjects: SubjectRequirementRecord[] = (
+      subjectResult.data as SubjectRequirementRecord[]
+    ).filter(
+      (subject) =>
+        !normalizedDepartment ||
+        subject.department?.trim().toLowerCase() === normalizedDepartment,
+    );
 
     // Parse tertiary term digit (1-2) from "Semester 1" / "Semester 2"
     const tertiaryTermNum = parseInt(tertiaryTerm.replace(/[^0-9]/g, "")) || 1;

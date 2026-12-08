@@ -28,6 +28,7 @@ import {
   HiChevronDown,
   HiChevronUp,
   HiClipboardDocument,
+  HiMiniClipboardDocumentList,
   HiDocumentCheck,
   HiMiniAcademicCap,
   HiMiniBuildingLibrary,
@@ -215,8 +216,8 @@ export default function ProtectedLayout({
         rooms: true,
         subjects: true,
         teachers: true,
-        maq: true,
-        fcce: true,
+        maq: false,
+        fcce: false,
         help: true,
         config: true,
         superuser: true,
@@ -640,12 +641,12 @@ export default function ProtectedLayout({
                     <Button
                       outline
                       color="alternative"
-                      onClick={() => redirectPage("/preassignment-templates")}
-                      className={`w-full justify-start text-left hover:bg-gray-500/20 ${isActive("/preassignment-templates") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.schedules || isTeacherAssignmentAdmin ? "" : "hidden"}`}
+                      onClick={() => redirectPage("/teaching-assignment-periods")}
+                      className={`w-full justify-start text-left hover:bg-gray-500/20 ${isActive("/teaching-assignment-periods") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.schedules || isTeacherAssignmentAdmin ? "" : "hidden"}`}
                     >
                       <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && (
-                        <span className="ml-2">Preassignment Templates</span>
+                        <span className="ml-2">Assignment Periods</span>
                       )}
                     </Button>
 
@@ -655,7 +656,7 @@ export default function ProtectedLayout({
                       onClick={() => redirectPage("/teacher_assignment")}
                       className={`w-full justify-start text-left hover:bg-gray-500/20 ${pathname.toLowerCase().startsWith("/teacher_assignment") ? "bg-gray-500/20" : "cursor-pointer"} ${isProgramHead || isTeacherAssignmentAdmin ? "" : "hidden"}`}
                     >
-                      <HiMiniAcademicCap className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      <HiMiniClipboardDocumentList className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       {!collapsed && (
                         <span className="ml-2">Teachers assignment</span>
                       )}
@@ -815,15 +816,12 @@ export default function ProtectedLayout({
                       </Tooltip>
                     </div>
 
-                    <Tooltip
-                      content={"Preassignment Templates"}
-                      placement={"right"}
-                    >
+                    <Tooltip content={"Assignment Periods"} placement={"right"}>
                       <Button
                         outline
                         color="alternative"
-                        onClick={() => redirectPage("/preassignment-templates")}
-                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isTeacherAssignmentAdmin || permissions?.schedules ? "" : "hidden"} ${isActive("/preassignment-templates") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                        onClick={() => redirectPage("/teaching-assignment-periods")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isTeacherAssignmentAdmin || permissions?.schedules ? "" : "hidden"} ${isActive("/teaching-assignment-periods") ? "bg-gray-500/20" : "cursor-pointer"}`}
                       >
                         <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>
@@ -839,7 +837,7 @@ export default function ProtectedLayout({
                         onClick={() => redirectPage("/teacher_assignment")}
                         className={`w-full justify-center p-2 hover:bg-gray-500/20 ${pathname.toLowerCase().startsWith("/teacher_assignment") ? "bg-gray-500/20" : "cursor-pointer"} ${isProgramHead || isTeacherAssignmentAdmin ? "" : "hidden"}`}
                       >
-                        <HiMiniAcademicCap className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                        <HiMiniClipboardDocumentList className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
                       </Button>
                     </Tooltip>
 

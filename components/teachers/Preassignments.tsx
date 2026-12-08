@@ -331,7 +331,7 @@ export default function PreassignmentTemplatesManagement() {
       setTemplates(resData.data);
     } else {
       triggerToast(
-        resData.error || "Failed to load pre-assignment templates.",
+        resData.error || "Failed to load teaching assignment periods.",
         "error",
       );
     }
@@ -360,7 +360,7 @@ export default function PreassignmentTemplatesManagement() {
 
       if (!response.success) {
         triggerToast(
-          response.error || "Failed to activate pre-assignment template.",
+          response.error || "Failed to activate teaching assignment period.",
           "error",
         );
         return;
@@ -382,7 +382,7 @@ export default function PreassignmentTemplatesManagement() {
       triggerToast(
         error instanceof Error
           ? error.message
-          : "Failed to activate pre-assignment template.",
+          : "Failed to activate teaching assignment period.",
         "error",
       );
     } finally {
@@ -442,7 +442,7 @@ export default function PreassignmentTemplatesManagement() {
 
     if (isDuplicate) {
       triggerToast(
-        "A template with this name already exists. Please choose a different name.",
+        "An assignment period with this name already exists. Please choose a different name.",
         "error"
       );
       setOpenCreateModal(false);
@@ -461,7 +461,7 @@ export default function PreassignmentTemplatesManagement() {
         );
       } else {
         triggerToast(
-          res.error || "Failed to create pre-assignment template.",
+          res.error || "Failed to create teaching assignment period.",
           "error",
         );
       }
@@ -474,10 +474,10 @@ export default function PreassignmentTemplatesManagement() {
       <div className="space-y-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-white">
-            Pre-assignment Templates Management
+            Teaching Assignment Periods
           </h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Manage and organize pre-assignment templates configuration records.
+            Manage the academic periods used to organize teacher assignments.
           </p>
         </div>
 
@@ -486,7 +486,7 @@ export default function PreassignmentTemplatesManagement() {
             <TextInput
               id="search-templates"
               type="text"
-              placeholder="Search templates..."
+              placeholder="Search periods..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               icon={HiSearch}
@@ -498,7 +498,7 @@ export default function PreassignmentTemplatesManagement() {
             onClick={() => setOpenCreateModal(true)}
           >
             <HiPlus className="mr-2 h-4 w-4" />
-            Add Template
+            Add Period
           </Button>
         </div>
       </div>
@@ -513,7 +513,7 @@ export default function PreassignmentTemplatesManagement() {
                 onClick={() => handleSorting("preassignment_name")}
               >
                 <div className="flex items-center gap-1">
-                  <span>Pre-assignment Template Name</span>
+                  <span>Period</span>
                   {sortBy === "preassignment_name" &&
                     (sortDir === "ASC" ? (
                       <FaSortUp className="h-4 w-4" />
@@ -547,7 +547,7 @@ export default function PreassignmentTemplatesManagement() {
                   <div className="flex items-center justify-center gap-2">
                     <Spinner size="sm" />
                     <span className="text-sm text-gray-500 dark:text-gray-400">
-                      Fetching Pre-assignment Templates...
+                      Fetching teaching assignment periods...
                     </span>
                   </div>
                 </TableCell>
@@ -559,8 +559,8 @@ export default function PreassignmentTemplatesManagement() {
                   className="py-8 text-center text-sm text-gray-500 dark:text-gray-400"
                 >
                   {searchTerm
-                    ? `No matching pre-assignment templates found.`
-                    : "No pre-assignment template entries found."}
+                    ? "No matching assignment periods found."
+                    : "No assignment periods found."}
                 </TableCell>
               </TableRow>
             ) : (
@@ -637,7 +637,7 @@ export default function PreassignmentTemplatesManagement() {
           }}
           size="xl"
         >
-          <ModalHeader>Create Pre-assignment Template</ModalHeader>
+          <ModalHeader>Create Teaching Assignment Period</ModalHeader>
           <ModalBody className="max-h-[70vh] space-y-4 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent">
             <div>
               <span className="mb-1 block text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">
@@ -1004,7 +1004,7 @@ export default function PreassignmentTemplatesManagement() {
               }
             >
               {isPending && <Spinner size="sm" className="mr-2" />}
-              Save Template
+              Save Period
             </Button>
             <Button
               color="alternative"

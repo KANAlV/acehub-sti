@@ -64,7 +64,7 @@ import {
   fetchPrograms,
   ProgramRecord,
   fetchSubjectsDistinct,
-  searchSubjectsWithCurriculumFilter,
+  fetchSubjectRequirementsByDepartment,
   SubjectRecord,
   SubjectRequirementRecord,
   createTeacherPreassignment,
@@ -127,6 +127,7 @@ interface TeacherPreassignmentManagementProps {
   preassignmentName: string;
   department?: string;
   initialDepartment?: string;
+  canChooseDepartment?: boolean;
 }
 
 interface DisplayWarningProps {
@@ -149,6 +150,7 @@ export default function TeacherPreassignmentManagement({
   preassignmentName = "",
   department,
   initialDepartment,
+  canChooseDepartment = false,
 }: TeacherPreassignmentManagementProps) {
   const router = useRouter();
 
@@ -383,24 +385,53 @@ export default function TeacherPreassignmentManagement({
     return () => clearTimeout(handler);
   }, [subjectSearchQuery]);
 
-  // Execute Subject Search using curriculum filter when query changes
+  // Execute Subject Search using curriculum and department filters when query changes
   useEffect(() => {
     async function performSubjectSearch() {
-      if (!addSubjectSearch || addSubjectSearch.trim().length < 2) {
+      if (
+        !addSubjectSearch ||
+        addSubjectSearch.trim().length < 2 ||
+        curriculumAdd.length === 0
+      ) {
         setSubjectSearchResults([]);
         return;
       }
 
       setIsSearchingSubjects(true);
-      const curriculumVersion = curriculumAdd.map((c) => c.curriculum_version);
+      const curriculumIds = curriculumAdd.map(
+        (curriculum) => curriculum.curriculum_id,
+      );
+      const selectedDepartment =
+        departmentFilter === "All Departments" ? null : departmentFilter;
 
       try {
-        const res = await searchSubjectsWithCurriculumFilter(
-          addSubjectSearch,
-          curriculumVersion,
-        );
+        const res = await fetchSubjectRequirementsByDepartment(curriculumIds);
         if (res.success && res.data) {
-          setSubjectSearchResults(res.data);
+          setSubjectSearchResults(
+            res.data
+              .filter((subject) => {
+                const normalizedSearch = addSubjectSearch.trim().toLowerCase();
+                const matchesDepartment =
+                  !selectedDepartment ||
+                  subject.department?.trim().toLowerCase() ===
+                    selectedDepartment.trim().toLowerCase();
+                return (
+                  matchesDepartment &&
+                  (subject.course_code
+                    .toLowerCase()
+                    .includes(normalizedSearch) ||
+                    subject.course_name
+                      .toLowerCase()
+                      .includes(normalizedSearch))
+                );
+              })
+              .sort((a, b) => a.course_code.localeCompare(b.course_code))
+              .slice(0, 10)
+              .map((subject) => ({
+                ...subject,
+                lab_type_name: null,
+              })),
+          );
         } else {
           setSubjectSearchResults([]);
         }
@@ -413,7 +444,7 @@ export default function TeacherPreassignmentManagement({
     }
 
     void performSubjectSearch();
-  }, [addSubjectSearch, curriculumAdd]);
+  }, [addSubjectSearch, curriculumAdd, departmentFilter]);
 
   // Fetch Subject AQ Clusters when selectedSubjectToAssign changes
   useEffect(() => {
@@ -940,7 +971,7 @@ export default function TeacherPreassignmentManagement({
   }, [curriculaSearch, getDuplicateCtParent, triggerToast]);
 
   useEffect(() => {
-    if (department) return;
+    if (department && !canChooseDepartment) return;
 
     async function loadAllDepartments() {
       const response = await fetchDepartments("", "dept_name", "ASC", 0, 1);
@@ -952,7 +983,7 @@ export default function TeacherPreassignmentManagement({
       }
     }
     void loadAllDepartments();
-  }, [department]);
+  }, [department, canChooseDepartment]);
 
   // Sorting Handler
   const handleSorting = (column: string) => {
@@ -1280,6 +1311,7 @@ export default function TeacherPreassignmentManagement({
         selectedTertiaryTerm,
         selectedShsTerm,
         curriculumSelections,
+        departmentFilter === "All Departments" ? null : departmentFilter,
       );
       console.log("Fetched subjects for generation:", response);
       if (requestId !== unassignedSubjectsLoadId.current) return;
@@ -1362,6 +1394,7 @@ export default function TeacherPreassignmentManagement({
     preassignmentName,
     selectedShsTerm,
     selectedTertiaryTerm,
+    departmentFilter,
   ]);
 
   useEffect(() => {
@@ -2512,7 +2545,7 @@ export default function TeacherPreassignmentManagement({
                 />
               </div>
 
-              {department ? (
+              {department && !canChooseDepartment ? (
                 <div className="flex items-center rounded-lg border border-gray-200 px-3 text-sm text-gray-700 dark:border-gray-600 dark:text-gray-300">
                   Department: {department}
                 </div>
@@ -2525,7 +2558,9 @@ export default function TeacherPreassignmentManagement({
                       setCurrentPage(1);
                     }}
                   >
-                    <option value="All Departments">All Departments</option>
+                    {!canChooseDepartment && (
+                      <option value="All Departments">All Departments</option>
+                    )}
                     {allDepartments.map((dept) => (
                       <option key={dept} value={dept}>
                         {dept}
@@ -2869,7 +2904,7 @@ export default function TeacherPreassignmentManagement({
         {/* Right Sidebar */}
         <div
           className={
-            "overflow-y-auto rounded-2xl border border-gray-500/20 p-4"
+            "overflow-y-auto rounded-2xl border border-gray-500/20 p-4 text-sm"
           }
         >
           <div>
@@ -2905,7 +2940,7 @@ export default function TeacherPreassignmentManagement({
                   <>
                     {/* Overview Card / Grid matching table metrics */}
                     <div>
-                      <h5 className="m-0 text-lg font-bold tracking-tight text-gray-900 dark:text-white">
+                      <h5 className="m-0 text-base font-bold tracking-tight text-gray-900 dark:text-white">
                         {!selectedTeacherID
                           ? "Select A Teacher to assign Subjects"
                           : selectedTeacherName}
@@ -2936,7 +2971,7 @@ export default function TeacherPreassignmentManagement({
                           <div className={"cursor-help"}>
                             <div>Prep</div>
                             <div
-                              className={`text-sm sm:text-xl ${
+                              className={`text-sm sm:text-lg ${
                                 selectedTeacher &&
                                 (teacherSubjectsCount < prepLimit
                                   ? "text-green-500"
@@ -2983,7 +3018,7 @@ export default function TeacherPreassignmentManagement({
                           <div className={"cursor-help"}>
                             <div>Load</div>
                             <div
-                              className={`text-sm sm:text-xl ${
+                              className={`text-sm sm:text-lg ${
                                 selectedTeacher &&
                                 (teacherTotalLoad < facultyLoadLimit
                                   ? "text-green-500"

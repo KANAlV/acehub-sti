@@ -449,6 +449,7 @@ export interface SubjectRequirementRecord {
   lab_type: string | null;
   year_term: string | null;
   required_aqs: string[];
+  department?: string | null;
 }
 export interface ScheduleEntryPayload {
   subject_id: string;
@@ -838,6 +839,42 @@ export async function fetchSubjectRequirements(
     };
   } catch (error) {
     console.error("Detailed fetchSubjectRequirements Error:", error);
+    return {
+      success: false,
+      data: [],
+      error:
+        (error as Error).message || "Failed to fetch subject requirements.",
+    };
+  }
+}
+
+export async function fetchSubjectRequirementsByDepartment(
+  curricula: string[] | null,
+): Promise<{
+  success: boolean;
+  data: SubjectRequirementRecord[];
+  error?: string;
+}> {
+  try {
+    // Format parameters
+    const formattedCurricula =
+      curricula && curricula.length > 0 ? curricula : null;
+
+    const data = await sql`
+      SELECT * FROM subjects_dept_requirements_read(
+        ${formattedCurricula}::TEXT[]
+      )
+    `;
+
+    return {
+      success: true,
+      data: (data as unknown as SubjectRequirementRecord[]) || [],
+    };
+  } catch (error) {
+    console.error(
+      "Detailed fetchSubjectRequirementsByDepartment Error:",
+      error,
+    );
     return {
       success: false,
       data: [],

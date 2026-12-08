@@ -45,8 +45,13 @@ export default async function TeacherAssignmentTermPage({
     <main className="p-6">
       <TeacherPreassignmentManagement
         preassignmentName={decodeURIComponent(resolvedParams.sy_term)}
-        department={isScheduleRole ? undefined : department || undefined}
+        department={
+          isScheduleRole || access.isLocalSuperadmin
+            ? undefined
+            : department || undefined
+        }
         initialDepartment={department || undefined}
+        canChooseDepartment={access.isAdmin}
       />
     </main>
   );
