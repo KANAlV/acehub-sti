@@ -10,19 +10,45 @@ export default function SuperadminAccount({
 }) {
   const [username, setUsername] = useState(currentUsername);
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [showSaveConfirmation, setShowSaveConfirmation] = useState(false);
+  const [confirmationCountdown, setConfirmationCountdown] = useState(3);
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
 
   useEffect(() => {
     setUsername(currentUsername);
   }, [currentUsername]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!showSaveConfirmation || confirmationCountdown === 0) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setConfirmationCountdown((seconds) => seconds - 1);
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [showSaveConfirmation, confirmationCountdown]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setConfirmationCountdown(3);
+    setShowSaveConfirmation(true);
+  }
+
+  async function confirmSave() {
     setIsSaving(true);
 
     try {
@@ -32,15 +58,19 @@ export default function SuperadminAccount({
       );
       if (!result.success) {
         setError(result.error || "Unable to update credentials.");
+        setShowSaveConfirmation(false);
         return;
       }
 
       setUsername(username.trim().toLowerCase());
       setPassword("");
-      setMessage("Admin credentials updated successfully.");
+      setConfirmPassword("");
+      setShowSaveConfirmation(false);
+      setMessage("Superadmin credentials updated successfully.");
     } catch (submitError) {
-      console.error("Failed to update admin credentials:", submitError);
+      console.error("Failed to update superadmin credentials:", submitError);
       setError("Unable to update credentials. Please try again.");
+      setShowSaveConfirmation(false);
     } finally {
       setIsSaving(false);
     }
@@ -50,10 +80,10 @@ export default function SuperadminAccount({
     <section className="max-w-xl space-y-6 rounded-lg bg-white p-6 dark:bg-gray-800">
       <div>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-          Local Admin Account
+          Local Superadmin Account
         </h2>
         <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Update the username and password used for Admin login. Both values are
+          Update the username and password used for Superadmin login. Both values are
           required because the password hash is tied to the username.
         </p>
       </div>
@@ -130,6 +160,35 @@ export default function SuperadminAccount({
           </p>
         </div>
 
+        <div className="space-y-2">
+          <label
+            className="block text-sm font-medium text-gray-900 dark:text-white"
+            htmlFor="superadmin-confirm-password"
+          >
+            Confirm new password
+          </label>
+          <input
+            autoComplete="new-password"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+            id="superadmin-confirm-password"
+            minLength={8}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            required
+            type="password"
+            value={confirmPassword}
+          />
+          {confirmPassword && (
+            <p
+              aria-live="polite"
+              className={`text-xs ${passwordsMatch ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}
+            >
+              {passwordsMatch
+                ? "Passwords match."
+                : "Passwords do not match."}
+            </p>
+          )}
+        </div>
+
         {error && (
           <p
             aria-live="polite"
@@ -149,12 +208,58 @@ export default function SuperadminAccount({
 
         <button
           className="rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={isSaving}
+          disabled={isSaving || !passwordsMatch}
           type="submit"
         >
           {isSaving ? "Saving…" : "Save credentials"}
         </button>
       </form>
+
+      {showSaveConfirmation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            aria-labelledby="confirm-save-title"
+            aria-modal="true"
+            className="w-full max-w-md space-y-5 rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
+            role="dialog"
+          >
+            <div className="space-y-2">
+              <h3
+                className="text-lg font-semibold text-gray-900 dark:text-white"
+                id="confirm-save-title"
+              >
+                Confirm password change
+              </h3>
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                Saving will immediately change the superadmin login credentials.
+                Make sure you have recorded the new password securely.
+              </p>
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                disabled={isSaving}
+                onClick={() => setShowSaveConfirmation(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={isSaving || confirmationCountdown > 0}
+                onClick={confirmSave}
+                type="button"
+              >
+                {isSaving
+                  ? "Saving…"
+                  : confirmationCountdown > 0
+                    ? `Confirm and save (${confirmationCountdown})`
+                    : "Confirm and save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

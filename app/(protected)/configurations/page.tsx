@@ -319,7 +319,7 @@ export default function Configuration() {
           {isSuperadmin && (
             <TabItem
               active={activeTabKey === "admin-account"}
-              title="Admin Account"
+              title="Superadmin Account"
               icon={FaUsersCog}
             >
               {activeTabKey === "admin-account" && (
