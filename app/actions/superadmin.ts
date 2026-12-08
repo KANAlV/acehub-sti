@@ -3,8 +3,9 @@
 import { fetchUserRole } from "@/app/actions/user";
 import { createLog } from "@/app/actions/system";
 import sql from "@/lib/database";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import {
   getSuperadminSession,
   hashSuperadminPassword,
@@ -96,7 +97,8 @@ export async function hasMaxSuperadmins() {
     console.error("Failed to check the Superadmin limit:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to check the Superadmin limit.",
+      error:
+        (error as Error).message || "Failed to check the Superadmin limit.",
     };
   }
 }
@@ -277,7 +279,10 @@ export async function manageSuperadminAccount(
       (outgoingAccountAction !== "viewer" &&
         outgoingAccountAction !== "blacklist")
     ) {
-      return { success: false, error: "Invalid Superadmin management details." };
+      return {
+        success: false,
+        error: "Invalid Superadmin management details.",
+      };
     }
 
     const actorEmail = await getSessionEmail();
@@ -328,7 +333,10 @@ export async function manageSuperadminAccount(
         WHERE user_id = ${superadminUserId}::UUID
           AND lower(email) = ${normalizedSuperadminEmail};
       `;
-      if (!outgoing || outgoing.role_name?.trim().toLowerCase() !== "superadmin") {
+      if (
+        !outgoing ||
+        outgoing.role_name?.trim().toLowerCase() !== "superadmin"
+      ) {
         throw new Error("The selected account is no longer a Superadmin.");
       }
       if (
@@ -356,7 +364,9 @@ export async function manageSuperadminAccount(
           throw new Error("Choose a different account as the successor.");
         }
         if (successor.is_blacklisted) {
-          throw new Error("A blacklisted account cannot receive the Superadmin role.");
+          throw new Error(
+            "A blacklisted account cannot receive the Superadmin role.",
+          );
         }
         if (successor.role_name?.trim().toLowerCase() === "superadmin") {
           throw new Error("The selected account is already a Superadmin.");
@@ -394,7 +404,8 @@ export async function manageSuperadminAccount(
           AND lower(email) = ${normalizedSuperadminEmail};
       `;
       const expectedBlacklistStatus =
-        outgoing.is_blacklisted === true || outgoingAccountAction === "blacklist";
+        outgoing.is_blacklisted === true ||
+        outgoingAccountAction === "blacklist";
       if (
         !updatedOutgoing ||
         updatedOutgoing.role_name?.trim().toLowerCase() !== outgoingRole ||
@@ -466,7 +477,8 @@ export async function manageSuperadminAccount(
     console.error("Failed to manage Superadmin account:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to transfer the Superadmin role.",
+      error:
+        (error as Error).message || "Failed to transfer the Superadmin role.",
     };
   }
 }
@@ -730,29 +742,219 @@ function secureStringMatches(value: string, expected: string) {
   );
 }
 
+type SuperadminLoginAttemptOutcome = "fail" | "pass";
+
+const SUPERADMIN_LOGIN_LOCKOUT_SECONDS = 5 * 60;
+
+async function getTrustedSuperadminClientIp() {
+  const headerName =
+    process.env.SUPERADMIN_CLIENT_IP_HEADER?.trim().toLowerCase() ||
+    "x-forwarded-for";
+  if (!/^[a-z0-9-]+$/.test(headerName)) {
+    throw new Error("SUPERADMIN_CLIENT_IP_HEADER is invalid.");
+  }
+
+  const clientIp = (await headers()).get(headerName)?.trim();
+  if (!clientIp && process.env.NODE_ENV !== "production") {
+    return "127.0.0.1";
+  }
+  if (!clientIp || clientIp.includes(",") || isIP(clientIp) === 0) {
+    throw new Error("A trusted client IP address is unavailable.");
+  }
+
+  return clientIp;
+}
+
+async function recordSuperadminLoginAttempt(
+  clientIp: string,
+  username: string,
+  outcome: SuperadminLoginAttemptOutcome,
+): Promise<{ outcome: string; attempt_at: Date | string }> {
+  const [attempt] = await sql<{ outcome: string; attempt_at: Date | string }[]>`
+    SELECT outcome, attempt_at
+    FROM public.superadmin_login_attempt(
+      ${clientIp}::inet,
+      ${username},
+      ${outcome}
+    );
+  `;
+
+  if (!attempt) throw new Error("Superadmin login attempt was not recorded.");
+  return attempt;
+}
+
+async function readSuperadminLoginAttemptStatus(clientIp: string) {
+  const [lockout] = await sql<{ is_locked: boolean }[]>`
+    SELECT public.superadmin_is_locked(${clientIp}::inet) AS is_locked;
+  `;
+
+  if (!lockout) throw new Error("Superadmin login status was not returned.");
+
+  if (lockout.is_locked) {
+    const [attempt] = await sql<{ attempt_at: Date | string }[]>`
+      SELECT attempt_at
+      FROM public.superadmin_login_attempts
+      WHERE ip = ${clientIp}::inet
+        AND outcome = 'fail 3'
+        AND attempt_at > now() - interval '5 minutes'
+      ORDER BY attempt_at DESC, attempt_id DESC
+      LIMIT 1;
+    `;
+
+    if (attempt) {
+      return {
+        failedAttempts: 3,
+        retryAfterSeconds: getRetryAfterSeconds(attempt.attempt_at),
+      };
+    }
+  }
+
+  const [latestAttempt] = await sql<
+    { outcome: string; attempt_at: Date | string }[]
+  >`
+    SELECT outcome, attempt_at
+    FROM public.superadmin_login_attempts
+    WHERE ip = ${clientIp}::inet
+    ORDER BY attempt_at DESC, attempt_id DESC
+    LIMIT 1;
+  `;
+
+  if (!latestAttempt || !["fail 1", "fail 2"].includes(latestAttempt.outcome)) {
+    return { failedAttempts: 0, retryAfterSeconds: 0 };
+  }
+
+  const attemptTime = new Date(latestAttempt.attempt_at).getTime();
+  if (
+    !Number.isFinite(attemptTime) ||
+    attemptTime <= Date.now() - SUPERADMIN_LOGIN_LOCKOUT_SECONDS * 1000
+  ) {
+    return { failedAttempts: 0, retryAfterSeconds: 0 };
+  }
+
+  return {
+    failedAttempts: getFailedAttemptCount(latestAttempt.outcome),
+    retryAfterSeconds: 0,
+  };
+}
+
+export async function getSuperadminLoginAttemptStatus(): Promise<
+  | {
+      success: true;
+      failedAttempts: number;
+      retryAfterSeconds: number;
+    }
+  | { success: false; error: string }
+> {
+  let stage = "resolving trusted client IP";
+
+  try {
+    const clientIp = await getTrustedSuperadminClientIp();
+    stage = "reading login attempt status";
+    return {
+      success: true,
+      ...(await readSuperadminLoginAttemptStatus(clientIp)),
+    };
+  } catch (error) {
+    console.error(`Superadmin login status failed while ${stage}:`, error);
+    return { success: false, error: "Unable to check sign-in status." };
+  }
+}
+
+function getFailedAttemptCount(outcome: string) {
+  if (outcome === "fail 3") return 3;
+  if (outcome === "fail 2") return 2;
+  if (outcome === "fail 1") return 1;
+  return 0;
+}
+
+function getRetryAfterSeconds(attemptAt: Date | string) {
+  const attemptTime = new Date(attemptAt).getTime();
+  if (!Number.isFinite(attemptTime)) return SUPERADMIN_LOGIN_LOCKOUT_SECONDS;
+
+  return Math.max(
+    1,
+    Math.ceil(
+      (attemptTime + SUPERADMIN_LOGIN_LOCKOUT_SECONDS * 1000 - Date.now()) /
+        1000,
+    ),
+  );
+}
+
+async function invalidSuperadminCredentials(
+  clientIp: string,
+  username: string,
+) {
+  const attempt = await recordSuperadminLoginAttempt(
+    clientIp,
+    username,
+    "fail",
+  );
+  const failedAttempts = getFailedAttemptCount(attempt.outcome);
+
+  return {
+    success: false,
+    error: "Invalid user ID or password.",
+    failedAttempts,
+    retryAfterSeconds:
+      failedAttempts === 3 ? getRetryAfterSeconds(attempt.attempt_at) : 0,
+  };
+}
+
+function blockedSuperadminLogin(status: {
+  failedAttempts: number;
+  retryAfterSeconds: number;
+}) {
+  return {
+    success: false,
+    error: "Too many failed sign-in attempts.",
+    failedAttempts: status.failedAttempts,
+    retryAfterSeconds: status.retryAfterSeconds,
+  };
+}
+
 export async function authenticateSuperadmin(
   username: string,
   password: string,
-): Promise<{ success: boolean; error?: string }> {
-  const normalizedUsername = username.trim().toLowerCase();
-  if (
-    !normalizedUsername ||
-    normalizedUsername.length > 100 ||
-    !password ||
-    password.length > 1024
-  ) {
-    return { success: false, error: "Invalid user ID or password." };
-  }
+): Promise<{
+  success: boolean;
+  error?: string;
+  failedAttempts?: number;
+  retryAfterSeconds?: number;
+}> {
+  const normalizedUsername =
+    typeof username === "string" ? username.trim().toLowerCase() : "";
+  const normalizedPassword = typeof password === "string" ? password : "";
+  const auditUsername = normalizedUsername.slice(0, 100) || "<empty>";
+  let clientIp: string | null = null;
+  let stage = "resolving trusted client IP";
 
   try {
+    clientIp = await getTrustedSuperadminClientIp();
+    stage = "checking login lockout";
+    const attemptStatus = await readSuperadminLoginAttemptStatus(clientIp);
+    if (attemptStatus.retryAfterSeconds > 0) {
+      return blockedSuperadminLogin(attemptStatus);
+    }
+
+    if (
+      !normalizedUsername ||
+      normalizedUsername.length > 100 ||
+      !normalizedPassword ||
+      normalizedPassword.length > 1024
+    ) {
+      return await invalidSuperadminCredentials(clientIp, auditUsername);
+    }
+
+    stage = "checking Superadmin configuration";
     const rowsResult = await hasSuperadminRows();
     if (!rowsResult.success) {
       return { success: false, error: "Admin sign-in is unavailable." };
     }
 
+    stage = "hashing credentials";
     const passwordHash = await hashSuperadminPassword(
       normalizedUsername,
-      password,
+      normalizedPassword,
     );
     if (!rowsResult.data) {
       const bootstrapUsername =
@@ -763,11 +965,12 @@ export async function authenticateSuperadmin(
         !bootstrapPassword ||
         bootstrapPassword.length < 12 ||
         !secureStringMatches(normalizedUsername, bootstrapUsername) ||
-        !secureStringMatches(password, bootstrapPassword)
+        !secureStringMatches(normalizedPassword, bootstrapPassword)
       ) {
-        return { success: false, error: "Invalid user ID or password." };
+        return await invalidSuperadminCredentials(clientIp, auditUsername);
       }
 
+      stage = "creating bootstrap Superadmin";
       const created = await createSuperadmin(normalizedUsername, passwordHash);
       if (!created.success) {
         const latestRowsResult = await hasSuperadminRows();
@@ -777,15 +980,35 @@ export async function authenticateSuperadmin(
       }
     }
 
+    stage = "checking credentials";
     const login = await loginSuperadmin(normalizedUsername, passwordHash);
-    if (!login.success || !login.data) {
-      return { success: false, error: "Invalid user ID or password." };
+    if (!login.success) {
+      return { success: false, error: "Admin sign-in is unavailable." };
+    }
+    if (!login.data) {
+      return await invalidSuperadminCredentials(clientIp, auditUsername);
     }
 
+    stage = "recording successful login";
+    const attempt = await recordSuperadminLoginAttempt(
+      clientIp,
+      auditUsername,
+      "pass",
+    );
+    if (attempt.outcome !== "pass") {
+      return {
+        success: false,
+        error: "Too many failed sign-in attempts.",
+        failedAttempts: getFailedAttemptCount(attempt.outcome),
+        retryAfterSeconds: getRetryAfterSeconds(attempt.attempt_at),
+      };
+    }
+
+    stage = "creating Superadmin session";
     await setSuperadminSession(login.data);
     return { success: true };
   } catch (error) {
-    console.error("Superadmin authentication failed:", error);
+    console.error(`Superadmin authentication failed while ${stage}:`, error);
     return { success: false, error: "Admin sign-in is unavailable." };
   }
 }

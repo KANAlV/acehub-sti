@@ -5,7 +5,10 @@ import { DarkThemeToggle, Spinner } from "flowbite-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authorizeAndSyncUser } from "@/app/actions/user";
-import { authenticateSuperadmin } from "@/app/actions/superadmin";
+import {
+  authenticateSuperadmin,
+  getSuperadminLoginAttemptStatus,
+} from "@/app/actions/superadmin";
 import {
   seedConfiguration,
   seedDepartments,
@@ -13,6 +16,11 @@ import {
 } from "@/app/actions/system";
 import Image from "next/image";
 import { useSession } from "@/app/providers";
+
+const ADMIN_LOGIN_LOCKOUT_WARNING =
+  "Sign-in is temporarily blocked after 3 failed login attempts.";
+const ADMIN_LOGIN_ATTEMPT_WARNING =
+  "You have had 3 or more failed login attempts.";
 
 function HRText({ text }: { text: string }) {
   return (
@@ -35,6 +43,10 @@ export default function LoginPage() {
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [adminLoginError, setAdminLoginError] = useState("");
+  const [adminLoginWarning, setAdminLoginWarning] = useState("");
+  const [adminRetryAfterSeconds, setAdminRetryAfterSeconds] = useState(0);
+  const [adminFailedAttempts, setAdminFailedAttempts] = useState(0);
+  const [isAdminStatusLoading, setIsAdminStatusLoading] = useState(false);
   const [isAdminLoginLoading, setIsAdminLoginLoading] = useState(false);
   const isAuthenticating =
     isLoginLoading || (inProgress !== "none" && !isLoginCancelled);
@@ -104,6 +116,57 @@ export default function LoginPage() {
     router,
   ]);
 
+  useEffect(() => {
+    if (adminRetryAfterSeconds <= 0) return;
+
+    const timer = window.setTimeout(() => {
+      setAdminRetryAfterSeconds((seconds) => Math.max(0, seconds - 1));
+      if (adminRetryAfterSeconds <= 1) {
+        setAdminFailedAttempts(0);
+        setAdminLoginWarning("");
+        setAdminLoginError("");
+      }
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [adminRetryAfterSeconds]);
+
+  useEffect(() => {
+    if (!isAdminLoginOpen) return;
+
+    let isCurrent = true;
+    setAdminRetryAfterSeconds(0);
+    setAdminFailedAttempts(0);
+    setIsAdminStatusLoading(true);
+
+    void getSuperadminLoginAttemptStatus()
+      .then((status) => {
+        if (!isCurrent) return;
+        if (!status.success) {
+          setAdminLoginError(status.error || "Unable to check sign-in status.");
+          return;
+        }
+
+        setAdminFailedAttempts(status.failedAttempts);
+        setAdminRetryAfterSeconds(status.retryAfterSeconds);
+        if (status.retryAfterSeconds > 0) {
+          setAdminLoginWarning(ADMIN_LOGIN_LOCKOUT_WARNING);
+        }
+      })
+      .catch(() => {
+        if (isCurrent) {
+          setAdminLoginError("Unable to check sign-in status.");
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setIsAdminStatusLoading(false);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [isAdminLoginOpen]);
+
   const handleLogin = async () => {
     if (isSuperadmin) return;
     if (isLoginLoading || (inProgress !== "none" && !isLoginCancelled)) return;
@@ -145,17 +208,38 @@ export default function LoginPage() {
   };
 
   const handleAdminLogin = async () => {
-    if (isAdminLoginLoading) return;
+    if (
+      isAdminLoginLoading ||
+      isAdminStatusLoading ||
+      adminRetryAfterSeconds > 0
+    )
+      return;
 
     setAdminLoginError("");
+    setAdminLoginWarning("");
     setIsAdminLoginLoading(true);
     try {
       const result = await authenticateSuperadmin(adminUsername, adminPassword);
       if (!result.success) {
-        setAdminLoginError(result.error || "Unable to sign in.");
+        const failedAttempts = result.failedAttempts ?? adminFailedAttempts;
+        const retryAfterSeconds = result.retryAfterSeconds ?? 0;
+        setAdminFailedAttempts(failedAttempts);
+
+        if (retryAfterSeconds > 0) {
+          setAdminRetryAfterSeconds(retryAfterSeconds);
+          setAdminLoginError(result.error || "Unable to sign in.");
+          setAdminLoginWarning(ADMIN_LOGIN_LOCKOUT_WARNING);
+        } else {
+          setAdminLoginError(result.error || "Unable to sign in.");
+          if (failedAttempts >= 3) {
+            setAdminLoginWarning(ADMIN_LOGIN_ATTEMPT_WARNING);
+          }
+        }
         return;
       }
 
+      setAdminRetryAfterSeconds(0);
+      setAdminFailedAttempts(0);
       window.location.replace("/dashboard");
     } catch (error) {
       console.error("Admin login failed:", error);
@@ -164,6 +248,9 @@ export default function LoginPage() {
       setIsAdminLoginLoading(false);
     }
   };
+
+  const retryMinutes = Math.floor(adminRetryAfterSeconds / 60);
+  const retrySeconds = adminRetryAfterSeconds % 60;
 
   // Show a full-screen loading spinner while MSAL resolves redirect or syncs the account
   if (
@@ -230,10 +317,16 @@ export default function LoginPage() {
                     ? "Redirecting..."
                     : "Login with Microsoft 365"}
                 </button>
+
+                <div className="text-center text-xs text-gray-400">
+                  Use your @alabang.sti.edu.ph account
+                </div>
+
                 <HRText text="or" />
                 <button
                   onClick={() => {
                     setAdminLoginError("");
+                    setAdminLoginWarning("");
                     setIsAdminLoginOpen(true);
                   }}
                   type="button"
@@ -241,10 +334,6 @@ export default function LoginPage() {
                 >
                   Admin login
                 </button>
-              </div>
-
-              <div className="text-center text-xs text-gray-400">
-                Use your @alabang.sti.edu.ph account
               </div>
             </div>
           </div>
@@ -323,14 +412,49 @@ export default function LoginPage() {
                   value={adminPassword}
                 />
               </div>
-              {adminLoginError && (
+              {isAdminStatusLoading && (
+                <p
+                  className="text-sm text-gray-600 dark:text-gray-300"
+                  role="status"
+                >
+                  Checking recent sign-in attempts...
+                </p>
+              )}
+              {adminRetryAfterSeconds > 0 ? (
+                <p className="text-sm text-red-600" role="alert">
+                  Too many failed login attempts. Try again in {retryMinutes}{" "}
+                  minute
+                  {retryMinutes === 1 ? "" : "s"} and {retrySeconds} second
+                  {retrySeconds === 1 ? "" : "s"}.
+                </p>
+              ) : adminLoginError ? (
                 <p className="text-sm text-red-600" role="alert">
                   {adminLoginError}
+                </p>
+              ) : null}
+              {adminLoginWarning && (
+                <p
+                  className="text-sm text-amber-700 dark:text-amber-400"
+                  role="status"
+                >
+                  {adminLoginWarning}
+                </p>
+              )}
+              {adminFailedAttempts > 0 && (
+                <p
+                  className="text-sm text-gray-600 dark:text-gray-300"
+                  role="status"
+                >
+                  Recent failed attempts: {adminFailedAttempts}.
                 </p>
               )}
               <button
                 className="w-full rounded-full bg-sky-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={isAdminLoginLoading}
+                disabled={
+                  isAdminLoginLoading ||
+                  isAdminStatusLoading ||
+                  adminRetryAfterSeconds > 0
+                }
                 type="submit"
               >
                 {isAdminLoginLoading ? "Signing in..." : "Log in"}
