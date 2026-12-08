@@ -158,9 +158,9 @@ export const filterCourseNameWithoutTrim = (str: string): string =>
         .replace(/\s+/g, " ");
 
 /**
- * Validates a Year/Semester short code format (e.g. "11-1", "1-2", "12-3", "4-2").
- * SHS: year must be 11 or 12, term must be 1, 2, or 3.
- * Tertiary: year must be 1, 2, 3, or 4, term must be 1 or 2.
+ * Validates a Year/Semester short code format (e.g. "11-1", "1-2", "12-4", "4-2").
+ * SHS: year must be 11 or 12, term must be All Year or 1-4.
+ * Tertiary: year must be 1, 2, 3, or 4, term must be All Year, 1, or 2.
  * Returns an object with isValid flag and optional error message.
  */
 export const validateYearSemester = (value: string): { isValid: boolean; error?: string } => {
@@ -186,12 +186,12 @@ export const validateYearSemester = (value: string): { isValid: boolean; error?:
 
     // Validate term/semester part
     if (isSHS) {
-        if (!["1", "2", "3"].includes(termPart)) {
-            return { isValid: false, error: `SHS year level requires Term 1-3, but got "${value}".` };
+        if (termPart !== "All Year" && !["1", "2", "3", "4"].includes(termPart)) {
+            return { isValid: false, error: `SHS year level requires All Year or Term 1-4, but got "${value}".` };
         }
     } else {
-        if (!["1", "2"].includes(termPart)) {
-            return { isValid: false, error: `Tertiary year level requires Semester 1-2, but got "${value}".` };
+        if (termPart !== "All Year" && !["1", "2"].includes(termPart)) {
+            return { isValid: false, error: `Tertiary year level requires All Year or Semester 1-2, but got "${value}".` };
         }
     }
 
@@ -199,7 +199,7 @@ export const validateYearSemester = (value: string): { isValid: boolean; error?:
 };
 
 /**
- * Converts a Year/Semester short code (e.g. "11-1", "1-2") to a full display string (e.g. "SHS 11 - Term 1", "1st Year - Semester 2").
+ * Converts a Year/Semester short code (e.g. "11-1", "1-2", "11-All Year") to a full display string.
  */
 export const formatYearSemester = (value: string): string => {
     if (!value) return "";
@@ -211,12 +211,17 @@ export const formatYearSemester = (value: string): string => {
     const [yearPart, termPart] = parts;
     const isSHS = ["11", "12"].includes(yearPart);
     const yearLabel = isSHS ? `SHS ${yearPart}` : `${yearPart === "1" ? "1st" : yearPart === "2" ? "2nd" : yearPart === "3" ? "3rd" : "4th"} Year`;
-    const termLabel = isSHS ? `Term ${termPart}` : `Semester ${termPart}`;
+    const termLabel =
+        termPart === "All Year"
+            ? termPart
+            : isSHS
+                ? `Term ${termPart}`
+                : `Semester ${termPart}`;
     return `${yearLabel} - ${termLabel}`;
 };
 
 /**
- * Parses a full Year/Term string (e.g. "SHS 11 - Term 1", "1st Year - Semester 2") back to a short code (e.g. "11-1", "1-2").
+ * Parses a full Year/Term string (e.g. "SHS 11 - Term 1", "1st Year - All Year") back to a short code.
  */
 export const parseYearSemester = (value: string): string => {
     if (!value) return "";

@@ -66,7 +66,7 @@ import {
     fetchPrograms,
     fetchRoomTypeList,
     fetchSubjectsDistinct,
-    fetchSubjectsAQClusters,
+    fetchSubjectAQClustersByCourse,
     SubjectRecord,
     SubjectInput,
     SubjectAQClusterRecord,
@@ -399,7 +399,7 @@ export default function CurriculumSubjectsPage() {
 
         setIsAQLoading(true);
         try {
-            const res = await fetchSubjectsAQClusters(subj.course_name, subj.program_code);
+            const res = await fetchSubjectAQClustersByCourse(subj.course_code, subj.program_code);
             if (res.success && res.data) {
                 setSubjectAQClusters(res.data);
             } else {

@@ -492,9 +492,11 @@ export default function ProtectedLayout({
               <span className="block text-sm font-semibold">
                 {account?.name || "User"}
               </span>
-              <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
-                {account?.username || "No email"}
-              </span>
+              {!isSuperadmin && (
+                <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
+                  {account?.username || "No email"}
+                </span>
+              )}
             </DropdownHeader>
             <DropdownItem onClick={toggleMode}>
               {mode === "light" ? (

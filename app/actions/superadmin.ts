@@ -72,6 +72,9 @@ async function isSuperadmin() {
 }
 
 async function getSessionEmail() {
+  const superadminSession = await getSuperadminSession();
+  if (superadminSession) return superadminSession.superadminId;
+
   const cookieStore = await cookies();
   return cookieStore.get("user_email")?.value?.trim().toLowerCase();
 }

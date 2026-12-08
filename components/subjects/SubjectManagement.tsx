@@ -67,7 +67,7 @@ import {
   fetchDepartments,
   createDepartment,
   fetchSubjectsDistinct,
-  fetchSubjectsAQClusters,
+  fetchSubjectAQClustersByCourse,
   CurriculumRecord,
   SubjectRecord,
   SubjectInput,
@@ -203,7 +203,16 @@ export default function SubjectsManagement() {
   }), []);
 
   const [formData, setFormData] = useState<SubjectInput>(initialFormState);
-  const [selectedYearTerm, setSelectedYearTerm] = useState<string>("");
+  const [selectedYear, setSelectedYear] = useState<string>("");
+  const [selectedSemester, setSelectedSemester] = useState<string>("");
+  const selectedYearTerm = selectedYear && selectedSemester
+    ? `${selectedYear} - ${selectedSemester}`
+    : "";
+  const selectedCurriculumLabel = curriculaList.find(
+    (curriculum) =>
+      curriculum.curriculum_id === formData.curriculum ||
+      curriculum.curriculum_version === formData.curriculum,
+  )?.curriculum_version ?? formData.curriculum ?? "";
 
   const [isNewCurriculum, setIsNewCurriculum] = useState<boolean>(false);
   const [curriculumError, setCurriculumError] = useState<string>("");
@@ -357,35 +366,25 @@ export default function SubjectsManagement() {
     void loadAllDepartments();
   }, []);
 
-  // Combined Year/Term options: format is "year - term" (e.g. "11 - 1" = SHS 11 Term 1, "1 - 2" = 1st Year Semester 2)
-  const yearTermOptions = useMemo(() => [
-    // SHS options (3 terms)
-    { value: "11 - 1", label: "11 - 1" },
-    { value: "11 - 2", label: "11 - 2" },
-    { value: "11 - 3", label: "11 - 3" },
-    { value: "12 - 1", label: "12 - 1" },
-    { value: "12 - 2", label: "12 - 2" },
-    { value: "12 - 3", label: "12 - 3" },
-    // Tertiary options (2 semesters)
-    { value: "1 - 1", label: "1 - 1" },
-    { value: "1 - 2", label: "1 - 2" },
-    { value: "2 - 1", label: "2 - 1" },
-    { value: "2 - 2", label: "2 - 2" },
-    { value: "3 - 1", label: "3 - 1" },
-    { value: "3 - 2", label: "3 - 2" },
-    { value: "4 - 1", label: "4 - 1" },
-    { value: "4 - 2", label: "4 - 2" },
-  ], []);
+  const yearOptions = useMemo(() => ["11", "12", "1", "2", "3", "4"], []);
 
-  // Determine education level from selected Year/Semester short code
+  // Determine education level from selected year
   const currentEduLevel = useMemo(() => {
-    if (!selectedYearTerm) return "none" as const;
-    const normalized = selectedYearTerm.replace(/\s*-\s*/g, "-");
-    const parts = normalized.split("-");
-    if (parts.length !== 2) return "none" as const;
-    const yearPart = parts[0];
-    return ["11", "12"].includes(yearPart) ? "shs" as const : "tertiary" as const;
-  }, [selectedYearTerm]);
+    if (!selectedYear) return "none" as const;
+    return ["11", "12"].includes(selectedYear) ? "shs" as const : "tertiary" as const;
+  }, [selectedYear]);
+
+  const semesterOptions = useMemo(() => {
+    if (currentEduLevel === "shs") return ["All Year", "1", "2", "3", "4"];
+    if (currentEduLevel === "tertiary") return ["All Year", "1", "2"];
+    return [];
+  }, [currentEduLevel]);
+
+  const setYearAndSemester = useCallback((value: string) => {
+    const [year = "", semester = ""] = parseYearSemester(value).split(/\s*-\s*/);
+    setSelectedYear(year);
+    setSelectedSemester(semester);
+  }, []);
 
   useEffect(() => {
     if (currentEduLevel === "none") {
@@ -466,7 +465,7 @@ export default function SubjectsManagement() {
     setExistingSubjectSearchResults([]);
 
     const existingYearTerm = subj.year_term || "";
-    setSelectedYearTerm(parseYearSemester(existingYearTerm));
+    setYearAndSemester(existingYearTerm);
 
     const labUnits = subj.lab_units ?? 0;
     setFormData((prev) => ({
@@ -484,7 +483,7 @@ export default function SubjectsManagement() {
 
     setIsAQLoading(true);
     try {
-      const res = await fetchSubjectsAQClusters(subj.course_name, subj.program_code);
+      const res = await fetchSubjectAQClustersByCourse(subj.course_code, subj.program_code);
       if (res.success && res.data) {
         setSubjectAQClusters(res.data);
       } else {
@@ -496,7 +495,7 @@ export default function SubjectsManagement() {
     } finally {
       setIsAQLoading(false);
     }
-  }, []);
+  }, [setYearAndSemester]);
 
   const loadData = useCallback(() => {
     setIsLoading(true);
@@ -673,7 +672,9 @@ export default function SubjectsManagement() {
     setOpenExcelModal(false);
     setSelectedSubject(null);
     setFormData(initialFormState);
-    setSelectedYearTerm("");
+    setCurriculaSearch("");
+    setSelectedYear("");
+    setSelectedSemester("");
     setIsNewCurriculum(false);
     setIsAddingExisting(false);
     setExistingSubjectSearch("");
@@ -701,13 +702,14 @@ export default function SubjectsManagement() {
     setSelectedSubject(subject);
 
     const existingYearTerm = subject.year_term || "";
-    setSelectedYearTerm(parseYearSemester(existingYearTerm));
+    setYearAndSemester(existingYearTerm);
 
     const currVal = subject.curriculum ?? "";
-    const existsInList = curriculaList.some(
+    const existingCurriculum = curriculaList.find(
       (c) => c.curriculum_id === currVal || c.curriculum_version === currVal,
     );
-    setIsNewCurriculum(currVal ? !existsInList : false);
+    setCurriculaSearch(existingCurriculum?.curriculum_version ?? currVal);
+    setIsNewCurriculum(currVal ? !existingCurriculum : false);
 
     const labUnits = Math.min(Math.max(subject.lab_units ?? 0, 0), 8);
     setFormData({
@@ -723,7 +725,7 @@ export default function SubjectsManagement() {
     });
     setDepartmentError(subject.department?.trim() ? "" : "Department is required.");
     setOpenEditModal(true);
-  }, [curriculaList]);
+  }, [curriculaList, setYearAndSemester]);
 
   const handleCreateSubject = useCallback(async () => {
     if (
@@ -872,14 +874,21 @@ export default function SubjectsManagement() {
       });
     }
 
-    const yearSemesterList = "11 - 1,11 - 2,11 - 3,12 - 1,12 - 2,12 - 3,1 - 1,1 - 2,2 - 1,2 - 2,3 - 1,3 - 2,4 - 1,4 - 2";
+    const yearSemesterList = [
+      ...["11", "12"].flatMap((year) =>
+        ["All Year", "1", "2", "3", "4"].map((semester) => `${year} - ${semester}`),
+      ),
+      ...["1", "2", "3", "4"].flatMap((year) =>
+        ["All Year", "1", "2"].map((semester) => `${year} - ${semester}`),
+      ),
+    ].join(",");
     worksheet.dataValidations.add("B2:B1000", {
       type: "list",
       allowBlank: true,
       formulae: [`"${yearSemesterList}"`],
       showErrorMessage: true,
       errorTitle: "Invalid Year/Semester",
-      error: "Use format: 11 - 1, 12 - 2, 1 - 1, 3 - 2. SHS: 11 - 1 to 12 - 3. Tertiary: 1 - 1 to 4 - 2.",
+      error: "SHS: years 11-12 with All Year or terms 1-4. Tertiary: years 1-4 with All Year or semesters 1-2.",
     });
 
     // Format Year/Semester column as text to prevent Excel from auto-converting to dates
@@ -1393,7 +1402,9 @@ export default function SubjectsManagement() {
               className="w-full whitespace-nowrap sm:w-auto"
               onClick={() => {
                 setFormData(initialFormState);
-                setSelectedYearTerm("");
+                setCurriculaSearch("");
+                setSelectedYear("");
+                setSelectedSemester("");
                 setIsNewCurriculum(false);
                 setIsAddingExisting(false);
                 setExistingSubjectSearch("");
@@ -1631,7 +1642,12 @@ export default function SubjectsManagement() {
                 </div>
 
                 <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 dark:border-blue-900/40 dark:bg-blue-950/30 dark:text-blue-200">
-                  <span className="font-semibold uppercase tracking-wide">Validation Rule:</span> Tertiary uses <b className="font-mono">Semester 1/2</b>, SHS uses <b className="font-mono">Term 1-4</b>. Required Headers: {REQUIRED_HEADERS.join(", ")}
+                  <span className="font-semibold uppercase tracking-wide">
+                    Validation Rule:
+                  </span>{" "}
+                  Tertiary uses <b className="font-mono">All Year or Semester 1/2</b>, SHS uses{" "}
+                  <b className="font-mono">All Year or Term 1-4</b>. Required Headers:{" "}
+                  {REQUIRED_HEADERS.join(", ")}
                 </div>
 
                 {formatError && (
@@ -1724,7 +1740,8 @@ export default function SubjectsManagement() {
                     setExistingSubjectSearch("");
                     setExistingSubjectSearchResults([]);
                     setFormData(initialFormState);
-                    setSelectedYearTerm("");
+                    setSelectedYear("");
+                    setSelectedSemester("");
                     setDepartmentError("");
                   }
                 }}
@@ -1820,32 +1837,65 @@ export default function SubjectsManagement() {
               )}
             </div>
 
-            {/* Year Level & Semester / Term Selection */}
-            <div>
-              <Label htmlFor="year_term_select">Year/Semester *</Label>
-              <Select
-                id="year_term_select"
-                value={selectedYearTerm}
-                color={yearLevelError ? "failure" : "gray"}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedYearTerm(val);
-                  setYearLevelError(
-                    val.trim() === "" ? "Year/Semester is required." : "",
-                  );
-                  setFormData((prev) => ({ ...prev, program_code: "" }));
-                }}
-              >
-                <option value="">Select Year/Semester...</option>
-                {yearTermOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </Select>
-              {yearLevelError && (
-                <HelperText color="failure">{yearLevelError}</HelperText>
-              )}
+            {/* Year and Semester Selection */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="year_select">Year *</Label>
+                <Select
+                  id="year_select"
+                  value={selectedYear}
+                  color={yearLevelError ? "failure" : "gray"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const nextSemesterOptions = ["11", "12"].includes(val)
+                      ? ["All Year", "1", "2", "3", "4"]
+                      : ["All Year", "1", "2"];
+                    setSelectedYear(val);
+                    if (!nextSemesterOptions.includes(selectedSemester)) {
+                      setSelectedSemester("");
+                    }
+                    setTermError("");
+                    setYearLevelError(val ? "" : "Year is required.");
+                    setFormData((prev) => ({ ...prev, program_code: "" }));
+                  }}
+                >
+                  <option value="">Select Year...</option>
+                  {yearOptions.map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+                </Select>
+                {yearLevelError && (
+                  <HelperText color="failure">{yearLevelError}</HelperText>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="semester_select">Semester *</Label>
+                <Select
+                  id="semester_select"
+                  value={selectedSemester}
+                  disabled={!selectedYear}
+                  color={termError ? "failure" : "gray"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedSemester(val);
+                    setTermError(val ? "" : "Semester is required.");
+                    setFormData((prev) => ({ ...prev, program_code: "" }));
+                  }}
+                >
+                  <option value="">Select Semester...</option>
+                  {semesterOptions.map((semester) => (
+                    <option key={semester} value={semester}>
+                      {semester}
+                    </option>
+                  ))}
+                </Select>
+                {termError && (
+                  <HelperText color="failure">{termError}</HelperText>
+                )}
+              </div>
             </div>
 
             <div>
@@ -1861,7 +1911,7 @@ export default function SubjectsManagement() {
                   {isLoadingPrograms
                     ? "Loading programs..."
                     : !selectedYearTerm
-                      ? "Select Year/Semester first..."
+                      ? "Select Year and Semester first..."
                       : "Select Program..."}
                 </option>
                 {programsList.map((prog) => (
@@ -1992,7 +2042,7 @@ export default function SubjectsManagement() {
                       onChange={(e) => setCurriculaSearch(e.target.value)}
                       color={curriculumError ? "failure" : "gray"}
                     />
-                    {(curriculaSearch.length >= 2 || isCurriculaSearching) && (
+                    {((curriculaSearch.length >= 2 && curriculaSearch !== selectedCurriculumLabel) || isCurriculaSearching) && (
                       <div className="absolute z-10 mt-1 w-full max-h-24 overflow-y-auto rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 scrollbar-thumb-gray-400 scrollbar-track-transparent">
                         {isCurriculaSearching ? (
                           <div className="flex items-center justify-center gap-2 p-3 text-xs text-gray-500">
@@ -2013,7 +2063,7 @@ export default function SubjectsManagement() {
                                 key={item.curriculum_id}
                                 onClick={() => {
                                   setFormData((prev) => ({ ...prev, curriculum: item.curriculum_version }));
-                                  setCurriculaSearch("");
+                                  setCurriculaSearch(item.curriculum_version);
                                   setCurriculumError("");
                                 }}
                                 className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
@@ -2168,32 +2218,65 @@ export default function SubjectsManagement() {
               </div>
             </div>
 
-            {/* Year Level & Semester/Term Selection */}
-            <div>
-              <Label htmlFor="year_term_select_edit">Year/Semester *</Label>
-              <Select
-                id="year_term_select_edit"
-                value={selectedYearTerm}
-                color={yearLevelError ? "failure" : "gray"}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedYearTerm(val);
-                  setYearLevelError(
-                    val.trim() === "" ? "Year/Semester is required." : "",
-                  );
-                  setFormData((prev) => ({ ...prev, program_code: "" }));
-                }}
-              >
-                <option value="">Select Year/Semester...</option>
-                {yearTermOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </Select>
-              {yearLevelError && (
-                <HelperText color="failure">{yearLevelError}</HelperText>
-              )}
+            {/* Year and Semester Selection */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="year_select_edit">Year *</Label>
+                <Select
+                  id="year_select_edit"
+                  value={selectedYear}
+                  color={yearLevelError ? "failure" : "gray"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const nextSemesterOptions = ["11", "12"].includes(val)
+                      ? ["All Year", "1", "2", "3", "4"]
+                      : ["All Year", "1", "2"];
+                    setSelectedYear(val);
+                    if (!nextSemesterOptions.includes(selectedSemester)) {
+                      setSelectedSemester("");
+                    }
+                    setTermError("");
+                    setYearLevelError(val ? "" : "Year is required.");
+                    setFormData((prev) => ({ ...prev, program_code: "" }));
+                  }}
+                >
+                  <option value="">Select Year...</option>
+                  {yearOptions.map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+                </Select>
+                {yearLevelError && (
+                  <HelperText color="failure">{yearLevelError}</HelperText>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="semester_select_edit">Semester *</Label>
+                <Select
+                  id="semester_select_edit"
+                  value={selectedSemester}
+                  disabled={!selectedYear}
+                  color={termError ? "failure" : "gray"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedSemester(val);
+                    setTermError(val ? "" : "Semester is required.");
+                    setFormData((prev) => ({ ...prev, program_code: "" }));
+                  }}
+                >
+                  <option value="">Select Semester...</option>
+                  {semesterOptions.map((semester) => (
+                    <option key={semester} value={semester}>
+                      {semester}
+                    </option>
+                  ))}
+                </Select>
+                {termError && (
+                  <HelperText color="failure">{termError}</HelperText>
+                )}
+              </div>
             </div>
 
             <div>
@@ -2209,7 +2292,7 @@ export default function SubjectsManagement() {
                   {isLoadingPrograms
                     ? "Loading programs..."
                     : !selectedYearTerm
-                      ? "Select Year/Semester first..."
+                      ? "Select Year and Semester first..."
                       : "Select Program..."}
                 </option>
                 {programsList.map((prog) => (
@@ -2340,7 +2423,7 @@ export default function SubjectsManagement() {
                       onChange={(e) => setCurriculaSearch(e.target.value)}
                       color={curriculumError ? "failure" : "gray"}
                     />
-                    {(curriculaSearch.length >= 2 || isCurriculaSearching) && (
+                    {((curriculaSearch.length >= 2 && curriculaSearch !== selectedCurriculumLabel) || isCurriculaSearching) && (
                       <div className="absolute z-10 mt-1 w-full max-h-24 overflow-y-auto rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 scrollbar-thumb-gray-400 scrollbar-track-transparent">
                         {isCurriculaSearching ? (
                           <div className="flex items-center justify-center gap-2 p-3 text-xs text-gray-500">
@@ -2361,7 +2444,7 @@ export default function SubjectsManagement() {
                                 key={item.curriculum_id}
                                 onClick={() => {
                                   setFormData((prev) => ({ ...prev, curriculum: item.curriculum_version }));
-                                  setCurriculaSearch("");
+                                  setCurriculaSearch(item.curriculum_version);
                                   setCurriculumError("");
                                 }}
                                 className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"

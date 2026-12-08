@@ -64,14 +64,13 @@ import {
   fetchPrograms,
   ProgramRecord,
   fetchSubjectsDistinct,
-  fetchSubjectRequirementsByDepartment,
   SubjectRecord,
   SubjectRequirementRecord,
   createTeacherPreassignment,
   createTeacherPreassignments,
   updateTeacherPreassignment,
   deleteTeacherPreassignment,
-  fetchSubjectsAQClusters,
+  fetchSubjectAQClustersByCourse,
   SubjectAQClusterRecord,
   fetchTeachersWithAqFcceAndPreferences,
   TeacherAqItem,
@@ -257,13 +256,6 @@ export default function TeacherPreassignmentManagement({
   const [isPreassignmentLoading, setIsPreassignmentLoading] =
     useState<boolean>(false);
 
-  // --- Add Modal Subject Search & Merge States ---
-  const [subjectSearchQuery, setSubjectSearchQuery] = useState("");
-  const [addSubjectSearch, setAddSubjectSearch] = useState("");
-  const [subjectSearchResults, setSubjectSearchResults] = useState<
-    SubjectRecord[]
-  >([]);
-  const [isSearchingSubjects, setIsSearchingSubjects] = useState(false);
   const [selectedSubjectToAssign, setSelectedSubjectToAssign] =
     useState<SubjectRecord | null>(null);
 
@@ -377,75 +369,6 @@ export default function TeacherPreassignmentManagement({
     return () => clearTimeout(handler);
   }, [searchTerm]);
 
-  // Subject Search Input inside Add Modal
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setAddSubjectSearch(subjectSearchQuery);
-    }, 1500);
-    return () => clearTimeout(handler);
-  }, [subjectSearchQuery]);
-
-  // Execute Subject Search using curriculum and department filters when query changes
-  useEffect(() => {
-    async function performSubjectSearch() {
-      if (
-        !addSubjectSearch ||
-        addSubjectSearch.trim().length < 2 ||
-        curriculumAdd.length === 0
-      ) {
-        setSubjectSearchResults([]);
-        return;
-      }
-
-      setIsSearchingSubjects(true);
-      const curriculumIds = curriculumAdd.map(
-        (curriculum) => curriculum.curriculum_id,
-      );
-      const selectedDepartment =
-        departmentFilter === "All Departments" ? null : departmentFilter;
-
-      try {
-        const res = await fetchSubjectRequirementsByDepartment(curriculumIds);
-        if (res.success && res.data) {
-          setSubjectSearchResults(
-            res.data
-              .filter((subject) => {
-                const normalizedSearch = addSubjectSearch.trim().toLowerCase();
-                const matchesDepartment =
-                  !selectedDepartment ||
-                  subject.department?.trim().toLowerCase() ===
-                    selectedDepartment.trim().toLowerCase();
-                return (
-                  matchesDepartment &&
-                  (subject.course_code
-                    .toLowerCase()
-                    .includes(normalizedSearch) ||
-                    subject.course_name
-                      .toLowerCase()
-                      .includes(normalizedSearch))
-                );
-              })
-              .sort((a, b) => a.course_code.localeCompare(b.course_code))
-              .slice(0, 10)
-              .map((subject) => ({
-                ...subject,
-                lab_type_name: null,
-              })),
-          );
-        } else {
-          setSubjectSearchResults([]);
-        }
-      } catch (err) {
-        console.error("Error searching subjects catch block:", err);
-        setSubjectSearchResults([]);
-      } finally {
-        setIsSearchingSubjects(false);
-      }
-    }
-
-    void performSubjectSearch();
-  }, [addSubjectSearch, curriculumAdd, departmentFilter]);
-
   // Fetch Subject AQ Clusters when selectedSubjectToAssign changes
   useEffect(() => {
     async function getSubjectAQ() {
@@ -456,9 +379,10 @@ export default function TeacherPreassignmentManagement({
 
       setIsAQLoading(true);
       try {
-        const queryTerm1 = selectedSubjectToAssign.course_name;
-        const queryTerm2 = selectedSubjectToAssign.program_code;
-        const res = await fetchSubjectsAQClusters(queryTerm1, queryTerm2);
+        const res = await fetchSubjectAQClustersByCourse(
+          selectedSubjectToAssign.course_code,
+          selectedSubjectToAssign.program_code,
+        );
         if (res.success && res.data) {
           setSubjectAQClusters(res.data);
         } else {
@@ -1251,8 +1175,6 @@ export default function TeacherPreassignmentManagement({
   // Close Add Modal
   function closeAddModal() {
     setOpenAddModal(false);
-    setSubjectSearchQuery("");
-    setSubjectSearchResults([]);
     setSelectedSubjectToAssign(null);
     setSubjectAQClusters([]);
     setSelectedAySem("");
@@ -2244,7 +2166,6 @@ export default function TeacherPreassignmentManagement({
     }
 
     setSelectedSubjectToAssign(subject);
-    setSubjectSearchQuery("");
     setOpenAddModal(true);
   };
 
@@ -2419,101 +2340,149 @@ export default function TeacherPreassignmentManagement({
                             className="space-y-2 border-none"
                           >
                             {Array.from(group.terms.entries()).map(
-                              ([term, subjects]) => (
-                                <AccordionPanel key={term}>
-                                  <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
-                                    <div className="flex w-full items-center justify-between gap-2 pr-2">
-                                      <span>{term}</span>
-                                      <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                                        {subjects.length} subject
-                                        {subjects.length === 1 ? "" : "s"}
-                                      </span>
-                                    </div>
-                                  </AccordionTitle>
-                                  <AccordionContent className="bg-white p-2 dark:bg-gray-900">
-                                    <div className="space-y-1.5">
-                                      {subjects.map((subject) => {
-                                        const fcceStatus =
-                                          isQualificationDataReady
-                                            ? getFCCEMatchStatus(subject)
-                                            : null;
-                                        const maqPassed =
-                                          isQualificationDataReady &&
-                                          isSubjectRequirementAQQualified(
-                                            getUnassignedSubjectRequiredAqs(
-                                              subject,
-                                            ),
-                                          );
+                              ([term, subjects]) => {
+                                const termQualificationCounts =
+                                  isQualificationDataReady
+                                    ? subjects.reduce(
+                                        (counts, subject) => {
+                                          const fccePassed =
+                                            getFCCEMatchStatus(subject).passed;
+                                          const maqPassed =
+                                            isSubjectRequirementAQQualified(
+                                              getUnassignedSubjectRequiredAqs(
+                                                subject,
+                                              ),
+                                            );
 
-                                        return (
-                                          <div
-                                            key={subject.subject_id}
-                                            className="rounded border border-gray-200 bg-gray-50/60 p-2 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-200"
-                                          >
-                                            <div className="flex items-start justify-between gap-2">
-                                              <div className="min-w-0">
-                                                <div className="font-bold text-cyan-700 dark:text-cyan-400">
-                                                  {subject.course_code}
-                                                </div>
-                                                <div className="text-[11px]">
-                                                  {subject.course_name}
-                                                </div>
-                                                <div className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-                                                  {subject.lecture_units} Lec /{" "}
-                                                  {subject.lab_units} Lab
-                                                </div>
-                                                {fcceStatus && (
-                                                  <div className="mt-1.5 flex flex-wrap gap-1">
-                                                    <span
-                                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                                        fcceStatus.passed
-                                                          ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
-                                                          : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
-                                                      }`}
-                                                    >
-                                                      FCCE:{" "}
-                                                      {fcceStatus.passed
-                                                        ? "Pass"
-                                                        : fcceStatus.hasRecord
-                                                          ? "Not passed"
-                                                          : "No record"}
-                                                    </span>
-                                                    <span
-                                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                                        maqPassed
-                                                          ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
-                                                          : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
-                                                      }`}
-                                                    >
-                                                      MAQ:{" "}
-                                                      {maqPassed
-                                                        ? "Pass"
-                                                        : "Not matched"}
-                                                    </span>
+                                          if (fccePassed && maqPassed) {
+                                            counts.viable += 1;
+                                          } else if (fccePassed || maqPassed) {
+                                            counts.partiallyViable += 1;
+                                          }
+
+                                          return counts;
+                                        },
+                                        { viable: 0, partiallyViable: 0 },
+                                      )
+                                    : null;
+
+                                return (
+                                  <AccordionPanel key={term}>
+                                    <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                                      <div className="flex w-full items-center justify-between gap-2 pr-2">
+                                        <div className="min-w-0">
+                                          <span className="block">{term}</span>
+                                          <span className="mt-0.5 block text-[10px] font-normal text-gray-500 dark:text-gray-400">
+                                            {subjects.length} subject
+                                            {subjects.length === 1 ? "" : "s"}
+                                          </span>
+                                        </div>
+                                        {termQualificationCounts && (
+                                          <span className="flex shrink-0 items-center gap-1.5">
+                                            <span
+                                              className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-semibold text-green-800 dark:bg-green-900/50 dark:text-green-200"
+                                              title="Subjects that pass both FCCE and MAQ"
+                                            >
+                                              +{termQualificationCounts.viable}
+                                            </span>
+                                            <span
+                                              className="rounded-full bg-yellow-100 px-2 py-0.5 text-[10px] font-semibold text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-200"
+                                              title="Subjects that pass either FCCE or MAQ"
+                                            >
+                                              +
+                                              {
+                                                termQualificationCounts.partiallyViable
+                                              }
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    </AccordionTitle>
+                                    <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                                      <div className="space-y-1.5">
+                                        {subjects.map((subject) => {
+                                          const fcceStatus =
+                                            isQualificationDataReady
+                                              ? getFCCEMatchStatus(subject)
+                                              : null;
+                                          const maqPassed =
+                                            isQualificationDataReady &&
+                                            isSubjectRequirementAQQualified(
+                                              getUnassignedSubjectRequiredAqs(
+                                                subject,
+                                              ),
+                                            );
+
+                                          return (
+                                            <div
+                                              key={subject.subject_id}
+                                              className="rounded border border-gray-200 bg-gray-50/60 p-2 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-200"
+                                            >
+                                              <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0">
+                                                  <div className="font-bold text-cyan-700 dark:text-cyan-400">
+                                                    {subject.course_code}
                                                   </div>
-                                                )}
+                                                  <div className="text-[11px]">
+                                                    {subject.course_name}
+                                                  </div>
+                                                  <div className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
+                                                    {subject.lecture_units} Lec
+                                                    / {subject.lab_units} Lab
+                                                  </div>
+                                                  {fcceStatus && (
+                                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                                      <span
+                                                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                          fcceStatus.passed
+                                                            ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
+                                                            : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
+                                                        }`}
+                                                      >
+                                                        FCCE:{" "}
+                                                        {fcceStatus.passed
+                                                          ? "Pass"
+                                                          : fcceStatus.hasRecord
+                                                            ? "Not passed"
+                                                            : "No record"}
+                                                      </span>
+                                                      <span
+                                                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                          maqPassed
+                                                            ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
+                                                            : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
+                                                        }`}
+                                                      >
+                                                        MAQ:{" "}
+                                                        {maqPassed
+                                                          ? "Pass"
+                                                          : "Not matched"}
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                </div>
+                                                <Button
+                                                  color="purple"
+                                                  size="xs"
+                                                  disabled={!selectedTeacherID}
+                                                  onClick={() =>
+                                                    handleSelectUnassignedSubject(
+                                                      subject,
+                                                    )
+                                                  }
+                                                >
+                                                  <HiUserAdd className="mr-1 h-4 w-4" />
+                                                  Assign
+                                                </Button>
                                               </div>
-                                              <Button
-                                                color="purple"
-                                                size="xs"
-                                                disabled={!selectedTeacherID}
-                                                onClick={() =>
-                                                  handleSelectUnassignedSubject(
-                                                    subject,
-                                                  )
-                                                }
-                                              >
-                                                <HiUserAdd className="mr-1 h-4 w-4" />
-                                                Assign
-                                              </Button>
                                             </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </AccordionContent>
-                                </AccordionPanel>
-                              ),
+                                          );
+                                        })}
+                                      </div>
+                                    </AccordionContent>
+                                  </AccordionPanel>
+                                );
+                              },
                             )}
                           </Accordion>
                         </AccordionContent>
@@ -2584,11 +2553,11 @@ export default function TeacherPreassignmentManagement({
                   <TableRow>
                     <TableHeadCell
                       className="cursor-pointer text-blue-500 select-none"
-                      onClick={() => handleSorting("surname")}
+                      onClick={() => handleSorting("teacher_code")}
                     >
                       <div className="flex items-center gap-1">
-                        <span>Teacher Name</span>
-                        {sortBy === "surname" &&
+                        <span>Teacher Code</span>
+                        {sortBy === "teacher_code" &&
                           (sortDir === "ASC" ? (
                             <FaSortUp className="h-4 w-4" />
                           ) : (
@@ -2598,11 +2567,11 @@ export default function TeacherPreassignmentManagement({
                     </TableHeadCell>
                     <TableHeadCell
                       className="cursor-pointer text-blue-500 select-none"
-                      onClick={() => handleSorting("teacher_code")}
+                      onClick={() => handleSorting("surname")}
                     >
                       <div className="flex items-center gap-1">
-                        <span>Teacher Code</span>
-                        {sortBy === "teacher_code" &&
+                        <span>Teacher Name</span>
+                        {sortBy === "surname" &&
                           (sortDir === "ASC" ? (
                             <FaSortUp className="h-4 w-4" />
                           ) : (
@@ -2709,6 +2678,9 @@ export default function TeacherPreassignmentManagement({
                             });
                           }}
                         >
+                          <TableCell className="text-gray-700 dark:text-gray-300">
+                            {item.teacher_code}
+                          </TableCell>
                           <TableCell className="font-medium text-gray-900 dark:text-white">
                             <div className="flex flex-col">
                               <span>{teacherFullName}</span>
@@ -2716,9 +2688,6 @@ export default function TeacherPreassignmentManagement({
                                 {item.email}
                               </span>
                             </div>
-                          </TableCell>
-                          <TableCell className="text-gray-700 dark:text-gray-300">
-                            {item.teacher_code}
                           </TableCell>
                           <TableCell className="text-gray-700 dark:text-gray-300">
                             {item.department}
@@ -3649,7 +3618,7 @@ export default function TeacherPreassignmentManagement({
 
       {/* ADD MODAL */}
       <Modal show={openAddModal} onClose={closeAddModal}>
-        <ModalHeader>Add Subject Pre-Assignment</ModalHeader>
+        <ModalHeader>Assign Subject</ModalHeader>
         <ModalBody
           className={"scrollbar-thumb-gray-400 scrollbar-track-transparent"}
         >
@@ -3715,86 +3684,6 @@ export default function TeacherPreassignmentManagement({
                   </option>
                 ))}
               </Select>
-            </div>
-
-            <div>
-              <Label>Search Subject (Filtered by Curriculum Constraints)</Label>
-              <TextInput
-                value={subjectSearchQuery}
-                placeholder={"Type course code or name..."}
-                onChange={(e) => setSubjectSearchQuery(e.target.value)}
-                icon={HiSearch}
-              />
-              {isSearchingSubjects && (
-                <div className="mt-2 flex items-center gap-2 text-sm text-gray-500">
-                  <Spinner size="sm" />
-                  <span>Searching subjects...</span>
-                </div>
-              )}
-              <div className="mt-1 max-h-48 overflow-y-auto">
-                {subjectSearchResults
-                  .filter(
-                    (subj) =>
-                      !teacherPreassignments.some(
-                        (p) => p.subject_id === subj.subject_id,
-                      ),
-                  )
-                  .map((subj) => {
-                    const isSelected =
-                      selectedSubjectToAssign?.subject_id === subj.subject_id;
-                    return (
-                      <div
-                        key={subj.subject_id}
-                        onClick={() => {
-                          setSelectedSubjectToAssign(subj);
-                          setSubjectSearchQuery("");
-                        }}
-                        className={`my-1.5 cursor-pointer rounded-lg border p-3 text-sm transition-all ${
-                          isSelected
-                            ? "border-blue-500 bg-blue-600 text-white shadow-sm"
-                            : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="leading-snug font-semibold dark:text-white">
-                            {subj.course_name}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-xs font-medium ${
-                              isSelected
-                                ? "bg-blue-700 text-blue-100"
-                                : "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-                            }`}
-                          >
-                            {subj.curriculum}
-                          </span>
-                        </div>
-                        <div
-                          className={`mt-1.5 flex flex-wrap items-center gap-2 text-xs ${
-                            isSelected
-                              ? "text-blue-100"
-                              : "text-gray-500 dark:text-gray-400"
-                          }`}
-                        >
-                          <span className="font-mono font-medium">
-                            {subj.course_code}
-                          </span>
-                          <span>•</span>
-                          <span>
-                            {subj.lecture_units} Lec / {subj.lab_units} Lab
-                            Units
-                          </span>
-                          {subj.year_term && (
-                            <>
-                              <span>•</span>
-                              <span>{subj.year_term}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
             </div>
 
             {selectedSubjectToAssign && (

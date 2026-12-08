@@ -2,6 +2,7 @@
 import sql from "@/lib/database";
 import { cookies } from "next/headers";
 import { LocalTimetableEntry } from "@/components/schedules/ScheduleTimetable";
+import { getSuperadminSession } from "@/lib/superadmin-auth";
 import { isValidReservationDate } from "@/utils/reservationDates";
 
 /*************
@@ -2694,12 +2695,14 @@ export async function deleteSubject(actor: string, subjectId: string) {
 
 /** --- SUBJECT AQ --- **/
 export interface SyncSubjectAQInput {
-  courseName: string;
+  courseCode: string;
+  courseName?: string;
   programCode: string;
   aqs: string[];
 }
 
 export interface SubjectAQClusterRecord {
+  course_code: string;
   course_name: string;
   program_code: string;
   aq_list: string[];
@@ -2719,17 +2722,10 @@ export async function fetchSubjectsAQClusters(
   try {
     const offset = limit > 0 ? (page - 1) * limit : 0;
 
-    const data = await sql<SubjectAQClusterRecord[]>`
-      SELECT * FROM subjects_read_aq_clusters(
-        ${search || null},
-        ${programCode || null},
-        ${aqFilter},
-        ${sortBy},
-        ${sortDir},
-        ${limit},
-        ${offset}
-                    );
-    `;
+    const data = await sql.unsafe<SubjectAQClusterRecord[]>(
+      `SELECT * FROM subjects_read_aq_clusters($1, $2, $3, $4, $5, $6, $7)`,
+      [search || null, programCode || null, aqFilter, sortBy, sortDir, limit, offset],
+    );
 
     return {
       success: true,
@@ -2745,6 +2741,36 @@ export async function fetchSubjectsAQClusters(
       data: [],
     };
   }
+}
+
+export async function fetchSubjectAQClustersByCourse(
+  courseCode: string,
+  programCode: string | null,
+) {
+  if (!programCode) {
+    return { success: true, data: [] as SubjectAQClusterRecord[] };
+  }
+
+  const result = await fetchSubjectsAQClusters(
+    courseCode,
+    programCode,
+    "ALL",
+    "course_code",
+    "ASC",
+    0,
+    1,
+  );
+
+  if (!result.success || !result.data) return result;
+
+  return {
+    ...result,
+    data: result.data.filter(
+      (subject) =>
+        subject.course_code === courseCode &&
+        subject.program_code === programCode,
+    ),
+  };
 }
 
 /* COUNT - FETCH SUBJECTS WITH AQ & CLUSTERS COUNT */
@@ -2811,7 +2837,7 @@ export async function syncSubjectAQ(actor: string, input: SyncSubjectAQInput) {
   try {
     await sql`
       SELECT subject_aq_sync(
-               ${input.courseName},
+               ${input.courseCode},
                ${input.programCode},
                ${input.aqs}
              );
@@ -2820,7 +2846,7 @@ export async function syncSubjectAQ(actor: string, input: SyncSubjectAQInput) {
     await createLog(
       "",
       "sync_subject_aq",
-      `course_name: '${input.courseName}', program_code: '${input.programCode}', aq_count: ${input.aqs.length}`,
+      `course_code: '${input.courseCode}', program_code: '${input.programCode}', aq_count: ${input.aqs.length}`,
     );
 
     return {
@@ -5749,9 +5775,16 @@ export async function createLog(
   details?: string | null,
 ): Promise<void> {
   try {
+    const superadminSession = userEmailArg
+      ? null
+      : await getSuperadminSession();
     const cookieStore = await cookies();
     const cookie = cookieStore.get("user_email");
-    const userEmail = userEmailArg || cookie?.value || "system";
+    const userEmail =
+      userEmailArg ||
+      superadminSession?.superadminId ||
+      cookie?.value ||
+      "system";
 
     await sql`
       SELECT logs_create(

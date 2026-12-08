@@ -10,7 +10,7 @@ export async function GET() {
       return NextResponse.json({
         authenticated: true,
         isSuperadmin: true,
-        email: `superadmin:${superadminSession.superadminId}`,
+        email: superadminSession.superadminId,
         username: superadminSession.name,
       });
     }

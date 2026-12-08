@@ -168,6 +168,7 @@ export default function SubjectAqManagement() {
 
   // --- Target Record / Form State for Sync & Badge Input ---
   const [selectedCourseName, setSelectedCourseName] = useState<string>("");
+  const [selectedCourseCode, setSelectedCourseCode] = useState<string>("");
   const [selectedProgramCode, setSelectedProgramCode] = useState<string>("");
   const [selectedItems, setSelectedItems] = useState<SelectedItem[]>([]);
   const [aqSearchInput, setAqSearchInput] = useState<string>("");
@@ -378,6 +379,7 @@ export default function SubjectAqManagement() {
   const handleCloseModal = () => {
     setOpenSyncModal(false);
     setSelectedCourseName("");
+    setSelectedCourseCode("");
     setSelectedProgramCode("");
     setSelectedItems([]);
     setAqSearchInput("");
@@ -387,6 +389,7 @@ export default function SubjectAqManagement() {
 
   const handleOpenSync = async (record: SubjectAQClusterRecord) => {
     setSelectedCourseName(record.course_name);
+    setSelectedCourseCode(record.course_code);
     setSelectedProgramCode(record.program_code);
 
     const rawAqList = record.aq_list || [];
@@ -500,7 +503,7 @@ export default function SubjectAqManagement() {
   };
 
   const handleSyncSubmit = async () => {
-    if (!selectedCourseName.trim() || !selectedProgramCode.trim()) return;
+    if (!selectedCourseCode.trim() || !selectedProgramCode.trim()) return;
 
     startTransition(async () => {
       const actorEmail =
@@ -536,6 +539,7 @@ export default function SubjectAqManagement() {
       }
 
       const payload: SyncSubjectAQInput = {
+        courseCode: selectedCourseCode,
         courseName: selectedCourseName,
         programCode: selectedProgramCode,
         aqs: expandedAqs as never, // Type assertion used here specifically to satisfy SyncSubjectAQInput if its type definition expects string[] instead of (string | null)[]
@@ -592,7 +596,7 @@ export default function SubjectAqManagement() {
       instructions.addRows([
         ["Subject AQ Import Template Instructions"],
         ["Complete the Subject AQ sheet, then upload this workbook from Excel Operations."],
-        ["Course Name and Program Code are prefilled from existing subjects; do not change them or add duplicate pairs."],
+        ["Course Code and Program Code identify each subject; Course Name is for reference. Do not change the codes or add duplicate code/program pairs."],
         ["Cluster is optional; select at most one existing cluster from the Clusters sheet."],
         ["Individual AQ is optional; enter existing AQ codes separated by commas (for example: AQ1, AQ2)."],
         ["No AQ Required must be Yes or No and defaults to No when blank. If Yes, leave Cluster and Individual AQ blank."],
@@ -612,6 +616,7 @@ export default function SubjectAqManagement() {
 
       const worksheet = workbook.addWorksheet("Subject AQ") as unknown as WorksheetWithValidation;
       worksheet.columns = [
+        { header: "Course Code", key: "course_code", width: 20 },
         { header: "Course Name", key: "course_name", width: 40 },
         { header: "Program Code", key: "program_code", width: 20 },
         { header: "Cluster", key: "cluster", width: 35 },
@@ -637,7 +642,7 @@ export default function SubjectAqManagement() {
       const uniqueSubjects = new Map<string, SubjectAQClusterRecord>();
       subjects.forEach((subject) => {
         uniqueSubjects.set(
-          `${normalizeExcelValue(subject.course_name)}\u0000${normalizeExcelValue(subject.program_code)}`,
+          `${normalizeExcelValue(subject.course_code)}\u0000${normalizeExcelValue(subject.program_code)}`,
           subject,
         );
       });
@@ -652,6 +657,7 @@ export default function SubjectAqManagement() {
           : aqList.filter((aq) => aq !== "NULL" && !clusterEntries.includes(aq));
 
         worksheet.addRow({
+          course_code: subject.course_code,
           course_name: subject.course_name,
           program_code: subject.program_code,
           cluster: noAqRequired ? "" : clusterName,
@@ -688,19 +694,19 @@ export default function SubjectAqManagement() {
       aqs.forEach((item) => individualAqSheet.addRow({ aq: item.aq }));
       individualAqSheet.getRow(1).font = { bold: true };
 
-      worksheet.dataValidations.add("C2:C1000", {
+      worksheet.dataValidations.add("D2:D1000", {
         type: "list",
         allowBlank: true,
         formulae: [
           clusters.length > 0
-            ? 'IF(UPPER($E2)="YES",NoClusterOptions,ClusterOptions)'
+            ? 'IF(UPPER($F2)="YES",NoClusterOptions,ClusterOptions)'
             : "NoClusterOptions",
         ],
         showErrorMessage: true,
         errorTitle: "Invalid Cluster",
         error: "Select a cluster from the Clusters sheet only when No AQ Required is No.",
       });
-      worksheet.dataValidations.add("E2:E1000", {
+      worksheet.dataValidations.add("F2:F1000", {
         type: "list",
         allowBlank: true,
         formulae: ['"Yes,No"'],
@@ -708,10 +714,10 @@ export default function SubjectAqManagement() {
         errorTitle: "Invalid Value",
         error: "Choose Yes or No.",
       });
-      worksheet.dataValidations.add("D2:D1000", {
+      worksheet.dataValidations.add("E2:E1000", {
         type: "custom",
         allowBlank: true,
-        formulae: ['OR(UPPER($E2)<>"YES",D2="")'],
+        formulae: ['OR(UPPER($F2)<>"YES",E2="")'],
         showErrorMessage: true,
         errorTitle: "Individual AQ Not Allowed",
         error: 'Leave Individual AQ blank when "No AQ Required" is Yes.',
@@ -750,6 +756,7 @@ export default function SubjectAqManagement() {
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet("Subject AQ");
       worksheet.columns = [
+        { header: "Course Code", key: "course_code", width: 20 },
         { header: "Course Name", key: "course_name", width: 40 },
         { header: "Program Code", key: "program_code", width: 20 },
         { header: "Cluster", key: "cluster", width: 35 },
@@ -760,6 +767,7 @@ export default function SubjectAqManagement() {
         const aqList = subject.aq_list || [];
         const noAqRequired = aqList.includes("NULL");
         worksheet.addRow({
+          course_code: subject.course_code,
           course_name: subject.course_name,
           program_code: subject.program_code,
           cluster: noAqRequired ? "" : subject.cluster_names?.[0] || "",
@@ -825,6 +833,7 @@ export default function SubjectAqManagement() {
         if (value) headerIndexes.set(value, columnNumber);
       });
       const requiredHeaders = [
+        "course code",
         "course name",
         "program code",
         "cluster",
@@ -847,8 +856,9 @@ export default function SubjectAqManagement() {
 
       const validSubjectPairs = new Map(
         (subjectsRes.data || []).map((subject) => [
-          `${normalizeExcelValue(subject.course_name)}\u0000${normalizeExcelValue(subject.program_code)}`,
+          `${normalizeExcelValue(subject.course_code)}\u0000${normalizeExcelValue(subject.program_code)}`,
           {
+            courseCode: subject.course_code,
             courseName: subject.course_name,
             programCode: subject.program_code,
           },
@@ -866,6 +876,7 @@ export default function SubjectAqManagement() {
       const seenPairs = new Set<string>();
       const rowsToProcess: {
         rowNumber: number;
+        courseCode: string;
         courseName: string;
         programCode: string;
         aqs: string[];
@@ -874,37 +885,38 @@ export default function SubjectAqManagement() {
 
       worksheet.eachRow((row, rowNumber) => {
         if (rowNumber === 1) return;
+        const courseCode = readExcelCell(row, headerIndexes.get("course code")!);
         const courseName = readExcelCell(row, headerIndexes.get("course name")!);
         const programCode = readExcelCell(row, headerIndexes.get("program code")!);
         const clusterName = readExcelCell(row, headerIndexes.get("cluster")!);
         const individualAqValue = readExcelCell(row, headerIndexes.get("individual aq")!);
         const rawNoAqRequired = readExcelCell(row, headerIndexes.get("no aq required")!);
 
-        if (!courseName && !programCode && !clusterName && !individualAqValue && !rawNoAqRequired) {
+        if (!courseCode && !courseName && !programCode && !clusterName && !individualAqValue && !rawNoAqRequired) {
           return;
         }
         const failRow = (message: string) => {
           results.push({
             rowNumber,
-            subject: [courseName, programCode].filter(Boolean).join(" / ") || "Subject AQ entry",
+            subject: [courseCode, courseName, programCode].filter(Boolean).join(" / ") || "Subject AQ entry",
             status: "failed",
             description: message,
           });
           failedCount++;
         };
 
-        if (!courseName || !programCode) {
-          failRow("Course Name and Program Code are required.");
+        if (!courseCode || !programCode) {
+          failRow("Course Code and Program Code are required.");
           return;
         }
-        const pairKey = `${normalizeExcelValue(courseName)}\u0000${normalizeExcelValue(programCode)}`;
+        const pairKey = `${normalizeExcelValue(courseCode)}\u0000${normalizeExcelValue(programCode)}`;
         const existingPair = validSubjectPairs.get(pairKey);
         if (!existingPair) {
-          failRow("Course Name and Program Code must match an existing subject pair.");
+          failRow("Course Code and Program Code must match an existing subject.");
           return;
         }
         if (seenPairs.has(pairKey)) {
-          failRow("Duplicate Course Name and Program Code pair in this workbook.");
+          failRow("Duplicate Course Code and Program Code pair in this workbook.");
           return;
         }
 
@@ -958,6 +970,7 @@ export default function SubjectAqManagement() {
         canonicalIndividualAqs.forEach((aqName) => expandedAqs.add(aqName));
         rowsToProcess.push({
           rowNumber,
+          courseCode: existingPair.courseCode,
           courseName: existingPair.courseName,
           programCode: existingPair.programCode,
           aqs: noAqValue === "yes" ? ([null] as never) : Array.from(expandedAqs),
@@ -975,6 +988,7 @@ export default function SubjectAqManagement() {
       const actorEmail = activeAccount?.username || activeAccount?.name || "system_user";
       for (const item of rowsToProcess) {
         const result = await syncSubjectAQ(actorEmail, {
+          courseCode: item.courseCode,
           courseName: item.courseName,
           programCode: item.programCode,
           aqs: item.aqs,
@@ -983,7 +997,7 @@ export default function SubjectAqManagement() {
           successCount++;
           results.push({
             rowNumber: item.rowNumber,
-            subject: `${item.courseName} / ${item.programCode}`,
+            subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
             status: "success",
             description: "Imported successfully.",
           });
@@ -991,7 +1005,7 @@ export default function SubjectAqManagement() {
           failedCount++;
           results.push({
             rowNumber: item.rowNumber,
-            subject: `${item.courseName} / ${item.programCode}`,
+            subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
             status: "failed",
             description: result.error || "Import failed.",
           });
@@ -1109,7 +1123,7 @@ export default function SubjectAqManagement() {
               <TextInput
                 id="search-subject-aq"
                 type="text"
-                placeholder="Search course names..."
+                placeholder="Search course codes or names..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 icon={HiSearch}
@@ -1135,6 +1149,20 @@ export default function SubjectAqManagement() {
         <Table hoverable>
           <TableHead>
             <TableRow>
+              <TableHeadCell
+                className="cursor-pointer text-blue-500 select-none"
+                onClick={() => handleSorting("course_code")}
+              >
+                <div className="flex items-center gap-1">
+                  <span>Course Code</span>
+                  {sortBy === "course_code" &&
+                    (sortDir === "ASC" ? (
+                      <FaSortUp className="h-4 w-4" />
+                    ) : (
+                      <FaSortDown className="h-4 w-4" />
+                    ))}
+                </div>
+              </TableHeadCell>
               <TableHeadCell
                 className="cursor-pointer text-blue-500 select-none"
                 onClick={() => handleSorting("course_name")}
@@ -1171,7 +1199,7 @@ export default function SubjectAqManagement() {
           <TableBody className="divide-y">
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center">
+                <TableCell colSpan={5} className="py-8 text-center">
                   <div className="flex items-center justify-center gap-2">
                     <Spinner size="sm" />
                     <span className="text-sm text-gray-500 dark:text-gray-400">
@@ -1183,7 +1211,7 @@ export default function SubjectAqManagement() {
             ) : subjectAqs.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={4}
+                  colSpan={5}
                   className="py-8 text-center text-sm text-gray-500 dark:text-gray-400"
                 >
                   {searchTerm ||
@@ -1202,6 +1230,9 @@ export default function SubjectAqManagement() {
                     key={`subject-aq-${index}`}
                     className={`${entriesList.length == 0 ? "bg-yellow-300/20 dark:bg-yellow-700/20" : "bg-white dark:bg-gray-800"} dark:border-gray-700`}
                   >
+                    <TableCell className="font-medium text-gray-900 dark:text-white">
+                      {item.course_code}
+                    </TableCell>
                     <TableCell className="font-medium text-gray-900 dark:text-white">
                       {item.course_name}
                     </TableCell>
@@ -1549,7 +1580,15 @@ export default function SubjectAqManagement() {
         <Modal show={openSyncModal} onClose={handleCloseModal} size="md">
           <ModalHeader>Sync Academic Qualification Entries</ModalHeader>
           <ModalBody className="space-y-4 overflow-visible">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">
+                  Course Code
+                </span>
+                <p className="text-base font-medium text-gray-900 dark:text-white">
+                  {selectedCourseCode}
+                </p>
+              </div>
               <div>
                 <span className="mb-1 block text-xs font-semibold text-gray-500 uppercase dark:text-gray-400">
                   Course Name
@@ -1758,7 +1797,7 @@ export default function SubjectAqManagement() {
             <Button
               onClick={handleSyncSubmit}
               disabled={
-                !selectedCourseName.trim() ||
+                !selectedCourseCode.trim() ||
                 !selectedProgramCode.trim() ||
                 isPending
               }

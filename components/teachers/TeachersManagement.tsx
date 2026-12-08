@@ -195,7 +195,6 @@ export default function TeachersManagement() {
   const [inputTeacherCode, setInputTeacherCode] = useState("");
   const [inputDepartment, setInputDepartment] = useState("");
   const [inputEmploymentType, setInputEmploymentType] = useState("Full-Time");
-  const [inputStatus, setInputStatus] = useState("Active");
   const [availabilityList, setAvailabilityList] = useState<AvailabilitySlot[]>(
     DEFAULT_FULLTIME_AVAILABILITY,
   );
@@ -1103,7 +1102,6 @@ export default function TeachersManagement() {
     setInputTeacherCode("");
     setInputDepartment("");
     setInputEmploymentType("Full-Time");
-    setInputStatus("Active");
     setAvailabilityList(DEFAULT_FULLTIME_AVAILABILITY);
 
     editPscsId("");
@@ -1368,7 +1366,7 @@ export default function TeachersManagement() {
       teacher_code: inputTeacherCode.trim(),
       department: inputDepartment.trim() || undefined,
       employment_type: inputEmploymentType,
-      status: inputStatus,
+      status: "Active",
       availability: availabilityList,
     };
 
@@ -1409,7 +1407,6 @@ export default function TeachersManagement() {
     inputTeacherCode,
     inputDepartment,
     inputEmploymentType,
-    inputStatus,
     availabilityList,
     username,
     handleCloseTeacherModals,
@@ -2317,18 +2314,6 @@ export default function TeachersManagement() {
               </Select>
             </div>
 
-            <div>
-              <Label htmlFor="status">Status</Label>
-              <Select
-                id="status"
-                value={inputStatus}
-                onChange={(e) => setInputStatus(e.target.value)}
-              >
-                <option value="Active">Active</option>
-                <option value="Archived">Archived</option>
-              </Select>
-            </div>
-
             {["Part-Time", "Part-Time Full Load"].includes(inputEmploymentType) && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 sm:col-span-2 dark:border-gray-700 dark:bg-gray-800">
                 <Label className="mb-2 block font-semibold">
@@ -2632,18 +2617,6 @@ export default function TeachersManagement() {
                 <option value="Full-Time">Full-Time</option>
                 <option value="Part-Time Full Load">Part-Time Full Load</option>
                 <option value="Part-Time">Part-Time</option>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="edit_status">Status</Label>
-              <Select
-                id="edit_status"
-                value={newStatus}
-                onChange={(e) => editStatus(e.target.value)}
-              >
-                <option value="Active">Active</option>
-                <option value="Archived">Archived</option>
               </Select>
             </div>
 
