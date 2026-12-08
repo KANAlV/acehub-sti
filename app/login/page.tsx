@@ -259,7 +259,7 @@ export default function LoginPage() {
     isSyncing
   ) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex h-dvh w-full items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="flex flex-col items-center gap-4">
           <Spinner size="xl" aria-label="Authenticating..." />
           <p className="text-sm font-medium text-gray-600 dark:text-gray-300">
@@ -273,11 +273,11 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="h-dvh w-dvw overflow-auto">
-      <section className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="mx-auto flex flex-col items-center justify-center px-6 py-8 md:h-screen lg:py-0">
+    <div className="min-h-dvh w-full overflow-x-hidden">
+      <section className="flex min-h-dvh items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="mx-auto flex w-full flex-col items-center justify-center px-4 py-6 sm:px-6 sm:py-8 md:min-h-dvh lg:py-0">
           <div className="w-full rounded-xl bg-white shadow-lg sm:max-w-md md:mt-0 xl:p-0 dark:border dark:border-gray-700 dark:bg-gray-800">
-            <div className="space-y-6 p-8">
+            <div className="space-y-5 p-5 sm:space-y-6 sm:p-8">
               <div className="flex justify-end">
                 <DarkThemeToggle />
               </div>
@@ -341,7 +341,7 @@ export default function LoginPage() {
       </section>
       {isAdminLoginOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-8"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-gray-950/60 px-3 py-4 backdrop-blur-sm sm:items-center sm:px-4 sm:py-8"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
               setIsAdminLoginOpen(false);
@@ -350,20 +350,34 @@ export default function LoginPage() {
         >
           <div
             aria-labelledby="admin-login-title"
+            aria-describedby="admin-login-instructions"
             aria-modal="true"
-            className="w-full max-w-md rounded-xl bg-white p-8 shadow-xl dark:bg-gray-800"
+            className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl sm:p-8 dark:border-gray-700 dark:bg-gray-800"
             role="dialog"
           >
-            <div className="mb-6 flex items-center justify-between">
-              <h2
-                className="text-xl font-semibold text-gray-900 dark:text-white"
-                id="admin-login-title"
-              >
-                Admin Login
-              </h2>
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div
+                  aria-hidden="true"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sm font-bold tracking-wide text-sky-700 dark:bg-sky-900/50 dark:text-sky-300"
+                >
+                  SA
+                </div>
+                <div>
+                  <p className="mb-1 text-xs font-semibold tracking-[0.16em] text-sky-700 uppercase dark:text-sky-300">
+                    Secure administrator access
+                  </p>
+                  <h2
+                    className="text-xl font-bold text-gray-900 dark:text-white"
+                    id="admin-login-title"
+                  >
+                    Superadmin Login
+                  </h2>
+                </div>
+              </div>
               <button
                 aria-label="Close admin login"
-                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
+                className="rounded-lg p-2 text-xl leading-none text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 focus:ring-2 focus:ring-sky-500 focus:outline-none dark:hover:bg-gray-700 dark:hover:text-white"
                 onClick={() => setIsAdminLoginOpen(false)}
                 type="button"
               >
@@ -371,46 +385,48 @@ export default function LoginPage() {
               </button>
             </div>
             <form
-              className="space-y-6"
+              className="space-y-5"
               onSubmit={(event) => {
                 event.preventDefault();
                 void handleAdminLogin();
               }}
             >
-              <div className="space-y-2">
-                <label
-                  className="block text-sm font-semibold text-gray-900 dark:text-white"
-                  htmlFor="admin-user-id"
-                >
-                  User ID
-                </label>
+              <div className="relative">
                 <input
                   autoComplete="username"
                   autoFocus
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  className="peer block w-full appearance-none rounded-xl border border-gray-300 bg-white px-3 pt-4 pb-2.5 text-sm text-gray-900 transition focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:focus:border-sky-400 dark:focus:ring-sky-900/40"
                   id="admin-user-id"
                   onChange={(event) => setAdminUsername(event.target.value)}
+                  placeholder=" "
                   required
                   type="text"
                   value={adminUsername}
                 />
-              </div>
-              <div className="space-y-2">
                 <label
-                  className="block text-sm font-semibold text-gray-900 dark:text-white"
-                  htmlFor="admin-password"
+                  className="absolute start-3 top-2 z-10 origin-[0] -translate-y-4 scale-75 transform cursor-text bg-white px-2 text-sm text-gray-500 duration-200 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:scale-100 peer-focus:top-2 peer-focus:-translate-y-4 peer-focus:scale-75 peer-focus:text-sky-600 dark:bg-gray-800 dark:text-gray-400 dark:peer-focus:text-sky-400"
+                  htmlFor="admin-user-id"
                 >
-                  Password
+                  User ID
                 </label>
+              </div>
+              <div className="relative">
                 <input
                   autoComplete="current-password"
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  className="peer block w-full appearance-none rounded-xl border border-gray-300 bg-white px-3 pt-4 pb-2.5 text-sm text-gray-900 transition focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:focus:border-sky-400 dark:focus:ring-sky-900/40"
                   id="admin-password"
                   onChange={(event) => setAdminPassword(event.target.value)}
+                  placeholder=" "
                   required
                   type="password"
                   value={adminPassword}
                 />
+                <label
+                  className="absolute start-3 top-2 z-10 origin-[0] -translate-y-4 scale-75 transform cursor-text bg-white px-2 text-sm text-gray-500 duration-200 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:scale-100 peer-focus:top-2 peer-focus:-translate-y-4 peer-focus:scale-75 peer-focus:text-sky-600 dark:bg-gray-800 dark:text-gray-400 dark:peer-focus:text-sky-400"
+                  htmlFor="admin-password"
+                >
+                  Password
+                </label>
               </div>
               {isAdminStatusLoading && (
                 <p
@@ -421,20 +437,26 @@ export default function LoginPage() {
                 </p>
               )}
               {adminRetryAfterSeconds > 0 ? (
-                <p className="text-sm text-red-600" role="alert">
+                <p
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                  role="alert"
+                >
                   Too many failed login attempts. Try again in {retryMinutes}{" "}
                   minute
                   {retryMinutes === 1 ? "" : "s"} and {retrySeconds} second
                   {retrySeconds === 1 ? "" : "s"}.
                 </p>
               ) : adminLoginError ? (
-                <p className="text-sm text-red-600" role="alert">
+                <p
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                  role="alert"
+                >
                   {adminLoginError}
                 </p>
               ) : null}
               {adminLoginWarning && (
                 <p
-                  className="text-sm text-amber-700 dark:text-amber-400"
+                  className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300"
                   role="status"
                 >
                   {adminLoginWarning}
@@ -449,7 +471,7 @@ export default function LoginPage() {
                 </p>
               )}
               <button
-                className="w-full rounded-full bg-sky-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full rounded-xl bg-gradient-to-r from-sky-600 to-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:from-sky-700 hover:to-blue-800 focus:ring-4 focus:ring-sky-200 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:focus:ring-sky-900/50"
                 disabled={
                   isAdminLoginLoading ||
                   isAdminStatusLoading ||
