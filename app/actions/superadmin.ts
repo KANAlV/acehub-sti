@@ -2,6 +2,7 @@
 
 import { fetchUserRole } from "@/app/actions/user";
 import { createLog } from "@/app/actions/system";
+import { purgeOldLogs } from "@/lib/purge-old-logs";
 import sql from "@/lib/database";
 import { cookies, headers } from "next/headers";
 import { timingSafeEqual } from "node:crypto";
@@ -1009,6 +1010,8 @@ export async function authenticateSuperadmin(
 
     stage = "creating Superadmin session";
     await setSuperadminSession(login.data);
+    await createLog(null, "Break-Glass account used!");
+    await purgeOldLogs();
     return { success: true };
   } catch (error) {
     console.error(`Superadmin authentication failed while ${stage}:`, error);

@@ -3,6 +3,7 @@ import sql from "@/lib/database";
 import { cookies } from "next/headers";
 import { authorizeUserAccess } from "@/utils/userAuthorization";
 import { getSuperadminSession } from "@/lib/superadmin-auth";
+import { purgeOldLogs } from "@/lib/purge-old-logs";
 
 export interface AuthSyncResponse {
   authorized: boolean;
@@ -16,7 +17,7 @@ export async function authorizeAndSyncUser(
 ): Promise<AuthSyncResponse> {
   try {
     const trimmedEmail = email.trim().toLowerCase();
-    return await authorizeUserAccess(
+    const result = await authorizeUserAccess(
       trimmedEmail,
       fullName,
       async () => {
@@ -33,6 +34,9 @@ export async function authorizeAndSyncUser(
       },
       () => syncUserToDatabase(trimmedEmail, fullName),
     );
+
+    if (result.authorized) await purgeOldLogs();
+    return result;
   } catch (error) {
     console.error("Error during authorizeAndSyncUser:", error);
     return {

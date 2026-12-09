@@ -492,7 +492,7 @@ export default function RolesManagement() {
                       </TableCell>
                       <TableCell>
                         <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-blue-700/10 ring-inset dark:bg-blue-900/30 dark:text-blue-300">
-                          {activeCount} / {PERMISSION_KEYS.length} Modules
+                          {activeCount} / {PERMISSION_KEYS.length} Permissions
                         </span>
                       </TableCell>
                       <TableCell>

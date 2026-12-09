@@ -340,6 +340,24 @@ export default function AuditLogs() {
             </Button>
           </div>
         </div>
+        <div
+          aria-label="Log severity legend"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-600 dark:text-gray-300"
+        >
+          <span className="font-medium">Legend:</span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm border border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800" />
+            Info
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm bg-yellow-500" />
+            Warning
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm bg-red-500" />
+            Critical
+          </span>
+        </div>
       </div>
 
       {/* --- Data Table --- */}
@@ -387,15 +405,45 @@ export default function AuditLogs() {
               logList.map((item, index) => (
                 <TableRow
                   key={item.log_id ?? `${item.created_at}-${index}`}
-                  className="bg-white dark:border-gray-700 dark:bg-gray-800"
+                  className={
+                    item.action === "Break-Glass account used!"
+                      ? "bg-red-500 hover:bg-red-500 dark:bg-red-500 dark:hover:bg-red-500"
+                      : item.action === "Tripped Superadmin Login Timeout"
+                        ? "bg-yellow-500 hover:bg-yellow-500 dark:bg-yellow-500 dark:hover:bg-yellow-500"
+                        : "bg-white dark:border-gray-700 dark:bg-gray-800"
+                  }
                 >
-                  <TableCell className="text-sm whitespace-nowrap text-gray-500 dark:text-gray-400">
+                  <TableCell
+                    className={`text-sm whitespace-nowrap ${
+                      item.action === "Break-Glass account used!"
+                        ? "text-white"
+                        : item.action === "Tripped Superadmin Login Timeout"
+                          ? "text-black"
+                          : "text-gray-500 dark:text-gray-400"
+                    }`}
+                  >
                     {new Date(item.created_at).toLocaleString()}
                   </TableCell>
-                  <TableCell className="font-medium whitespace-nowrap text-gray-900 dark:text-white">
+                  <TableCell
+                    className={`font-medium whitespace-nowrap ${
+                      item.action === "Break-Glass account used!"
+                        ? "text-white"
+                        : item.action === "Tripped Superadmin Login Timeout"
+                          ? "text-black"
+                          : "text-gray-900 dark:text-white"
+                    }`}
+                  >
                     {item.username}
                   </TableCell>
-                  <TableCell className="font-semibold whitespace-nowrap text-gray-800 dark:text-gray-200">
+                  <TableCell
+                    className={`font-semibold whitespace-nowrap ${
+                      item.action === "Break-Glass account used!"
+                        ? "text-white"
+                        : item.action === "Tripped Superadmin Login Timeout"
+                          ? "text-black"
+                          : "text-gray-800 dark:text-gray-200"
+                    }`}
+                  >
                     {item.action}
                   </TableCell>
                 </TableRow>
