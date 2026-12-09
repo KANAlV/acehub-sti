@@ -520,7 +520,6 @@ export default function BlacklistManagement() {
               items={[
                 { label: "Username", value: deletePendingUser?.username },
                 { label: "Email", value: deletePendingUser?.email || deleteEmail },
-                { label: "User ID", value: deletePendingUser?.user_id || deleteID },
               ]}
             />
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">

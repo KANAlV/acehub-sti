@@ -1356,7 +1356,6 @@ export default function TertiaryProgramsManagement() {
               </h3>
               <DeleteConfirmationDetails
                 items={[
-                  { label: "Program code", value: programPendingDeletion?.program_code || selectedProgramCode },
                   { label: "Program name", value: programPendingDeletion?.program_name },
                   { label: "1st year students", value: programPendingDeletion?.students?.["1"] ?? 0 },
                   { label: "2nd year students", value: programPendingDeletion?.students?.["2"] ?? 0 },

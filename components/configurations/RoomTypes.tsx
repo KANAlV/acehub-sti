@@ -557,7 +557,6 @@ export default function RoomTypes() {
             <DeleteConfirmationDetails
               items={[
                 { label: "Room type", value: initialRoomType },
-                { label: "Room type ID", value: rowID },
               ]}
             />
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">

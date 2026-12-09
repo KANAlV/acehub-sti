@@ -2868,8 +2868,6 @@ export default function BookingPage() {
                       ? `${formatTime(reservationPendingDeletion.start_time)} – ${formatTime(reservationPendingDeletion.end_time)}`
                       : "Not assigned",
                 },
-                { label: "Room ID", value: reservationPendingDeletion.room_id || "Not assigned" },
-                { label: "Reservation ID", value: reservationPendingDeletion.reservation_id },
               ]}
             />
             {reservationError && (

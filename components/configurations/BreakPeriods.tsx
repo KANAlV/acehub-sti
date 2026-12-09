@@ -1000,7 +1000,6 @@ export default function BreakPeriods() {
                     ? `${translateTime(breakPendingDeletion.start_time)} – ${translateTime(breakPendingDeletion.end_time)}`
                     : undefined,
                 },
-                { label: "Break ID", value: breakPendingDeletion?.break_id },
               ]}
             />
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">

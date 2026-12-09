@@ -4495,12 +4495,9 @@ export default function TeacherPreassignmentManagement({
             items={[
               {
                 label: "Subject",
-                value:
-                  subjectToDelete?.subject_name || subjectToDelete?.subject_id,
+                value: subjectToDelete?.subject_name,
               },
-              { label: "Subject ID", value: subjectToDelete?.subject_id },
               { label: "Teacher", value: selectedTeacherName },
-              { label: "Teacher ID", value: selectedTeacherID },
               { label: "Pre-assignment", value: preassignmentName },
               { label: "Department", value: subjectToDelete?.department },
               { label: "Year / term", value: subjectToDelete?.year_term },

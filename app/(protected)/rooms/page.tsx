@@ -1296,7 +1296,6 @@ export default function RoomsManagement() {
                                 { label: "Room", value: roomPendingDeletion?.room_name },
                                 { label: "Room type", value: roomPendingDeletion?.room_type_name || roomPendingDeletion?.room_type },
                                 { label: "Floor", value: roomPendingDeletion?.floor_level == null ? undefined : `Floor ${roomPendingDeletion.floor_level}` },
-                                { label: "Room ID", value: roomPendingDeletion?.room_id || rowID },
                             ]}
                         />
                         <p className="mx-auto mb-5 max-w-prose break-words text-xs leading-5 text-gray-600 dark:text-gray-300 sm:text-sm [overflow-wrap:anywhere]">
