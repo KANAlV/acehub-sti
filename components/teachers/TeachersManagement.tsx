@@ -52,6 +52,7 @@ import {
   filterAlphaNoSpace,
   filterEmail,
   filterNumeric,
+  isValidMiddleName,
 } from "@/utils/validation";
 import { useMsal } from "@azure/msal-react";
 import {
@@ -117,6 +118,9 @@ interface DataValidationRule {
   showErrorMessage?: boolean;
   errorTitle?: string;
   error?: string;
+  showInputMessage?: boolean;
+  promptTitle?: string;
+  prompt?: string;
 }
 
 interface WorksheetWithValidation extends ExcelJS.Worksheet {
@@ -177,6 +181,7 @@ export default function TeachersManagement() {
   const [editPscsIdError, setEditPscsIdError] = useState("");
   const [editTeacherCodeError, setEditTeacherCodeError] = useState("");
   const [editFNameError, setEditFNameError] = useState("");
+  const [editMNameError, setEditMNameError] = useState("");
   const [editSurnameError, setEditSurnameError] = useState("");
   const [editEmailError, setEditEmailError] = useState("");
   const [editDepartmentError, setEditDepartmentError] = useState("");
@@ -359,20 +364,6 @@ export default function TeachersManagement() {
       { header: "Availability", key: "availability", width: 40 },
     ];
 
-    worksheet.addRow({
-      pscs_id: "1234567890123",
-      teacher_code: "JMR",
-      f_name: "James",
-      m_name: "M.",
-      surname: "Resurreccion",
-      suffix: "",
-      email: "j.resurreccion@alabang.sti.edu.ph",
-      department: allDepartments[0] || "Information Technology",
-      employment_type: "PT",
-      status: "Active",
-      availability: "Monday 8:00 AM-12:00 PM, Tuesday 1:00 PM-5:00 PM",
-    });
-
     // Style header row (Row 1) with bold text and blue background
     const headerRow = worksheet.getRow(1);
     headerRow.eachCell((cell) => {
@@ -386,9 +377,23 @@ export default function TeachersManagement() {
     });
     headerRow.height = 25;
 
-    // Style example availability in Row 2 as italic gray hint text
-    const exampleRow = worksheet.getRow(2);
-    exampleRow.getCell(11).font = { italic: true, color: { argb: "FF9CA3AF" } };
+    const addInputMessage = (range: string, title: string, prompt: string) =>
+      worksheet.dataValidations.add(range, {
+        type: "custom",
+        allowBlank: true,
+        formulae: ["TRUE"],
+        showInputMessage: true,
+        promptTitle: title,
+        prompt,
+      });
+
+    addInputMessage("A2:A1000", "PSCS ID", "Example: 0123456789");
+    addInputMessage("B2:B1000", "Teacher Code", "Example: JD");
+    addInputMessage("C2:C1000", "First Name", "Example: John");
+    addInputMessage("D2:D1000", "Middle Name", "Example: Quan");
+    addInputMessage("E2:E1000", "Surname", "Example: Doe");
+    addInputMessage("F2:F1000", "Suffix", "Example: Jr.");
+    addInputMessage("G2:G1000", "Email", "Example: doe.jq@alabang.sti.edu.ph");
 
     const departmentFormula =
       '"' + allDepartments.map((d) => d.replace(/"/g, '""')).join(",") + '"';
@@ -399,6 +404,9 @@ export default function TeachersManagement() {
       showErrorMessage: true,
       errorTitle: "Invalid Department",
       error: "Please select a valid department from the dropdown.",
+      showInputMessage: true,
+      promptTitle: "Department",
+      prompt: "Select a department from the dropdown.",
     });
 
     worksheet.dataValidations.add("I2:I1000", {
@@ -408,6 +416,9 @@ export default function TeachersManagement() {
       showErrorMessage: true,
       errorTitle: "Invalid Employment Type",
       error: "Please select a valid employment type from the dropdown.",
+      showInputMessage: true,
+      promptTitle: "Employment Type",
+      prompt: "Example: PT (Part-Time), FT (Full-Time), or PTFL.",
     });
 
     worksheet.dataValidations.add("J2:J1000", {
@@ -417,6 +428,9 @@ export default function TeachersManagement() {
       showErrorMessage: true,
       errorTitle: "Invalid Status",
       error: "Please select a valid status from the dropdown.",
+      showInputMessage: true,
+      promptTitle: "Status",
+      prompt: "Example: Active.",
     });
 
     // Lock Availability column for Full-Time teachers; allow text input for Part-Time
@@ -427,6 +441,9 @@ export default function TeachersManagement() {
       showErrorMessage: true,
       errorTitle: "Availability Not Allowed",
       error: "Only Part-Time teachers can have availability. Full-Time teachers have a default schedule.",
+      showInputMessage: true,
+      promptTitle: "Availability Format",
+      prompt: "Example: Monday 8:00 AM-12:00 PM, Tuesday 1:00 PM-5:00 PM.",
     });
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -775,6 +792,12 @@ export default function TeachersManagement() {
           return;
         }
 
+        if (!isValidMiddleName(m_name)) {
+          appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped. Middle Name must contain at least 2 letters; initials are not allowed.`);
+          failCount++;
+          return;
+        }
+
         if (!email.toLowerCase().endsWith("@alabang.sti.edu.ph")) {
           appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped. Email must use domain @alabang.sti.edu.ph`);
           failCount++;
@@ -1082,6 +1105,7 @@ export default function TeachersManagement() {
     setEditPscsIdError("");
     setEditTeacherCodeError("");
     setEditFNameError("");
+    setEditMNameError("");
     setEditSurnameError("");
     setEditEmailError("");
     setEditDepartmentError("");
@@ -1192,6 +1216,12 @@ export default function TeachersManagement() {
         (department) => department.toLowerCase() === dept.trim().toLowerCase(),
       );
 
+      setEditMNameError(
+        isValidMiddleName(mname)
+          ? ""
+          : "Middle name must contain at least 2 letters; initials are not allowed.",
+      );
+
       if (!isValid && dept !== "") {
         setEditDepartmentError(
           "Invalid department code or department missing.",
@@ -1237,11 +1267,13 @@ export default function TeachersManagement() {
       !newPscsId.trim() ||
       !newTeacherCode.trim() ||
       !newFName.trim() ||
+      !isValidMiddleName(newMName) ||
       !newSurname.trim() ||
       !newDepartment.trim() ||
       !!editPscsIdError ||
       !!editTeacherCodeError ||
       !!editFNameError ||
+      !!editMNameError ||
       !!editSurnameError ||
       !!editEmailError ||
       !!editDepartmentError
@@ -1250,11 +1282,13 @@ export default function TeachersManagement() {
     newPscsId,
     newTeacherCode,
     newFName,
+    newMName,
     newSurname,
     newDepartment,
     editPscsIdError,
     editTeacherCodeError,
     editFNameError,
+    editMNameError,
     editSurnameError,
     editEmailError,
     editDepartmentError,
@@ -2540,21 +2574,33 @@ export default function TeachersManagement() {
             </div>
 
             <div>
-              <Label htmlFor="edit_m_name">Middle Name</Label>
+              <Label htmlFor="edit_m_name">Middle Name *</Label>
               <TextInput
                 id="edit_m_name"
                 value={newMName}
-                onChange={(e) =>
-                  editMName(
-                    filterAlphaDashSpace(e.target.value)
-                      .slice(0, 50)
-                      .toUpperCase(),
-                  )
-                }
+                onChange={(e) => {
+                  const middleName = filterAlphaDashSpace(e.target.value)
+                    .slice(0, 50)
+                    .toUpperCase();
+                  editMName(middleName);
+                  setEditMNameError(
+                    isValidMiddleName(middleName)
+                      ? ""
+                      : "Middle name must contain at least 2 letters; initials are not allowed.",
+                  );
+                }}
+                color={editMNameError ? "failure" : "gray"}
                 maxLength={50}
               />
-              <div className="mt-1 text-right text-xs text-gray-400 dark:text-gray-500">
-                {newMName.length}/50
+              <div className="mt-1 flex items-center justify-between">
+                {editMNameError ? (
+                  <HelperText color="failure">{editMNameError}</HelperText>
+                ) : (
+                  <span />
+                )}
+                <span className="text-xs text-gray-400 dark:text-gray-500">
+                  {newMName.length}/50
+                </span>
               </div>
             </div>
 

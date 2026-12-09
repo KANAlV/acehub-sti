@@ -40,9 +40,11 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useMsal } from "@azure/msal-react";
 import ExcelJS from "exceljs";
 import {
-  filterAlphanumericDashUnderscore,
-  filterAlphanumericDashUnderscoreComma,
+  filterProgramCodeName,
   filterNumeric,
+  isValidProgramCode,
+  isValidProgramName,
+  parseWholeStudentCount,
 } from "@/utils/validation";
 import {
   fetchPrograms,
@@ -165,7 +167,7 @@ export default function SHSProgramsManagement() {
 
   const handleProgramCodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 13);
-    const val = filterAlphanumericDashUnderscore(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setInputProgramCode(val);
     if (val.trim()) {
       setProgramCodeError("");
@@ -176,13 +178,13 @@ export default function SHSProgramsManagement() {
 
   const handleProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 100);
-    const val = filterAlphanumericDashUnderscoreComma(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setInputProgramName(val);
   };
 
   const handleEditProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 100);
-    const val = filterAlphanumericDashUnderscoreComma(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setEditProgramName(val);
   };
 
@@ -246,7 +248,7 @@ export default function SHSProgramsManagement() {
 
     worksheet.addRow({
       program_code: "STEM",
-      program_name: "Science, Technology, Engineering, and Mathematics",
+      program_name: "Science Technology Engineering and Mathematics",
       grade_11: 120,
       grade_12: 110,
     });
@@ -258,7 +260,7 @@ export default function SHSProgramsManagement() {
       formulae: [0, 500],
       showErrorMessage: true,
       errorTitle: "Invalid Student Count",
-      error: "Please enter a whole number between 0 and 1,000.",
+      error: "Please enter a whole number between 0 and 500.",
     });
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -397,11 +399,29 @@ export default function SHSProgramsManagement() {
         if (rowNumber === 1) return;
         const rawCode = String(row.getCell(codeCol).value || "").trim();
         const rawName = String(row.getCell(nameCol).value || "").trim();
-        const rawG11 = Number(row.getCell(g11Col).value) || 0;
-        const rawG12 = Number(row.getCell(g12Col).value) || 0;
+        const rawG11 = parseWholeStudentCount(row.getCell(g11Col).value);
+        const rawG12 = parseWholeStudentCount(row.getCell(g12Col).value);
 
         if (!rawCode) {
           appendImportLog(`Row ${rowNumber}: Skipped. Program Code is missing.`);
+          failCount++;
+          return;
+        }
+
+        if (!isValidProgramCode(rawCode)) {
+          appendImportLog(`Row ${rowNumber}: Skipped. Invalid characters in Program Code.`);
+          failCount++;
+          return;
+        }
+
+        if (!isValidProgramName(rawName)) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Skipped. Invalid characters in Program Name.`);
+          failCount++;
+          return;
+        }
+
+        if (rawG11 === null || rawG12 === null) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Skipped. Student counts must be whole numbers between 0 and 500.`);
           failCount++;
           return;
         }

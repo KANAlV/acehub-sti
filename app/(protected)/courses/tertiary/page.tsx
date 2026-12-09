@@ -40,9 +40,11 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useMsal } from "@azure/msal-react";
 import ExcelJS from "exceljs";
 import {
-  filterAlphanumericDashUnderscore,
-  filterAlphanumericDashUnderscoreComma,
+  filterProgramCodeName,
   filterNumeric,
+  isValidProgramCode,
+  isValidProgramName,
+  parseWholeStudentCount,
 } from "@/utils/validation";
 import {
   fetchPrograms,
@@ -175,7 +177,7 @@ export default function TertiaryProgramsManagement() {
 
   const handleProgramCodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 13);
-    const val = filterAlphanumericDashUnderscore(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setInputProgramCode(val);
     if (val.trim()) {
       setProgramCodeError("");
@@ -186,13 +188,13 @@ export default function TertiaryProgramsManagement() {
 
   const handleProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 100);
-    const val = filterAlphanumericDashUnderscoreComma(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setInputProgramName(val);
   };
 
   const handleEditProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.slice(0, 100);
-    const val = filterAlphanumericDashUnderscoreComma(rawVal);
+    const val = filterProgramCodeName(rawVal);
     setEditProgramName(val);
   };
 
@@ -421,13 +423,31 @@ export default function TertiaryProgramsManagement() {
         if (rowNumber === 1) return;
         const rawCode = String(row.getCell(codeCol).value || "").trim();
         const rawName = String(row.getCell(nameCol).value || "").trim();
-        const rawY1 = Number(row.getCell(y1Col).value) || 0;
-        const rawY2 = Number(row.getCell(y2Col).value) || 0;
-        const rawY3 = Number(row.getCell(y3Col).value) || 0;
-        const rawY4 = Number(row.getCell(y4Col).value) || 0;
+        const rawY1 = parseWholeStudentCount(row.getCell(y1Col).value);
+        const rawY2 = parseWholeStudentCount(row.getCell(y2Col).value);
+        const rawY3 = parseWholeStudentCount(row.getCell(y3Col).value);
+        const rawY4 = parseWholeStudentCount(row.getCell(y4Col).value);
 
         if (!rawCode) {
           appendImportLog(`Row ${rowNumber}: Skipped. Program Code is missing.`);
+          failCount++;
+          return;
+        }
+
+        if (!isValidProgramCode(rawCode)) {
+          appendImportLog(`Row ${rowNumber}: Skipped. Invalid characters in Program Code.`);
+          failCount++;
+          return;
+        }
+
+        if (!isValidProgramName(rawName)) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Skipped. Invalid characters in Program Name.`);
+          failCount++;
+          return;
+        }
+
+        if (rawY1 === null || rawY2 === null || rawY3 === null || rawY4 === null) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Skipped. Student counts must be whole numbers between 0 and 500.`);
           failCount++;
           return;
         }
