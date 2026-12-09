@@ -36,9 +36,7 @@ export default async function TeacherAssignmentPage() {
 
   if (activeTemplates.length === 0) {
     return (
-      <TeacherAssignmentNoticeModal
-        message="There is no active teaching assignment period. Activate a period from Assignment Periods to manage teacher assignments."
-      />
+      <TeacherAssignmentNoticeModal message="There is no active teaching assignment period. Activate a period from Assignment Periods to manage teacher assignments." />
     );
   }
 
@@ -84,6 +82,7 @@ export default async function TeacherAssignmentPage() {
         }
         initialDepartment={department || undefined}
         canChooseDepartment={access.isAdmin}
+        canDeleteTemplate={access.hasScheduleAccess}
       />
     </main>
   );

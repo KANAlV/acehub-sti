@@ -47,6 +47,7 @@ export interface RepairWorkerConfiguration {
   allowedSlotKeys: string[];
   breakBlockedSlotKeys: string[];
   additionalConflictMode: RepairWorkerConflictMode;
+  sectionConflictGroups?: Array<[string, string[]]>;
   forceMoveSubjectIds?: string[];
   forceMoveOfferingKeys?: string[];
   localSearchIterations?: number;
@@ -127,6 +128,7 @@ export async function createRepairWorkerConfiguration<
   options: RepairScheduleOptions<T>,
   additionalConflictMode: RepairWorkerConflictMode,
   preferenceRules?: RepairWorkerPreferenceRules,
+  sectionConflictGroups: Array<[string, string[]]> = [],
 ): Promise<RepairWorkerConfiguration> {
   const requiredByKey = new Map(
     requiredEntries.map((entry) => [getRepairWorkerComponentKey(entry), entry]),
@@ -194,6 +196,7 @@ export async function createRepairWorkerConfiguration<
     allowedSlotKeys: [...allowedSlotKeys],
     breakBlockedSlotKeys: [...breakBlockedSlotKeys],
     additionalConflictMode,
+    sectionConflictGroups,
     forceMoveSubjectIds: options.forceMoveSubjectIds
       ? [...options.forceMoveSubjectIds]
       : undefined,
@@ -248,6 +251,28 @@ export function createRepairScheduleOptionsFromWorkerConfiguration<
   const ojtLabSubjectIds = new Set(
     configuration.preferenceRules?.ojtLabSubjectIds ?? [],
   );
+  const sectionConflictGroups = new Map(
+    configuration.sectionConflictGroups ?? [],
+  );
+  const haveSectionGroupConflict = (
+    firstSectionCode: string,
+    secondSectionCode: string,
+  ) => {
+    const getMergedSectionCode = (sectionCode: string) =>
+      sectionCode.match(/^(.+)-SG\d{3,}$/i)?.[1] || sectionCode;
+    if (
+      getMergedSectionCode(firstSectionCode) !==
+      getMergedSectionCode(secondSectionCode)
+    ) {
+      return false;
+    }
+    const secondProgramCodes = new Set(
+      sectionConflictGroups.get(secondSectionCode) ?? [],
+    );
+    return (sectionConflictGroups.get(firstSectionCode) ?? []).some((code) =>
+      secondProgramCodes.has(code),
+    );
+  };
 
   return {
     days: configuration.days,
@@ -271,11 +296,17 @@ export function createRepairScheduleOptionsFromWorkerConfiguration<
     getRooms: (entry) =>
       roomOptions.get(getRepairWorkerComponentKey(entry)) ?? [],
     hasAdditionalConflict: (first, second) => {
-      if (configuration.additionalConflictMode === "same-subject") {
-        return first.subjectId === second.subjectId;
-      }
-      if (configuration.additionalConflictMode === "same-course-code") {
-        return !!first.courseCode && first.courseCode === second.courseCode;
+      const hasConfiguredConflict =
+        (configuration.additionalConflictMode === "same-subject" &&
+          first.subjectId === second.subjectId) ||
+        (configuration.additionalConflictMode === "same-course-code" &&
+          !!first.courseCode &&
+          first.courseCode === second.courseCode);
+      if (
+        hasConfiguredConflict ||
+        haveSectionGroupConflict(first.sectionCode, second.sectionCode)
+      ) {
+        return true;
       }
       return false;
     },

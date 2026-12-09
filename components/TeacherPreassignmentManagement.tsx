@@ -90,6 +90,13 @@ import {
 import { useRouter } from "next/navigation";
 import { getTeacherPreferenceMatchScore } from "@/utils/autoSchedulePreferences";
 import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
+import { parseSubjectYearTerm } from "@/utils/subjectYearTerm";
+import {
+  calculateSectionAdjustedUnits,
+  getMergedShsSubjectStudentCount,
+  getShsSubjectMergeKey,
+} from "@/utils/shsSubjectAggregation";
+import { getSubjectsForAutoAssignment } from "@/utils/teacherPreassignmentAutoAssign";
 
 /* FETCH BY ID / CURRICULUM FORMAT */
 export interface CurriculumRecord {
@@ -127,6 +134,7 @@ interface TeacherPreassignmentManagementProps {
   department?: string;
   initialDepartment?: string;
   canChooseDepartment?: boolean;
+  canDeleteTemplate?: boolean;
 }
 
 interface DisplayWarningProps {
@@ -150,6 +158,7 @@ export default function TeacherPreassignmentManagement({
   department,
   initialDepartment,
   canChooseDepartment = false,
+  canDeleteTemplate = false,
 }: TeacherPreassignmentManagementProps) {
   const router = useRouter();
 
@@ -958,6 +967,9 @@ export default function TeacherPreassignmentManagement({
     subject: SubjectRecord | TeacherPreassignmentRecord,
     sourcePrograms: ProgramRecord[] = programs,
     sourceConfig: Configuration | null = config,
+    sourceSubjects: (
+      SubjectRecord | SubjectRequirementRecord
+    )[] = Object.values(unassignedSubjectRequirementsById),
   ) => {
     const isMerged =
       "merge_lec_lab" in subject ? Boolean(subject.merge_lec_lab) : false;
@@ -968,13 +980,23 @@ export default function TeacherPreassignmentManagement({
       ? Math.max(lectureUnits, labUnits)
       : lectureUnits + labUnits;
 
-    const yearTerm = "year_term" in subject ? subject.year_term : undefined;
+    const subjectDetails =
+      "course_code" in subject
+        ? subject
+        : sourceSubjects.find(
+            (candidate) => candidate.subject_id === subject.subject_id,
+          );
+    const yearTerm = subjectDetails?.year_term ?? subject.year_term;
+    const parsedYearTerm = parseSubjectYearTerm(yearTerm);
     const yearMatch = yearTerm?.match(/(11|12|[1-4])/);
-    const yrKey = yearMatch ? yearMatch[1] : "1";
+    const yrKey = parsedYearTerm?.yearLevel || (yearMatch ? yearMatch[1] : "1");
 
     const progCodeRaw =
-      "program_code" in subject ? subject.program_code : undefined;
-    const deptRaw = "department" in subject ? subject.department : undefined;
+      "program_code" in subject
+        ? subject.program_code
+        : subjectDetails?.program_code;
+    const deptRaw =
+      "department" in subject ? subject.department : subjectDetails?.department;
 
     const progCode =
       typeof progCodeRaw === "string"
@@ -987,8 +1009,18 @@ export default function TeacherPreassignmentManagement({
       (p) => p.program_code?.trim().toUpperCase() === progCode,
     );
 
+    const shsMergeKey = subjectDetails
+      ? getShsSubjectMergeKey(subjectDetails)
+      : null;
     let studentCount = 0;
-    if (prog && prog.students) {
+
+    if (shsMergeKey && subjectDetails) {
+      studentCount = getMergedShsSubjectStudentCount(
+        subjectDetails,
+        sourceSubjects,
+        sourcePrograms,
+      );
+    } else if (prog && prog.students) {
       try {
         const studentsObj =
           typeof prog.students === "string"
@@ -1001,12 +1033,7 @@ export default function TeacherPreassignmentManagement({
     }
 
     const maxStudents = Number(sourceConfig?.max_students ?? 40);
-    const multiplier = Math.max(
-      1,
-      Math.ceil(studentCount / (maxStudents || 1)),
-    );
-
-    return baseUnits * multiplier;
+    return calculateSectionAdjustedUnits(baseUnits, studentCount, maxStudents);
   };
 
   // Helper to calculate projected prep count (treating same course_name as a single prep)
@@ -1118,7 +1145,12 @@ export default function TeacherPreassignmentManagement({
 
   // --- FCCE Match Status Helper ---
   const getFCCEMatchStatus = useCallback(
-    (subject: SubjectRecord | null = selectedSubjectToAssign) => {
+    (
+      subject: Pick<
+        SubjectRecord,
+        "course_name"
+      > | null = selectedSubjectToAssign,
+    ) => {
       if (!subject) {
         return { hasRecord: false, passed: false };
       }
@@ -1281,15 +1313,27 @@ export default function TeacherPreassignmentManagement({
         offset += pageSize;
       }
 
-      const uniqueSubjects = new Map<string, SubjectRecord>();
+      const subjectGroups = new Map<string, SubjectRecord[]>();
       subjects.forEach((subject) => {
+        if (!subject.subject_id) return;
+        const mergeKey = getShsSubjectMergeKey(subject);
+        const groupKey = mergeKey
+          ? `shs:${mergeKey}`
+          : `subject:${subject.subject_id}`;
+        const group = subjectGroups.get(groupKey) || [];
+        group.push(subject);
+        subjectGroups.set(groupKey, group);
+      });
+
+      const uniqueSubjects = new Map<string, SubjectRecord>();
+      subjectGroups.forEach((group) => {
         if (
-          subject.subject_id &&
-          !assignedSubjectIds.has(subject.subject_id) &&
-          !uniqueSubjects.has(subject.subject_id)
+          group.some((subject) => assignedSubjectIds.has(subject.subject_id))
         ) {
-          uniqueSubjects.set(subject.subject_id, subject);
+          return;
         }
+        const subject = group[0];
+        uniqueSubjects.set(subject.subject_id, subject);
       });
 
       if (requestId === unassignedSubjectsLoadId.current) {
@@ -1657,16 +1701,10 @@ export default function TeacherPreassignmentManagement({
         offset += assignmentPageSize;
       }
 
-      const subjectsToAssign = Array.from(
-        new Map(
-          unassignedSubjects
-            .filter(
-              (subject) =>
-                subject.subject_id &&
-                !assignedSubjectIds.has(subject.subject_id),
-            )
-            .map((subject) => [subject.subject_id, subject]),
-        ).values(),
+      const subjectsToAssign = getSubjectsForAutoAssignment(
+        unassignedSubjects,
+        Object.values(unassignedSubjectRequirementsById),
+        assignedSubjectIds,
       );
 
       const getTeacherLoadLimit = (employmentType: string | null) => {
@@ -2048,26 +2086,6 @@ export default function TeacherPreassignmentManagement({
     }
   };
 
-  // Toggle Merge Lec/Lab handler
-  const handleToggleMerge = async (item: TeacherPreassignmentRecord) => {
-    const newMergeState = !item.merge_lec_lab;
-    const res = await updateTeacherPreassignment(
-      item.preassignment_id,
-      preassignmentName,
-      selectedTeacherID,
-      item.subject_id,
-      newMergeState,
-    );
-
-    if (res.success) {
-      triggerToast("Preassignment updated successfully!", "success");
-      void loadData();
-      void loadTeacherData(selectedTeacherID, selectedTeacherName);
-    } else {
-      triggerToast(res.error || "Failed to update preassignment.", "error");
-    }
-  };
-
   // Delete/Remove handler
   const executeDeletePreassignment = async () => {
     if (!subjectToDelete) return;
@@ -2139,10 +2157,18 @@ export default function TeacherPreassignmentManagement({
     );
   });
 
+  const compareSubjectGroupNames = (first: string, second: string) => {
+    if (first === "SHS") return second === "SHS" ? 0 : -1;
+    if (second === "SHS") return 1;
+    return first.localeCompare(second, undefined, { sensitivity: "base" });
+  };
+
   const groupedUnassignedSubjects = Array.from(
     filteredUnassignedSubjects
       .reduce((groups, subject) => {
-        const curriculum = subject.curriculum || "Other curriculum";
+        const curriculum = parseSubjectYearTerm(subject.year_term)?.isShs
+          ? "SHS"
+          : subject.curriculum || "Other curriculum";
         const term = subject.year_term || "Term not specified";
         let group = groups.get(curriculum);
 
@@ -2157,6 +2183,35 @@ export default function TeacherPreassignmentManagement({
         return groups;
       }, new Map<string, { curriculum: string; terms: Map<string, SubjectRecord[]> }>())
       .values(),
+  ).sort((first, second) =>
+    compareSubjectGroupNames(first.curriculum, second.curriculum),
+  );
+
+  const groupedTeacherPreassignments = Array.from(
+    teacherPreassignments
+      .reduce((groups, item) => {
+        const category = parseSubjectYearTerm(item.year_term)?.isShs
+          ? "SHS"
+          : item.department || "Other curriculum";
+        const term = item.year_term || "Term not specified";
+        let group = groups.get(category);
+
+        if (!group) {
+          group = {
+            category,
+            terms: new Map<string, TeacherPreassignmentRecord[]>(),
+          };
+          groups.set(category, group);
+        }
+
+        const subjects = group.terms.get(term) || [];
+        subjects.push(item);
+        group.terms.set(term, subjects);
+        return groups;
+      }, new Map<string, { category: string; terms: Map<string, TeacherPreassignmentRecord[]> }>())
+      .values(),
+  ).sort((first, second) =>
+    compareSubjectGroupNames(first.category, second.category),
   );
 
   const handleSelectUnassignedSubject = (subject: SubjectRecord) => {
@@ -2175,6 +2230,7 @@ export default function TeacherPreassignmentManagement({
     !isUnassignedSubjectAQLoading;
   const getUnassignedSubjectRequiredAqs = (subject: SubjectRecord) =>
     unassignedSubjectRequirementsById[subject.subject_id]?.required_aqs || [];
+  const unassignedSubjectYearOrder = ["11", "12", "1", "2", "3", "4"];
 
   return (
     <div
@@ -2226,14 +2282,16 @@ export default function TeacherPreassignmentManagement({
               >
                 Auto-assign Subjects
               </DropdownItem>
-              <DropdownItem
-                className="text-red-600 dark:text-red-400"
-                onClick={() => {
-                  setOpenTemplateDeleteModal(true);
-                }}
-              >
-                Delete Pre-assignment
-              </DropdownItem>
+              {canDeleteTemplate && (
+                <DropdownItem
+                  className="text-red-600 dark:text-red-400"
+                  onClick={() => {
+                    setOpenTemplateDeleteModal(true);
+                  }}
+                >
+                  Delete Pre-assignment
+                </DropdownItem>
+              )}
             </Dropdown>
           </div>
         </div>
@@ -2339,8 +2397,31 @@ export default function TeacherPreassignmentManagement({
                             collapseAll
                             className="space-y-2 border-none"
                           >
-                            {Array.from(group.terms.entries()).map(
-                              ([term, subjects]) => {
+                            {Array.from(group.terms.entries())
+                              .sort(([firstTerm], [secondTerm]) => {
+                                const firstYear =
+                                  parseSubjectYearTerm(firstTerm)?.yearLevel;
+                                const secondYear =
+                                  parseSubjectYearTerm(secondTerm)?.yearLevel;
+                                const firstRank =
+                                  unassignedSubjectYearOrder.indexOf(
+                                    firstYear || "",
+                                  );
+                                const secondRank =
+                                  unassignedSubjectYearOrder.indexOf(
+                                    secondYear || "",
+                                  );
+
+                                return (
+                                  (firstRank < 0
+                                    ? unassignedSubjectYearOrder.length
+                                    : firstRank) -
+                                  (secondRank < 0
+                                    ? unassignedSubjectYearOrder.length
+                                    : secondRank)
+                                );
+                              })
+                              .map(([term, subjects]) => {
                                 const termQualificationCounts =
                                   isQualificationDataReady
                                     ? subjects.reduce(
@@ -2482,8 +2563,7 @@ export default function TeacherPreassignmentManagement({
                                     </AccordionContent>
                                   </AccordionPanel>
                                 );
-                              },
-                            )}
+                              })}
                           </Accordion>
                         </AccordionContent>
                       </AccordionPanel>
@@ -3033,71 +3113,220 @@ export default function TeacherPreassignmentManagement({
                         No pre-assignments found for this teacher.
                       </p>
                     ) : (
-                      <div className="h-96 space-y-3 overflow-y-auto pt-2">
-                        {teacherPreassignments.map((item, idx) => {
-                          const assignedUnits = calculateSubjectLoad(item);
-                          return (
-                            <div
-                              key={item.preassignment_id || idx}
-                              className="flex flex-col gap-1 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-600 dark:bg-gray-700/50"
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2.5">
-                                  <span className="inline-flex shrink-0 items-center rounded-md bg-blue-100 px-2 py-1 text-xs font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                    {parseFloat(assignedUnits.toFixed(2))} units
-                                  </span>
-                                  <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                                    {item.subject_name || item.subject_id}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {item.merge_lec_lab && (
-                                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-800 dark:bg-blue-900 dark:text-blue-300">
-                                      Merged Lec/Lab
+                      <div className="h-96 scrollbar-thumb-gray-400 scrollbar-track-transparent space-y-3 overflow-y-auto pt-2">
+                        <Accordion
+                          collapseAll
+                          className="space-y-2 border-none"
+                        >
+                          {groupedTeacherPreassignments.map((group) => {
+                            const subjectCount = Array.from(
+                              group.terms.values(),
+                            ).reduce(
+                              (count, subjects) => count + subjects.length,
+                              0,
+                            );
+
+                            return (
+                              <AccordionPanel key={group.category}>
+                                <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                                  <div className="flex w-full items-center justify-between gap-2 pr-2">
+                                    <span className="truncate">
+                                      {group.category}
                                     </span>
-                                  )}
-                                  <Dropdown
-                                    label=""
-                                    dismissOnClick={true}
-                                    renderTrigger={() => (
-                                      <button className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
-                                        <HiDotsVertical className="h-4 w-4" />
-                                      </button>
-                                    )}
+                                    <span className="shrink-0 text-[10px] font-normal text-gray-500 dark:text-gray-400">
+                                      {subjectCount} subject
+                                      {subjectCount === 1 ? "" : "s"}
+                                    </span>
+                                  </div>
+                                </AccordionTitle>
+                                <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                                  <Accordion
+                                    collapseAll
+                                    className="space-y-2 border-none"
                                   >
-                                    <DropdownItem
-                                      onClick={() => handleToggleMerge(item)}
-                                    >
-                                      {item.merge_lec_lab
-                                        ? "Unmerge Lec/Lab"
-                                        : "Toggle Merge Lec/Lab"}
-                                    </DropdownItem>
-                                    <DropdownItem
-                                      className="text-red-600 dark:text-red-400"
-                                      onClick={() => {
-                                        setSubjectToDelete(item);
-                                        setOpenDeleteModal(true);
-                                      }}
-                                    >
-                                      Remove Subject
-                                    </DropdownItem>
-                                  </Dropdown>
-                                </div>
-                              </div>
-                              <span className="text-xs text-gray-500 dark:text-gray-400">
-                                {item.department || "N/A"} {item.year_term} |
-                                Lec:{" "}
-                                {parseFloat(
-                                  Number(item.lecture_units || 0).toFixed(2),
-                                )}{" "}
-                                | Lab:{" "}
-                                {parseFloat(
-                                  Number(item.lab_units || 0).toFixed(2),
-                                )}
-                              </span>
-                            </div>
-                          );
-                        })}
+                                    {Array.from(group.terms.entries())
+                                      .sort(([firstTerm], [secondTerm]) => {
+                                        const firstYear =
+                                          parseSubjectYearTerm(
+                                            firstTerm,
+                                          )?.yearLevel;
+                                        const secondYear =
+                                          parseSubjectYearTerm(
+                                            secondTerm,
+                                          )?.yearLevel;
+                                        const firstRank =
+                                          unassignedSubjectYearOrder.indexOf(
+                                            firstYear || "",
+                                          );
+                                        const secondRank =
+                                          unassignedSubjectYearOrder.indexOf(
+                                            secondYear || "",
+                                          );
+
+                                        return (
+                                          (firstRank < 0
+                                            ? unassignedSubjectYearOrder.length
+                                            : firstRank) -
+                                          (secondRank < 0
+                                            ? unassignedSubjectYearOrder.length
+                                            : secondRank)
+                                        );
+                                      })
+                                      .map(([term, subjects]) => (
+                                        <AccordionPanel key={term}>
+                                          <AccordionTitle className="rounded-lg bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                                            <div className="flex w-full items-center justify-between gap-2 pr-2">
+                                              <div className="min-w-0">
+                                                <span className="block">
+                                                  {term}
+                                                </span>
+                                                <span className="mt-0.5 block text-[10px] font-normal text-gray-500 dark:text-gray-400">
+                                                  {subjects.length} subject
+                                                  {subjects.length === 1
+                                                    ? ""
+                                                    : "s"}
+                                                </span>
+                                              </div>
+                                            </div>
+                                          </AccordionTitle>
+                                          <AccordionContent className="bg-white p-2 dark:bg-gray-900">
+                                            <div className="space-y-3">
+                                              {subjects.map((item, idx) => {
+                                                const assignedUnits =
+                                                  calculateSubjectLoad(item);
+                                                const subjectRequirements =
+                                                  unassignedSubjectRequirementsById[
+                                                    item.subject_id
+                                                  ];
+                                                const aqPassed =
+                                                  isQualificationDataReady &&
+                                                  subjectRequirements !==
+                                                    undefined &&
+                                                  isSubjectRequirementAQQualified(
+                                                    subjectRequirements.required_aqs,
+                                                  );
+                                                const fcceStatus =
+                                                  isQualificationDataReady
+                                                    ? getFCCEMatchStatus({
+                                                        course_name:
+                                                          item.subject_name ||
+                                                          "",
+                                                      })
+                                                    : null;
+                                                return (
+                                                  <div
+                                                    key={
+                                                      item.preassignment_id ||
+                                                      idx
+                                                    }
+                                                    className="flex flex-col gap-1 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-600 dark:bg-gray-700/50"
+                                                  >
+                                                    <div className="flex items-center justify-between">
+                                                      <div className="flex items-center gap-2.5">
+                                                        <span className="inline-flex shrink-0 items-center rounded-md bg-blue-100 px-2 py-1 text-xs font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                                                          {parseFloat(
+                                                            assignedUnits.toFixed(
+                                                              2,
+                                                            ),
+                                                          )}{" "}
+                                                          units
+                                                        </span>
+                                                        <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                                                          {item.subject_name ||
+                                                            item.subject_id}
+                                                        </span>
+                                                      </div>
+                                                      <div className="flex items-center gap-2">
+                                                        <Dropdown
+                                                          label=""
+                                                          dismissOnClick={true}
+                                                          renderTrigger={() => (
+                                                            <button className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
+                                                              <HiDotsVertical className="h-4 w-4" />
+                                                            </button>
+                                                          )}
+                                                        >
+                                                          <DropdownItem
+                                                            className="text-red-600 dark:text-red-400"
+                                                            onClick={() => {
+                                                              setSubjectToDelete(
+                                                                item,
+                                                              );
+                                                              setOpenDeleteModal(
+                                                                true,
+                                                              );
+                                                            }}
+                                                          >
+                                                            Remove Subject
+                                                          </DropdownItem>
+                                                        </Dropdown>
+                                                      </div>
+                                                    </div>
+                                                    <span className="text-xs text-gray-500 dark:text-gray-400">
+                                                      {item.department || "N/A"}{" "}
+                                                      {item.year_term} | Lec:{" "}
+                                                      {parseFloat(
+                                                        Number(
+                                                          item.lecture_units ||
+                                                            0,
+                                                        ).toFixed(2),
+                                                      )}{" "}
+                                                      | Lab:{" "}
+                                                      {parseFloat(
+                                                        Number(
+                                                          item.lab_units || 0,
+                                                        ).toFixed(2),
+                                                      )}
+                                                    </span>
+                                                    {isQualificationDataReady && (
+                                                      <div className="mt-1 flex flex-wrap gap-1">
+                                                        <span
+                                                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                            !subjectRequirements
+                                                              ? "bg-gray-100 text-gray-600 dark:bg-gray-600 dark:text-gray-200"
+                                                              : aqPassed
+                                                                ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
+                                                                : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
+                                                          }`}
+                                                        >
+                                                          AQ:{" "}
+                                                          {!subjectRequirements
+                                                            ? "No data"
+                                                            : aqPassed
+                                                              ? "Pass"
+                                                              : "Not matched"}
+                                                        </span>
+                                                        {fcceStatus && (
+                                                          <span
+                                                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                              fcceStatus.passed
+                                                                ? "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200"
+                                                                : "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
+                                                            }`}
+                                                          >
+                                                            FCCE:{" "}
+                                                            {fcceStatus.passed
+                                                              ? "Pass"
+                                                              : fcceStatus.hasRecord
+                                                                ? "Not passed"
+                                                                : "No record"}
+                                                          </span>
+                                                        )}
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          </AccordionContent>
+                                        </AccordionPanel>
+                                      ))}
+                                  </Accordion>
+                                </AccordionContent>
+                              </AccordionPanel>
+                            );
+                          })}
+                        </Accordion>
                       </div>
                     )}
                   </>

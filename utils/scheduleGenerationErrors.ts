@@ -1,3 +1,27 @@
+export function formatCpSatEntryDiagnostic({
+  sectionCode,
+  courseCode,
+  courseName,
+  componentType,
+  teacherName,
+  availableCandidates,
+  candidateCount,
+  entryId,
+}: {
+  sectionCode: string;
+  courseCode: string;
+  courseName: string;
+  componentType: string;
+  teacherName: string;
+  availableCandidates: number;
+  candidateCount: number;
+  entryId: string;
+}): string {
+  const meetingIndex = entryId.split("|").at(-1) || "0";
+  const displayEntryId = `${sectionCode}|${courseCode}|${componentType.toUpperCase()}|${meetingIndex}`;
+  return `${sectionCode}: ${courseCode} — ${courseName} (${componentType.toLowerCase()}; teacher: ${teacherName}; ${availableCandidates}/${candidateCount} candidate placements available; entry: ${displayEntryId})`;
+}
+
 export function getFriendlyScheduleGenerationError(error: unknown): string {
   const message =
     typeof error === "string"
@@ -182,4 +206,82 @@ export function getFriendlyScheduleGenerationError(error: unknown): string {
   }
 
   return "Schedule generation couldn't finish because of an unexpected problem. Please try again; if the problem continues, contact your schedule administrator.";
+}
+
+export function getScheduleGenerationErrorDetails(error: unknown): {
+  summary: string;
+  explanation: string;
+  roomIssues: { reason: string; entry: string }[];
+  entryIssues: string[];
+  recommendationIssues: string[];
+} {
+  const message =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : "";
+  const sectionPattern =
+    /\n\n(Recommendations|Most constrained entries(?: \(showing \d+ of \d+\))?|CP-SAT entries evaluated(?: \(showing \d+ of \d+\))?|Subjects without a compatible room):\n/g;
+  const sections: { name: string; start: number; end: number }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = sectionPattern.exec(message)) !== null) {
+    sections.push({
+      name: match[1],
+      start: match.index + match[0].length,
+      end: message.length,
+    });
+  }
+  sections.forEach((section, index) => {
+    const nextSection = sections[index + 1];
+    if (nextSection)
+      section.end = nextSection.start - nextSection.name.length - 4;
+  });
+
+  const sectionContent = (name: string) => {
+    const section = sections.find(
+      (item) => item.name === name || item.name.startsWith(name),
+    );
+    return section
+      ? message
+          .slice(section.start, section.end)
+          .split("\n")
+          .map((line) => line.replace(/^[-•]\s*/, "").trim())
+          .filter(Boolean)
+      : [];
+  };
+  const firstSectionStart = sections[0]
+    ? message.lastIndexOf("\n\n", sections[0].start - 1)
+    : -1;
+  const explanationMessage =
+    firstSectionStart < 0 ? message : message.slice(0, firstSectionStart);
+  const recommendationIssues = sectionContent("Recommendations");
+  const entryIssues = [
+    ...sectionContent("Most constrained entries"),
+    ...sectionContent("CP-SAT entries evaluated"),
+  ];
+  const roomIssues = sectionContent("Subjects without a compatible room").map(
+    (issue) => {
+      const reasonStart = issue.lastIndexOf(" (");
+      if (reasonStart < 0 || !issue.endsWith(")")) {
+        return {
+          reason: "No compatible room meets the subject requirements",
+          entry: issue,
+        };
+      }
+
+      return {
+        reason: issue.slice(reasonStart + 2, -1),
+        entry: issue.slice(0, reasonStart),
+      };
+    },
+  );
+
+  return {
+    summary: "Schedule generation failed.",
+    explanation: getFriendlyScheduleGenerationError(explanationMessage),
+    roomIssues,
+    entryIssues,
+    recommendationIssues,
+  };
 }

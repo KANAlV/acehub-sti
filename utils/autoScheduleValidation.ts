@@ -33,6 +33,10 @@ export interface GeneratedScheduleValidation {
 
 export interface GeneratedScheduleValidationOptions {
   requireTeachers?: boolean;
+  hasAdditionalSectionConflict?: (
+    first: GeneratedScheduleEntry,
+    second: GeneratedScheduleEntry,
+  ) => boolean;
 }
 
 export function splitScheduleMeetingUnits(totalUnits: number): number[] {
@@ -46,8 +50,10 @@ export function splitScheduleMeetingUnits(totalUnits: number): number[] {
   const meetingCount = Math.ceil(totalSlots / maximumMeetingSlots);
   const baseSlots = Math.floor(totalSlots / meetingCount);
   const additionalSlots = totalSlots % meetingCount;
-  const meetingUnits = Array.from({ length: meetingCount }, (_, index) =>
-    ((baseSlots + (index < additionalSlots ? 1 : 0)) * slotMinutes) / 60,
+  const meetingUnits = Array.from(
+    { length: meetingCount },
+    (_, index) =>
+      ((baseSlots + (index < additionalSlots ? 1 : 0)) * slotMinutes) / 60,
   );
 
   const roundingAdjustment =
@@ -131,18 +137,22 @@ export function validateGeneratedSchedule(
   const scheduledMeetingIndexes = new Map<string, Set<number>>();
   for (const entry of primaryEntries) {
     const key = `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}`;
-    const meetingIndexes = scheduledMeetingIndexes.get(key) || new Set<number>();
+    const meetingIndexes =
+      scheduledMeetingIndexes.get(key) || new Set<number>();
     meetingIndexes.add(entry.meetingIndex ?? 0);
     scheduledMeetingIndexes.set(key, meetingIndexes);
   }
   const missingComponents = [...requiredComponents].flatMap(
     ([component, meetingCount]) => {
       const [sectionCode, subjectId, componentType] = component.split("|");
-      const scheduledIndexes = scheduledMeetingIndexes.get(component) || new Set();
+      const scheduledIndexes =
+        scheduledMeetingIndexes.get(component) || new Set();
       return Array.from({ length: meetingCount }, (_, meetingIndex) => {
         if (scheduledIndexes.has(meetingIndex)) return null;
         const meetingLabel =
-          meetingCount > 1 ? ` meeting ${meetingIndex + 1}/${meetingCount}` : "";
+          meetingCount > 1
+            ? ` meeting ${meetingIndex + 1}/${meetingCount}`
+            : "";
         return `${sectionCode} ${subjectId} ${componentType.toLowerCase()}${meetingLabel}`;
       }).filter((missing): missing is string => missing !== null);
     },
@@ -192,7 +202,10 @@ export function validateGeneratedSchedule(
       ) {
         teacherConflicts.push(description);
       }
-      if (first.entry.sectionCode === second.entry.sectionCode) {
+      if (
+        first.entry.sectionCode === second.entry.sectionCode ||
+        options.hasAdditionalSectionConflict?.(first.entry, second.entry)
+      ) {
         sectionConflicts.push(description);
       }
       if (first.entry.roomId && first.entry.roomId === second.entry.roomId) {

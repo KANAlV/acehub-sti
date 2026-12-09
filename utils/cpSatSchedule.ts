@@ -14,6 +14,7 @@ export interface CpSatPlacementCandidate {
 export interface CpSatSchedulingEntry {
   id: string;
   sectionCode: string;
+  sectionConflictGroups?: string[];
   subjectId: string;
   teacherId: string | null;
   durationMinutes: number;

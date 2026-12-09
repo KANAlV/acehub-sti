@@ -1,6 +1,7 @@
 export interface ParsedSubjectYearTerm {
   yearLevel: string;
   term: string | null;
+  isAllYear: boolean;
   isShs: boolean;
 }
 
@@ -23,10 +24,21 @@ export function parseSubjectYearTerm(
   );
   const numericTermMatch = termPart?.match(/^\s*(\d+)\s*$/);
   const term = termMatch?.[1] || numericTermMatch?.[1] || null;
+  const isAllYear = termPart?.trim() === "all year";
 
   return {
     yearLevel,
     term,
+    isAllYear,
     isShs: yearLevel === "11" || yearLevel === "12",
   };
+}
+
+export function matchesSelectedSubjectTerm(
+  yearTerm: ParsedSubjectYearTerm | null,
+  selectedTerm: string,
+): boolean {
+  return Boolean(
+    yearTerm && (yearTerm.isAllYear || yearTerm.term === selectedTerm),
+  );
 }

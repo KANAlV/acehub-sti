@@ -99,7 +99,7 @@ import {
   toggleScheduleCopySelection,
   type ScheduleCopyProgramNode,
 } from "@/utils/scheduleCopySelection";
-import { getFriendlyScheduleGenerationError } from "@/utils/scheduleGenerationErrors";
+import { getScheduleGenerationErrorDetails } from "@/utils/scheduleGenerationErrors";
 import { parsePreassignmentGenerationConfig } from "@/utils/preassignmentTemplate";
 
 // For Debugging Only (Developer-controlled code flag)
@@ -197,7 +197,7 @@ export default function ScheduleManagement() {
   const [isLoadingCopyEntries, setIsLoadingCopyEntries] = useState(false);
   const [creationMode, setCreationMode] = useState<
     "auto" | "semi-auto" | "template"
-  >("auto");
+  >("template");
   const [autoAssignRoom, setAutoAssignRoom] = useState<boolean>(true);
 
   // --- Curriculum & Program Selection States (Integrated into Auto-Generation Wizard) --- //
@@ -270,7 +270,8 @@ export default function ScheduleManagement() {
     useState(false);
 
   // Auto Assign / Generation Specific State
-  const [selectedTertiaryTerm, setSelectedTertiaryTerm] = useState("Semester 1");
+  const [selectedTertiaryTerm, setSelectedTertiaryTerm] =
+    useState("Semester 1");
   const [selectedShsTerm, setSelectedShsTerm] = useState("Term 1");
   const [yearRoomPreferences, setYearRoomPreferences] =
     useState<YearRoomPreferences>({});
@@ -287,11 +288,16 @@ export default function ScheduleManagement() {
   // --- Teacher Preferences Step State --- //
   const [autoStep, setAutoStep] = useState<"setup" | "teachers">("setup");
   const [openTeacherDetailModal, setOpenTeacherDetailModal] = useState(false);
-  const [selectedTeacherForDetail, setSelectedTeacherForDetail] = useState<TeacherRecord | null>(null);
-  const [teacherTab, setTeacherTab] = useState<"All" | "Full-Time" | "Part-Time Full Load" | "Part-Time">("All");
+  const [selectedTeacherForDetail, setSelectedTeacherForDetail] =
+    useState<TeacherRecord | null>(null);
+  const [teacherTab, setTeacherTab] = useState<
+    "All" | "Full-Time" | "Part-Time Full Load" | "Part-Time"
+  >("All");
   const [teacherSearchQuery, setTeacherSearchQuery] = useState("");
   const [teacherSearchDebounced, setTeacherSearchDebounced] = useState("");
-  const [teacherPreferenceTab, setTeacherPreferenceTab] = useState<"overview" | "preferred_rooms" | "preferred_times" | "preferred_year" | "preferred_subjects">("overview");
+  const [teacherPreferenceTab, setTeacherPreferenceTab] = useState<
+    "overview" | "preferred_rooms" | "preferred_times"
+  >("overview");
   const [teacherList, setTeacherList] = useState<TeacherRecord[]>([]);
   const [isTeacherListLoading, setIsTeacherListLoading] = useState(false);
   const [teacherPreferenceOverrides, setTeacherPreferenceOverrides] = useState<
@@ -326,6 +332,13 @@ export default function ScheduleManagement() {
   const [showToast, setShowToast] = useState(false);
   const [toastType, setToastType] = useState("");
   const [toastMessage, setToastMessage] = useState("");
+  const [generationErrorDetails, setGenerationErrorDetails] =
+    useState<ReturnType<typeof getScheduleGenerationErrorDetails> | null>(null);
+  const [openGenerationErrorModal, setOpenGenerationErrorModal] =
+    useState(false);
+  const [generationErrorTab, setGenerationErrorTab] = useState<
+    "entries" | "recommendation"
+  >("entries");
   const [showToastTimer, setShowToastTimer] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -434,7 +447,7 @@ export default function ScheduleManagement() {
     setCopyEntriesToCarry([]);
     setAddStep("selection");
     setAutoStep("setup");
-    setCreationMode("auto");
+    setCreationMode("template");
     setAutoAssignRoom(false);
     setAddScheduleName("");
     setIsScheduleNameChecking(false);
@@ -628,7 +641,9 @@ export default function ScheduleManagement() {
   };
 
   function showScheduleGenerationError(error: unknown) {
-    setToastMessage(getFriendlyScheduleGenerationError(error));
+    const details = getScheduleGenerationErrorDetails(error);
+    setGenerationErrorDetails(details);
+    setToastMessage(details.summary);
     setToastType("error");
     setShowToast(true);
   }
@@ -638,8 +653,7 @@ export default function ScheduleManagement() {
     curriculumIds: string[],
     tertiaryTerm: string,
     teachersForGeneration?: GenerationTeacherRecord[],
-    curriculumSelections: CurriculumGenerationSelection[] =
-      getCurriculumGenerationSelections(),
+    curriculumSelections: CurriculumGenerationSelection[] = getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
     templateAssignments: TeacherPreassignmentRecord[] = [],
     yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
@@ -667,7 +681,7 @@ export default function ScheduleManagement() {
     }
   }
 
-  function handleTemplateScheduleSubmit() {
+  async function handleTemplateScheduleSubmit() {
     if (
       !addScheduleName.trim() ||
       !!scheduleNameError ||
@@ -689,13 +703,72 @@ export default function ScheduleManagement() {
     }
 
     setPendingTemplateConfig(templateConfig);
-    openYearRoomPreferenceStep(
-      templateConfig.curricula.map((curriculum) => ({
-        curriculumId: curriculum.curriculumId,
-        curriculumVersion: curriculum.curriculumVersion,
-        selectedYearLevels: curriculum.selectedYearLevels,
-      })),
+    const curriculumSelections = templateConfig.curricula.map((curriculum) => ({
+      curriculumId: curriculum.curriculumId,
+      curriculumVersion: curriculum.curriculumVersion,
+      selectedYearLevels: curriculum.selectedYearLevels,
+    }));
+    const curriculumIds = curriculumSelections.map(
+      (curriculum) => curriculum.curriculumId,
     );
+    const scheduleName = addScheduleName.trim();
+    setPendingAutoPayload({
+      scheduleName,
+      curriculumIds,
+      tertiaryTerm: templateConfig.tertiaryTerm,
+      shsTerm: templateConfig.shsTerm,
+      curriculumSelections,
+    });
+    setOpenAddModal(false);
+    setOpenLoadingModal(true);
+    setIsSubmittingAutoGeneration(true);
+    setGenerationProgress(10);
+    setGenerationStatusText("Checking subjects in the selected template...");
+
+    try {
+      const subjectResponse = await fetchSubjectsForGeneration(
+        curriculumIds,
+        templateConfig.tertiaryTerm,
+        templateConfig.shsTerm,
+        curriculumSelections,
+      );
+      if (!subjectResponse.success || !subjectResponse.data) {
+        throw new Error(
+          subjectResponse.error || "Failed to fetch template subjects.",
+        );
+      }
+      if (subjectResponse.data.length === 0) {
+        throw new Error(
+          "No subjects match the curricula, grade/year levels, and terms in this template.",
+        );
+      }
+
+      const missingAqSubjects = subjectResponse.data.filter(
+        (subject) => !subject.required_aqs || subject.required_aqs.length === 0,
+      );
+      if (missingAqSubjects.length > 0) {
+        setSubjectsWithoutAq(missingAqSubjects);
+        setOpenLoadingModal(false);
+        setOpenAqWarningModal(true);
+        setIsSubmittingAutoGeneration(false);
+        return;
+      }
+
+      setOpenLoadingModal(false);
+      setOpenAddModal(true);
+      setAutoStep("teachers");
+      setTeacherTab("All");
+      setTeacherSearchQuery("");
+      setTeacherSearchDebounced("");
+      setIsSubmittingAutoGeneration(false);
+      loadTeachers();
+    } catch (error) {
+      setOpenLoadingModal(false);
+      setOpenAddModal(true);
+      setAutoStep("setup");
+      setIsSubmittingAutoGeneration(false);
+      showScheduleGenerationError(error);
+    }
   }
 
   async function handleTemplateGeneration(
@@ -733,34 +806,8 @@ export default function ScheduleManagement() {
       }
 
       setGenerationProgress(20);
-      setGenerationStatusText(
-        "Loading teachers for the template assignments...",
-      );
-      const teachersResponse = await fetchTeachersWithAqFcceAndPreferences(null);
-      if (!teachersResponse.success) {
-        throw new Error(teachersResponse.error || "Failed to load teachers.");
-      }
-
-      const teachersForGeneration = teachersResponse.data.map((teacher) => {
-        const preferences = teacher.preferences || {};
-        return {
-          ...teacher,
-          preferences: {
-            preferred_rooms: Array.isArray(preferences.preferred_rooms)
-              ? preferences.preferred_rooms
-              : [],
-            preferred_times: Array.isArray(preferences.preferred_times)
-              ? preferences.preferred_times
-              : [],
-            preferred_year: Array.isArray(preferences.preferred_year)
-              ? preferences.preferred_year
-              : [],
-            preferred_subjects: Array.isArray(preferences.preferred_subjects)
-              ? preferences.preferred_subjects
-              : [],
-          },
-        } as GenerationTeacherRecord;
-      });
+      setGenerationStatusText("Applying selected teacher preferences...");
+      const teachersForGeneration = getTeachersForGeneration();
       const curriculumSelections = templateConfig.curricula.map(
         (curriculum) => ({
           curriculumId: curriculum.curriculumId,
@@ -836,13 +883,18 @@ export default function ScheduleManagement() {
         curriculumSelections,
       );
     } catch (error) {
-      console.error("Failed to load subjects before schedule generation:", error);
+      console.error(
+        "Failed to load subjects before schedule generation:",
+        error,
+      );
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
       showScheduleGenerationError(error);
       return;
     }
-    if (testMode) {console.log("=== SUBJECTS FOR GENERATION RESPONSE ===", subjectRes);}
+    if (testMode) {
+      console.log("=== SUBJECTS FOR GENERATION RESPONSE ===", subjectRes);
+    }
     if (!subjectRes.success || !subjectRes.data) {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
@@ -915,8 +967,7 @@ export default function ScheduleManagement() {
     curriculumIds: string[],
     tertiaryTerm: string,
     teachersForGeneration?: GenerationTeacherRecord[],
-    curriculumSelections: CurriculumGenerationSelection[] =
-      getCurriculumGenerationSelections(),
+    curriculumSelections: CurriculumGenerationSelection[] = getCurriculumGenerationSelections(),
     shsTerm: string = selectedShsTerm,
     templateAssignments: TeacherPreassignmentRecord[] = [],
     yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
@@ -929,7 +980,11 @@ export default function ScheduleManagement() {
     setGenerationProgress(20);
     setGenerationStatusText("Fetching subject requirements...");
 
-    if (isCopyFlow && curriculumIds.length === 0 && copyEntriesToCarry.length > 0) {
+    if (
+      isCopyFlow &&
+      curriculumIds.length === 0 &&
+      copyEntriesToCarry.length > 0
+    ) {
       setGenerationStatusText("Saving copied schedule entries...");
       const saveRes = await saveGeneratedSchedule({
         scheduleName,
@@ -1162,7 +1217,11 @@ export default function ScheduleManagement() {
 
       const newScheduleEntries = roomScheduleRes.scheduleEntries.filter(
         (entry) =>
-          !isCopiedSubject(entry.sectionCode, entry.subjectId, entry.courseCode),
+          !isCopiedSubject(
+            entry.sectionCode,
+            entry.subjectId,
+            entry.courseCode,
+          ),
       );
       if (isSuccess && newScheduleEntries.length > 0) {
         // Teachers are already assigned by generateRoomAndClassSchedulesWithTeachers
@@ -1210,14 +1269,21 @@ export default function ScheduleManagement() {
         shsTerm,
         yearRoomPreferences,
       );
-      console.log("=== ROOM & CLASS SCHEDULE ENTRIES (NO TEACHERS) ===", roomScheduleRes);
+      console.log(
+        "=== ROOM & CLASS SCHEDULE ENTRIES (NO TEACHERS) ===",
+        roomScheduleRes,
+      );
 
       isSuccess = roomScheduleRes.success;
       errorMessage = roomScheduleRes.error || "";
 
       const newScheduleEntries = roomScheduleRes.scheduleEntries.filter(
         (entry) =>
-          !isCopiedSubject(entry.sectionCode, entry.subjectId, entry.courseCode),
+          !isCopiedSubject(
+            entry.sectionCode,
+            entry.subjectId,
+            entry.courseCode,
+          ),
       );
       if (isSuccess && newScheduleEntries.length > 0) {
         setGenerationStatusText(
@@ -1552,14 +1618,14 @@ export default function ScheduleManagement() {
   // Filtering entries enforcing strict mutual ALL rule: only one dropdown can be "ALL" at a time
   const filteredTimetableEntries = scheduleEntriesResult
     ? scheduleEntriesResult.filter((entry) => {
-      const matchesSection =
-        selectedTimetableSection === "ALL" ||
-        entry.sectionCode === selectedTimetableSection;
-      const matchesRoom =
-        selectedTimetableRoom === "ALL" ||
-        entry.roomName === selectedTimetableRoom;
-      return matchesSection && matchesRoom;
-    })
+        const matchesSection =
+          selectedTimetableSection === "ALL" ||
+          entry.sectionCode === selectedTimetableSection;
+        const matchesRoom =
+          selectedTimetableRoom === "ALL" ||
+          entry.roomName === selectedTimetableRoom;
+        return matchesSection && matchesRoom;
+      })
     : [];
 
   const availableTimetableSections = scheduleEntriesResult
@@ -1618,12 +1684,13 @@ export default function ScheduleManagement() {
   const isCurriculumSelectionInvalid =
     curriculumAdd.length > 0 && !hasSelectedCurriculumYear;
 
-  const getCurriculumGenerationSelections = (): CurriculumGenerationSelection[] =>
-    curriculumAdd.map((curriculum) => ({
-      curriculumId: curriculum.curriculum_id,
-      curriculumVersion: curriculum.curriculum_version,
-      selectedYearLevels: getSelectedCurriculumYears(curriculum),
-    }));
+  const getCurriculumGenerationSelections =
+    (): CurriculumGenerationSelection[] =>
+      curriculumAdd.map((curriculum) => ({
+        curriculumId: curriculum.curriculum_id,
+        curriculumVersion: curriculum.curriculum_version,
+        selectedYearLevels: getSelectedCurriculumYears(curriculum),
+      }));
 
   function openYearRoomPreferenceStep(
     selections: CurriculumGenerationSelection[],
@@ -1645,10 +1712,7 @@ export default function ScheduleManagement() {
     );
     return Object.fromEntries(
       [...selectedLevels]
-        .filter(
-          (year) =>
-            (yearRoomPreferences[year]?.length ?? 0) > 0,
-        )
+        .filter((year) => (yearRoomPreferences[year]?.length ?? 0) > 0)
         .map((year) => [year, yearRoomPreferences[year]]),
     );
   }
@@ -1674,7 +1738,9 @@ export default function ScheduleManagement() {
     generationRooms.reduce<Record<string, RoomForGeneration[]>>(
       (groups, room) => {
         const floor =
-          room.floor_level === null ? "Other floors" : `Floor ${room.floor_level}`;
+          room.floor_level === null
+            ? "Other floors"
+            : `Floor ${room.floor_level}`;
         groups[floor] = [...(groups[floor] ?? []), room];
         return groups;
       },
@@ -1725,9 +1791,14 @@ export default function ScheduleManagement() {
 
   // --- Teacher Preferences Helpers --- //
 
-  function getEmploymentCategory(employmentType?: string): "Full-Time" | "Part-Time Full Load" | "Part-Time" {
+  function getEmploymentCategory(
+    employmentType?: string,
+  ): "Full-Time" | "Part-Time Full Load" | "Part-Time" {
     const normalized = (employmentType || "full_time").toLowerCase();
-    if (normalized.includes("part-time full load") || normalized.includes("part_time_full_load")) {
+    if (
+      normalized.includes("part-time full load") ||
+      normalized.includes("part_time_full_load")
+    ) {
       return "Part-Time Full Load";
     } else if (normalized.includes("part")) {
       return "Part-Time";
@@ -1749,7 +1820,11 @@ export default function ScheduleManagement() {
       // Only active teachers
       if (t.status && t.status.toLowerCase() === "inactive") return false;
       // Filter by employment type tab
-      if (teacherTab !== "All" && getEmploymentCategory(t.employment_type) !== teacherTab) return false;
+      if (
+        teacherTab !== "All" &&
+        getEmploymentCategory(t.employment_type) !== teacherTab
+      )
+        return false;
       // Filter by search query (name or code)
       if (teacherSearchDebounced.trim()) {
         const query = teacherSearchDebounced.toLowerCase();
@@ -1767,7 +1842,10 @@ export default function ScheduleManagement() {
     });
 
   // Get preference override for a specific teacher and preference key
-  function getPreferenceOverride(teacherId: string, prefKey: string): boolean | undefined {
+  function getPreferenceOverride(
+    teacherId: string,
+    prefKey: string,
+  ): boolean | undefined {
     return teacherPreferenceOverrides.get(teacherId)?.get(prefKey);
   }
 
@@ -1789,8 +1867,15 @@ export default function ScheduleManagement() {
   }
 
   // Convert a preference item to a string for display and keys
-  function getPreferenceItemString(prefKey: string, item: string | TimePreference): string {
-    if (prefKey === "preferred_times" && typeof item === "object" && item !== null) {
+  function getPreferenceItemString(
+    prefKey: string,
+    item: string | TimePreference,
+  ): string {
+    if (
+      prefKey === "preferred_times" &&
+      typeof item === "object" &&
+      item !== null
+    ) {
       const tp = item as TimePreference;
       return `${tp.day} ${tp.start_time}-${tp.end_time}`;
     }
@@ -1817,36 +1902,42 @@ export default function ScheduleManagement() {
   }
 
   function getTeachersForGeneration(): GenerationTeacherRecord[] {
-    return teacherList
-      .map((teacher) => ({
-        ...teacher,
-        preferences: {
-          preferred_rooms: getEnabledPreferenceItems(
-            teacher,
-            "preferred_rooms",
-            teacher.preferences?.preferred_rooms,
-          ),
-          preferred_times: getEnabledPreferenceItems(
-            teacher,
-            "preferred_times",
-            teacher.preferences?.preferred_times,
-          ),
-          preferred_year: getEnabledPreferenceItems(
-            teacher,
-            "preferred_year",
-            teacher.preferences?.preferred_year,
-          ),
-          preferred_subjects: getEnabledPreferenceItems(
-            teacher,
-            "preferred_subjects",
-            teacher.preferences?.preferred_subjects,
-          ),
-        },
-      }));
+    return teacherList.map((teacher) => ({
+      ...teacher,
+      preferences: {
+        preferred_rooms: getEnabledPreferenceItems(
+          teacher,
+          "preferred_rooms",
+          teacher.preferences?.preferred_rooms,
+        ),
+        preferred_times: getEnabledPreferenceItems(
+          teacher,
+          "preferred_times",
+          teacher.preferences?.preferred_times,
+        ),
+        preferred_year: getEnabledPreferenceItems(
+          teacher,
+          "preferred_year",
+          teacher.preferences?.preferred_year,
+        ),
+        preferred_subjects: getEnabledPreferenceItems(
+          teacher,
+          "preferred_subjects",
+          teacher.preferences?.preferred_subjects,
+        ),
+      },
+    }));
   }
 
   // Get 3-state checkbox status for a preference category: "unchecked" | "partial" | "checked"
-  function getPreferenceCategoryState(teacher: TeacherRecord, prefKey: "preferred_rooms" | "preferred_times" | "preferred_year" | "preferred_subjects"): "unchecked" | "partial" | "checked" {
+  function getPreferenceCategoryState(
+    teacher: TeacherRecord,
+    prefKey:
+      | "preferred_rooms"
+      | "preferred_times"
+      | "preferred_year"
+      | "preferred_subjects",
+  ): "unchecked" | "partial" | "checked" {
     const prefs = teacher.preferences;
     const items = prefs?.[prefKey];
     if (!items || items.length === 0) return "unchecked";
@@ -1856,7 +1947,10 @@ export default function ScheduleManagement() {
     let uncheckedCount = 0;
 
     items.forEach((item) => {
-      const itemStr = getPreferenceItemString(prefKey, item as string | TimePreference);
+      const itemStr = getPreferenceItemString(
+        prefKey,
+        item as string | TimePreference,
+      );
       const override = teacherOverrides?.get(prefKey + ":" + itemStr);
       if (override === undefined || override === true) {
         checkedCount++;
@@ -1883,10 +1977,7 @@ export default function ScheduleManagement() {
       .filter(([, items]) => items.length > 0)
       .map(([prefKey]) => getPreferenceCategoryState(teacher, prefKey));
 
-    if (
-      states.length === 0 ||
-      states.every((state) => state === "unchecked")
-    ) {
+    if (states.length === 0 || states.every((state) => state === "unchecked")) {
       return "unchecked";
     }
     if (states.every((state) => state === "checked")) return "checked";
@@ -1897,13 +1988,16 @@ export default function ScheduleManagement() {
     const preferences = teacher.preferences;
     return Boolean(
       preferences?.preferred_rooms?.length ||
-        preferences?.preferred_times?.length ||
-        preferences?.preferred_year?.length ||
-        preferences?.preferred_subjects?.length,
+      preferences?.preferred_times?.length ||
+      preferences?.preferred_year?.length ||
+      preferences?.preferred_subjects?.length,
     );
   }
 
-  function setTeacherPreferencesEnabled(teacher: TeacherRecord, enabled: boolean) {
+  function setTeacherPreferencesEnabled(
+    teacher: TeacherRecord,
+    enabled: boolean,
+  ) {
     const categories = [
       ["preferred_rooms", teacher.preferences?.preferred_rooms || []],
       ["preferred_times", teacher.preferences?.preferred_times || []],
@@ -1939,7 +2033,14 @@ export default function ScheduleManagement() {
   }
 
   // Toggle all items in a preference category
-  function togglePreferenceCategory(teacher: TeacherRecord, prefKey: "preferred_rooms" | "preferred_times" | "preferred_year" | "preferred_subjects") {
+  function togglePreferenceCategory(
+    teacher: TeacherRecord,
+    prefKey:
+      | "preferred_rooms"
+      | "preferred_times"
+      | "preferred_year"
+      | "preferred_subjects",
+  ) {
     const prefs = teacher.preferences;
     const items = prefs?.[prefKey];
     if (!items || items.length === 0) return;
@@ -1953,7 +2054,10 @@ export default function ScheduleManagement() {
       const updated = new Map(teacherOverrides);
 
       items.forEach((item) => {
-        const itemStr = getPreferenceItemString(prefKey, item as string | TimePreference);
+        const itemStr = getPreferenceItemString(
+          prefKey,
+          item as string | TimePreference,
+        );
         updated.set(prefKey + ":" + itemStr, newValue);
       });
 
@@ -1976,10 +2080,18 @@ export default function ScheduleManagement() {
         return {
           ...row,
           preferences: {
-            preferred_rooms: Array.isArray(prefs.preferred_rooms) ? prefs.preferred_rooms : [],
-            preferred_times: Array.isArray(prefs.preferred_times) ? prefs.preferred_times : [],
-            preferred_year: Array.isArray(prefs.preferred_year) ? prefs.preferred_year : [],
-            preferred_subjects: Array.isArray(prefs.preferred_subjects) ? prefs.preferred_subjects : [],
+            preferred_rooms: Array.isArray(prefs.preferred_rooms)
+              ? prefs.preferred_rooms
+              : [],
+            preferred_times: Array.isArray(prefs.preferred_times)
+              ? prefs.preferred_times
+              : [],
+            preferred_year: Array.isArray(prefs.preferred_year)
+              ? prefs.preferred_year
+              : [],
+            preferred_subjects: Array.isArray(prefs.preferred_subjects)
+              ? prefs.preferred_subjects
+              : [],
           },
         } as TeacherRecord;
       });
@@ -2122,17 +2234,16 @@ export default function ScheduleManagement() {
       ]);
 
       if (!entriesResult.success || !entriesResult.data) {
-        throw new Error(entriesResult.error || "Failed to load schedule entries.");
+        throw new Error(
+          entriesResult.error || "Failed to load schedule entries.",
+        );
       }
       if (!programsResult.success || !programsResult.data) {
         const programsError =
-          "error" in programsResult &&
-          typeof programsResult.error === "string"
+          "error" in programsResult && typeof programsResult.error === "string"
             ? programsResult.error
             : "Failed to load programs.";
-        throw new Error(
-          programsError,
-        );
+        throw new Error(programsError);
       }
 
       setPrograms(programsResult.data);
@@ -2140,7 +2251,9 @@ export default function ScheduleManagement() {
     } catch (error) {
       setOpenCopySelectionModal(false);
       setToastMessage(
-        error instanceof Error ? error.message : "Failed to load schedule entries.",
+        error instanceof Error
+          ? error.message
+          : "Failed to load schedule entries.",
       );
       setToastType("error");
       setShowToast(true);
@@ -2213,7 +2326,20 @@ export default function ScheduleManagement() {
               {toastType === "warning" && <HiExclamation className="h-5 w-5" />}
               {toastType === "error" && <HiX className="h-5 w-5" />}
             </div>
-            <div className="ml-3 text-sm font-normal">{toastMessage}</div>
+            <div className="ml-3 flex items-center gap-3 text-sm font-normal">
+              <span>{toastMessage}</span>
+              {toastType === "error" &&
+                toastMessage === "Schedule generation failed." &&
+                generationErrorDetails && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenGenerationErrorModal(true)}
+                    className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                  >
+                    View details
+                  </button>
+                )}
+            </div>
             <ToastToggle onDismiss={() => closeToast()} />
           </Toast>
           <Progress
@@ -2223,6 +2349,161 @@ export default function ScheduleManagement() {
           />
         </div>
       )}
+
+      <Modal
+        show={openGenerationErrorModal}
+        onClose={() => setOpenGenerationErrorModal(false)}
+        size="lg"
+      >
+        <ModalHeader>Schedule Generation Failed</ModalHeader>
+        <ModalBody className="max-h-[70vh] scrollbar-thumb-gray-400 scrollbar-track-transparent space-y-4 overflow-y-auto">
+          <p className="text-sm text-gray-700 dark:text-gray-300">
+            {generationErrorDetails?.explanation}
+          </p>
+          {(generationErrorDetails?.roomIssues.length ?? 0) > 0 && (
+            <section>
+              <h3 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
+                Subjects without a compatible room
+              </h3>
+              <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+                <table className="min-w-full text-left text-sm text-gray-700 dark:text-gray-300">
+                  <thead className="bg-gray-50 text-xs text-gray-700 uppercase dark:bg-gray-700 dark:text-gray-300">
+                    <tr>
+                      <th scope="col" className="px-4 py-3">
+                        Reason
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Entry
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                    {generationErrorDetails?.roomIssues.map(
+                      ({ reason, entry }) => (
+                        <tr key={`${entry}-${reason}`}>
+                          <td className="px-4 py-3 align-top">{reason}</td>
+                          <td className="px-4 py-3 align-top">{entry}</td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+          {((generationErrorDetails?.entryIssues.length ?? 0) > 0 ||
+            (generationErrorDetails?.recommendationIssues.length ?? 0) > 0) && (
+            <section>
+              <div
+                role="tablist"
+                aria-label="Schedule generation failure details"
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+                    return;
+                  }
+                  event.preventDefault();
+                  const nextTab =
+                    generationErrorTab === "entries"
+                      ? "recommendation"
+                      : "entries";
+                  setGenerationErrorTab(nextTab);
+                  document
+                    .getElementById(`schedule-generation-${nextTab}-tab`)
+                    ?.focus();
+                }}
+                className="flex border-b border-gray-200 dark:border-gray-700"
+              >
+                <button
+                  id="schedule-generation-entries-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected={generationErrorTab === "entries"}
+                  aria-controls="schedule-generation-entries-panel"
+                  tabIndex={generationErrorTab === "entries" ? 0 : -1}
+                  onClick={() => setGenerationErrorTab("entries")}
+                  className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${generationErrorTab === "entries" ? "border-blue-600 text-blue-600 dark:border-blue-500 dark:text-blue-400" : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"}`}
+                >
+                  Most constrained
+                </button>
+                <button
+                  id="schedule-generation-recommendation-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected={generationErrorTab === "recommendation"}
+                  aria-controls="schedule-generation-recommendation-panel"
+                  tabIndex={generationErrorTab === "recommendation" ? 0 : -1}
+                  onClick={() => setGenerationErrorTab("recommendation")}
+                  className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${generationErrorTab === "recommendation" ? "border-blue-600 text-blue-600 dark:border-blue-500 dark:text-blue-400" : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"}`}
+                >
+                  Recommendation
+                </button>
+              </div>
+              {generationErrorTab === "entries" ? (
+                <div
+                  id="schedule-generation-entries-panel"
+                  role="tabpanel"
+                  aria-labelledby="schedule-generation-entries-tab"
+                  tabIndex={0}
+                  className="pt-4"
+                >
+                  <h3 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
+                    Most constrained entries
+                  </h3>
+                  {generationErrorDetails?.entryIssues.length ? (
+                    <ul className="list-disc space-y-2 pl-5 text-sm text-gray-700 dark:text-gray-300">
+                      {generationErrorDetails.entryIssues.map(
+                        (issue, index) => (
+                          <li key={`${issue}-${index}`}>{issue}</li>
+                        ),
+                      )}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-gray-700 dark:text-gray-300">
+                      No entry details are available.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div
+                  id="schedule-generation-recommendation-panel"
+                  role="tabpanel"
+                  aria-labelledby="schedule-generation-recommendation-tab"
+                  tabIndex={0}
+                  className="pt-4"
+                >
+                  <h3 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
+                    Recommendation
+                  </h3>
+                  {generationErrorDetails?.recommendationIssues.length ? (
+                    <ul className="list-disc space-y-2 pl-5 text-sm text-gray-700 dark:text-gray-300">
+                      {generationErrorDetails.recommendationIssues.map(
+                        (recommendation, index) => (
+                          <li key={`${recommendation}-${index}`}>
+                            {recommendation}
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-gray-700 dark:text-gray-300">
+                      No specific recommendations are available for this
+                      scheduling conflict.
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button
+            color="alternative"
+            onClick={() => setOpenGenerationErrorModal(false)}
+          >
+            Close
+          </Button>
+        </ModalFooter>
+      </Modal>
 
       {/* Main Container */}
       <div className="m-8">
@@ -2269,6 +2550,7 @@ export default function ScheduleManagement() {
               setSelectedRoomPreferenceYear("");
               setAddStep("selection");
               setAutoStep("setup");
+              setCreationMode("template");
               setOpenAddModal(true);
             }}
           >
@@ -2422,7 +2704,7 @@ export default function ScheduleManagement() {
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 Select the schedule entries to carry into the new schedule.
               </p>
-              <Accordion alwaysOpen className="space-y-2 border-0 divide-y-0">
+              <Accordion alwaysOpen className="space-y-2 divide-y-0 border-0">
                 {(["SHS", "TERTIARY"] as const).map((category) => {
                   const programsInCategory = scheduleCopyTree[category];
                   const categoryKeys = getCopyKeysForCategory(category);
@@ -2442,10 +2724,11 @@ export default function ScheduleManagement() {
                         ) : (
                           <Accordion
                             alwaysOpen
-                            className="space-y-2 border-0 divide-y-0"
+                            className="space-y-2 divide-y-0 border-0"
                           >
                             {programsInCategory.map((program) => {
-                              const programKeys = getCopyKeysForProgram(program);
+                              const programKeys =
+                                getCopyKeysForProgram(program);
                               return (
                                 <AccordionPanel key={program.programCode}>
                                   <AccordionTitle>
@@ -2459,7 +2742,7 @@ export default function ScheduleManagement() {
                                   <AccordionContent>
                                     <Accordion
                                       alwaysOpen
-                                      className="space-y-2 border-0 divide-y-0"
+                                      className="space-y-2 divide-y-0 border-0"
                                     >
                                       {program.sections.map((section) => {
                                         const sectionKeys =
@@ -2492,8 +2775,8 @@ export default function ScheduleManagement() {
                                                       )}
                                                       <span className="shrink-0 text-xs text-gray-500">
                                                         {subject.entries.length}{" "}
-                                                        {subject.entries.length ===
-                                                        1
+                                                        {subject.entries
+                                                          .length === 1
                                                           ? "entry"
                                                           : "entries"}
                                                       </span>
@@ -2523,7 +2806,8 @@ export default function ScheduleManagement() {
         <ModalFooter>
           <div className="flex w-full items-center justify-between gap-3">
             <span className="text-sm text-gray-500">
-              {copySelection.size} subject{copySelection.size === 1 ? "" : "s"} selected
+              {copySelection.size} subject{copySelection.size === 1 ? "" : "s"}{" "}
+              selected
             </span>
             <div className="flex gap-2">
               <Button
@@ -2555,20 +2839,21 @@ export default function ScheduleManagement() {
             ? "Add New Schedule - Choose Mode"
             : addStep === "room-preferences"
               ? "Year / Room Preferences"
-            : creationMode === "auto" && autoStep === "teachers"
-              ? "Teacher Preferences"
-              : creationMode === "auto"
-                ? "Auto Assign / Generation Setup"
-                : creationMode === "semi-auto"
-                  ? "Semi-Auto Setup"
-                  : "Use Template Setup"}
+              : (creationMode === "auto" || creationMode === "template") &&
+                  autoStep === "teachers"
+                ? "Teacher Preferences"
+                : creationMode === "auto"
+                  ? "Full Auto Setup"
+                  : creationMode === "semi-auto"
+                    ? "Semi-Auto Setup"
+                    : "Generate from Teaching Template"}
         </ModalHeader>
-        <ModalBody className="min-h-0 overflow-y-auto overscroll-contain scrollbar-thumb-gray-400 scrollbar-track-transparent dark:scrollbar-thumb-gray-600">
+        <ModalBody className="min-h-0 scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto overscroll-contain dark:scrollbar-thumb-gray-600">
           {isCopyFlow && addStep === "form" && (
             <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
-              Add only the curricula that still need to be generated. The
-              copied subjects will carry over into this schedule and will not
-              be rescheduled.
+              Add only the curricula that still need to be generated. The copied
+              subjects will carry over into this schedule and will not be
+              rescheduled.
             </div>
           )}
           {addStep === "selection" ? (
@@ -2579,26 +2864,46 @@ export default function ScheduleManagement() {
                   : "Please select how you would like to generate or create this schedule:"}
               </p>
               <div className="space-y-3">
-                <div className="flex cursor-pointer items-center gap-3 rounded-lg p-3">
-                  <Radio
-                    id="mode-auto"
-                    name="creationMode"
-                    value="auto"
-                    checked={creationMode === "auto"}
-                    onChange={() => setCreationMode("auto")}
-                    className="shrink-0"
-                  />
-                  <Label htmlFor="mode-auto" className="cursor-pointer">
-                    <span className="block font-semibold">
-                      {isCopyFlow ? "Full Auto" : "Auto Assign / Generation"}
-                    </span>
-                    <span className="text-xs text-gray-500">
-                      {isCopyFlow
-                        ? "Automatically assign teachers and generate time slots for the remaining subjects."
-                        : "Automatically map teachers and generate time slots based on system rules and constraints."}
-                    </span>
-                  </Label>
-                </div>
+                {!isCopyFlow ? (
+                  <div className="flex cursor-pointer items-center gap-3 rounded-lg p-3">
+                    <Radio
+                      id="mode-template"
+                      name="creationMode"
+                      value="template"
+                      checked={creationMode === "template"}
+                      onChange={() => setCreationMode("template")}
+                      className="shrink-0"
+                    />
+                    <Label htmlFor="mode-template" className="cursor-pointer">
+                      <span className="block font-semibold">
+                        Generate from Teaching Template
+                      </span>
+                      <span className="text-xs text-gray-500">
+                        Use the template&apos;s curricula and subject
+                        assignments, then review teacher preferences before
+                        generating.
+                      </span>
+                    </Label>
+                  </div>
+                ) : (
+                  <div className="flex cursor-pointer items-center gap-3 rounded-lg p-3">
+                    <Radio
+                      id="mode-auto"
+                      name="creationMode"
+                      value="auto"
+                      checked={creationMode === "auto"}
+                      onChange={() => setCreationMode("auto")}
+                      className="shrink-0"
+                    />
+                    <Label htmlFor="mode-auto" className="cursor-pointer">
+                      <span className="block font-semibold">Full Auto</span>
+                      <span className="text-xs text-gray-500">
+                        Automatically assign teachers and generate time slots
+                        for the remaining subjects.
+                      </span>
+                    </Label>
+                  </div>
+                )}
 
                 <div className="flex cursor-pointer items-center gap-3 rounded-lg p-3">
                   <Radio
@@ -2621,41 +2926,21 @@ export default function ScheduleManagement() {
                     </span>
                   </Label>
                 </div>
-
-                {!isCopyFlow && (
-                  <div className="flex cursor-pointer items-center gap-3 rounded-lg p-3">
-                    <Radio
-                      id="mode-template"
-                      name="creationMode"
-                      value="template"
-                      checked={creationMode === "template"}
-                      onChange={() => setCreationMode("template")}
-                      className="shrink-0"
-                    />
-                    <Label htmlFor="mode-template" className="cursor-pointer">
-                      <span className="block font-semibold">Use Template</span>
-                      <span className="text-xs text-gray-500">
-                        Create a schedule by selecting and applying a pre-existing
-                        template.
-                      </span>
-                    </Label>
-                  </div>
-                )}
               </div>
             </div>
           ) : addStep === "room-preferences" ? (
             <div className="space-y-4">
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 Choose lecture rooms for each enabled grade or year. These room
-                preferences are enforced unless a teacher has preferences
-                or the selected rooms are fully occupied.
+                preferences are enforced unless a teacher has preferences or the
+                selected rooms are fully occupied.
               </p>
               <div className="grid h-[min(55vh,32rem)] min-h-0 grid-rows-2 gap-4 md:grid-cols-[minmax(210px,0.8fr)_minmax(0,1.8fr)] md:grid-rows-1">
                 <div className="flex min-h-0 flex-col gap-2">
                   <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                     Grade / Year
                   </h3>
-                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 scrollbar-track-transparent scrollbar-thumb-gray-400 dark:scrollbar-thumb-gray-600">
+                  <div className="min-h-0 flex-1 scrollbar-thumb-gray-400 scrollbar-track-transparent space-y-2 overflow-y-auto pr-1 dark:scrollbar-thumb-gray-600">
                     {yearRoomPreferenceOptions.map((option) => (
                       <button
                         type="button"
@@ -2695,12 +2980,12 @@ export default function ScheduleManagement() {
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                       {yearRoomPreferenceOptions.find(
-                        (option) =>
-                          option.value === selectedRoomPreferenceYear,
-                      )?.label || "Rooms"} lecture rooms
+                        (option) => option.value === selectedRoomPreferenceYear,
+                      )?.label || "Rooms"}{" "}
+                      lecture rooms
                     </h3>
                   </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto pr-1 scrollbar-track-transparent scrollbar-thumb-gray-400 dark:scrollbar-thumb-gray-600">
+                  <div className="min-h-0 flex-1 scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto pr-1 dark:scrollbar-thumb-gray-600">
                     {isLoadingGenerationRooms ? (
                       <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-600 dark:text-gray-300">
                         <Spinner size="sm" />
@@ -2711,7 +2996,11 @@ export default function ScheduleManagement() {
                         No lecture rooms are available.
                       </p>
                     ) : (
-                      <Accordion alwaysOpen className="border-0 divide-y-0">
+                      <Accordion
+                        alwaysOpen
+                        collapseAll
+                        className="divide-y-0 border-0"
+                      >
                         {generationRoomsByFloor.map(([floor, rooms]) => {
                           const selectedRooms = new Set(
                             yearRoomPreferences[selectedRoomPreferenceYear] ||
@@ -2721,7 +3010,8 @@ export default function ScheduleManagement() {
                             selectedRooms.has(room.room_id),
                           ).length;
                           const allRoomsSelected =
-                            rooms.length > 0 && selectedRoomCount === rooms.length;
+                            rooms.length > 0 &&
+                            selectedRoomCount === rooms.length;
                           const someRoomsSelected =
                             selectedRoomCount > 0 && !allRoomsSelected;
 
@@ -2763,7 +3053,7 @@ export default function ScheduleManagement() {
                                       };
                                     })
                                   }
-                                  className="absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 cursor-pointer rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                  className="absolute top-1/2 left-3 z-10 h-4 w-4 -translate-y-1/2 cursor-pointer rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                                   aria-label={`Select all rooms on ${floor}`}
                                 />
                                 <AccordionTitle className="pl-10">
@@ -2778,7 +3068,9 @@ export default function ScheduleManagement() {
                                       className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-800 dark:border-gray-700 dark:text-gray-200"
                                     >
                                       <Checkbox
-                                        checked={selectedRooms.has(room.room_id)}
+                                        checked={selectedRooms.has(
+                                          room.room_id,
+                                        )}
                                         onChange={(event) => {
                                           const checked = event.target.checked;
                                           setYearRoomPreferences((current) => {
@@ -2790,7 +3082,9 @@ export default function ScheduleManagement() {
                                             if (checked) {
                                               selectedRooms.add(room.room_id);
                                             } else {
-                                              selectedRooms.delete(room.room_id);
+                                              selectedRooms.delete(
+                                                room.room_id,
+                                              );
                                             }
                                             return {
                                               ...current,
@@ -2801,7 +3095,9 @@ export default function ScheduleManagement() {
                                           });
                                         }}
                                       />
-                                      <span>{room.room_name || "Unnamed room"}</span>
+                                      <span>
+                                        {room.room_name || "Unnamed room"}
+                                      </span>
                                     </label>
                                   ))}
                                 </div>
@@ -2815,22 +3111,32 @@ export default function ScheduleManagement() {
                 </div>
               </div>
             </div>
-          ) : creationMode === "auto" && autoStep === "teachers" ? (
+          ) : (creationMode === "auto" || creationMode === "template") &&
+            autoStep === "teachers" ? (
             <div className="space-y-4">
               <p className="text-sm text-gray-600 dark:text-gray-300">
-                Review teacher preferences for schedule generation. Click a teacher to manage individual preferences, or use the checkbox to toggle all preferences.
+                Review teacher preferences for schedule generation. Click a
+                teacher to manage individual preferences, or use the checkbox to
+                toggle all preferences.
               </p>
 
               {/* Tabs for filtering teachers */}
               <div className="flex gap-2 border-b border-gray-200 dark:border-gray-700">
-                {(["All", "Full-Time", "Part-Time Full Load", "Part-Time"] as const).map((tab) => (
+                {(
+                  [
+                    "All",
+                    "Full-Time",
+                    "Part-Time Full Load",
+                    "Part-Time",
+                  ] as const
+                ).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setTeacherTab(tab)}
-                    className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                    className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
                       teacherTab === tab
                         ? "border-blue-500 text-blue-600 dark:text-blue-400"
-                        : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
+                        : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
                     }`}
                   >
                     {tab}
@@ -2840,20 +3146,20 @@ export default function ScheduleManagement() {
 
               {/* Search input */}
               <div className="relative">
-                <HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500" />
+                <HiSearch className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400 dark:text-gray-500" />
                 <input
                   type="text"
                   placeholder="Search by name or code..."
                   value={teacherSearchQuery}
                   onChange={(e) => setTeacherSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 text-sm rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full rounded-lg border border-gray-200 bg-white py-2 pr-4 pl-9 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 focus:outline-none dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
                 {teacherSearchQuery && (
                   <button
                     onClick={() => setTeacherSearchQuery("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                    className="absolute top-1/2 right-3 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
                   >
-                    <HiX className="w-4 h-4" />
+                    <HiX className="h-4 w-4" />
                   </button>
                 )}
               </div>
@@ -2862,7 +3168,9 @@ export default function ScheduleManagement() {
               {isTeacherListLoading ? (
                 <div className="flex items-center justify-center gap-2 py-8 text-sm">
                   <Spinner size="sm" />
-                  <span className="text-gray-600 dark:text-gray-300">Loading teachers...</span>
+                  <span className="text-gray-600 dark:text-gray-300">
+                    Loading teachers...
+                  </span>
                 </div>
               ) : (
                 <div className="max-h-96 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700">
@@ -2872,14 +3180,17 @@ export default function ScheduleManagement() {
                     </div>
                   ) : (
                     filteredTeachers.map((teacher) => {
-                      const preferenceState = getTeacherPreferenceState(teacher);
+                      const preferenceState =
+                        getTeacherPreferenceState(teacher);
                       const hasPreferences = hasTeacherPreferences(teacher);
-                      const category = getEmploymentCategory(teacher.employment_type);
+                      const category = getEmploymentCategory(
+                        teacher.employment_type,
+                      );
                       return (
                         <button
                           key={teacher.teacher_id}
                           onClick={() => openTeacherDetail(teacher)}
-                          className={`w-full flex items-center gap-3 p-3 text-left border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${
+                          className={`flex w-full items-center gap-3 border-b border-gray-100 p-3 text-left transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-700/50 ${
                             preferenceState === "checked"
                               ? "bg-emerald-50/50 dark:bg-emerald-900/10"
                               : preferenceState === "partial"
@@ -2902,8 +3213,10 @@ export default function ScheduleManagement() {
                                 ? "Toggle all preferences for this teacher"
                                 : "This teacher has no preferences"
                             }
-                            className={`flex-shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center ${
-                              hasPreferences ? "cursor-pointer" : "cursor-not-allowed opacity-50"
+                            className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border-2 ${
+                              hasPreferences
+                                ? "cursor-pointer"
+                                : "cursor-not-allowed opacity-50"
                             } ${
                               preferenceState === "checked"
                                 ? "border-emerald-500"
@@ -2917,37 +3230,38 @@ export default function ScheduleManagement() {
                             }}
                           >
                             {preferenceState === "checked" && (
-                              <HiCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                              <HiCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                             )}
                             {preferenceState === "partial" && (
-                              <div className="w-3 h-0.5 bg-amber-500 rounded" />
+                              <div className="h-0.5 w-3 rounded bg-amber-500" />
                             )}
                           </div>
 
                           {/* Teacher info */}
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm font-semibold truncate text-gray-900 dark:text-white">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold text-gray-900 dark:text-white">
                               {teacher.full_name}
                             </div>
                             <div className="text-xs text-gray-500 dark:text-gray-400">
-                              {teacher.teacher_code} • {teacher.department || "General"}
+                              {teacher.teacher_code} •{" "}
+                              {teacher.department || "General"}
                             </div>
                           </div>
 
                           {/* Employment type badge */}
                           <span
-                            className={`flex-shrink-0 px-2 py-0.5 rounded-full text-xs font-medium ${
+                            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                               category === "Full-Time"
                                 ? "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300"
                                 : category === "Part-Time Full Load"
-                                ? "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300"
-                                : "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300"
+                                  ? "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300"
+                                  : "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300"
                             }`}
                           >
                             {category}
                           </span>
 
-                          <HiChevronRight className="w-4 h-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+                          <HiChevronRight className="h-4 w-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
                         </button>
                       );
                     })
@@ -2960,9 +3274,11 @@ export default function ScheduleManagement() {
                 <span>
                   {
                     teacherList.filter(
-                      (teacher) => getTeacherPreferenceState(teacher) === "checked",
+                      (teacher) =>
+                        getTeacherPreferenceState(teacher) === "checked",
                     ).length
-                  } of {teacherList.length} teachers have all preferences enabled
+                  }{" "}
+                  of {teacherList.length} teachers have all preferences enabled
                 </span>
                 <span className="text-xs text-gray-500 dark:text-gray-400">
                   Click a teacher to manage preferences
@@ -2992,7 +3308,7 @@ export default function ScheduleManagement() {
                 <Label htmlFor="schedule-description">Description</Label>
                 <textarea
                   id="schedule-description"
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
+                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
                   rows={3}
                   placeholder="Enter a brief description for this schedule..."
                   value={addScheduleDescription}
@@ -3002,8 +3318,13 @@ export default function ScheduleManagement() {
 
               <div className="space-y-4">
                 <div>
-                  <Label htmlFor="tertiary-term-select">Tertiary Term / Semester *</Label>
-                  <HelperText>Used to filter tertiary subjects from the selected curricula and generate section codes (111, 211, etc.)</HelperText>
+                  <Label htmlFor="tertiary-term-select">
+                    Tertiary Term / Semester *
+                  </Label>
+                  <HelperText>
+                    Used to filter tertiary subjects from the selected curricula
+                    and generate section codes (111, 211, etc.)
+                  </HelperText>
                   <Select
                     id="tertiary-term-select"
                     value={selectedTertiaryTerm}
@@ -3015,7 +3336,9 @@ export default function ScheduleManagement() {
                 </div>
                 <div>
                   <Label htmlFor="shs-term-select">SHS Term *</Label>
-                  <HelperText>Used to filter SHS subjects from the selected curricula</HelperText>
+                  <HelperText>
+                    Used to filter SHS subjects from the selected curricula
+                  </HelperText>
                   <Select
                     id="shs-term-select"
                     value={selectedShsTerm}
@@ -3080,8 +3403,9 @@ export default function ScheduleManagement() {
                         placeholder={"e.g. BSIT-22-01"}
                         onChange={(e) => setCurriculaSearch(e.target.value)}
                       />
-                      {(curriculaSearch.length >= 2 || isCurriculaSearching) && (
-                        <div className="absolute z-10 mt-1 w-full max-h-24 overflow-y-auto rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                      {(curriculaSearch.length >= 2 ||
+                        isCurriculaSearching) && (
+                        <div className="absolute z-10 mt-1 max-h-24 w-full scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto rounded border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
                           {isCurriculaSearching ? (
                             <div className="flex items-center justify-center gap-2 p-3 text-xs text-gray-500">
                               <Spinner size="sm" />
@@ -3092,7 +3416,7 @@ export default function ScheduleManagement() {
                               <div
                                 key={item.curriculum_id}
                                 onClick={() => handleAddCurriculum(item)}
-                                className="py-1 cursor-pointer bg-black/5 p-2 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
+                                className="cursor-pointer bg-black/5 p-2 py-1 text-xs hover:bg-black/10 dark:bg-white/10 dark:text-white"
                               >
                                 {item.curriculum_version}
                               </div>
@@ -3125,112 +3449,115 @@ export default function ScheduleManagement() {
                             return filteredCurricula.length > 0 ? (
                               <Accordion
                                 alwaysOpen
-                                className="flex flex-col gap-3 border-0 divide-y-0"
+                                className="flex flex-col gap-3 divide-y-0 border-0"
                               >
-                                {filteredCurricula.map((item: CurriculumRecord) => {
-                                  const yearOptions =
-                                    getCurriculumYearOptions(item);
-                                  const selectedYears =
-                                    getSelectedCurriculumYears(item);
+                                {filteredCurricula.map(
+                                  (item: CurriculumRecord) => {
+                                    const yearOptions =
+                                      getCurriculumYearOptions(item);
+                                    const selectedYears =
+                                      getSelectedCurriculumYears(item);
 
-                                  return (
-                                    <AccordionPanel key={item.curriculum_id}>
-                                      <AccordionTitle
-                                        className={`h-10 rounded-lg px-3 text-sm font-semibold ${
-                                          isShsCurriculum(item)
-                                            ? "!bg-yellow-500 !text-gray-950 hover:!bg-yellow-400 dark:!bg-yellow-500 dark:!text-gray-950 dark:hover:!bg-yellow-400"
-                                            : "!bg-blue-600 !text-white dark:!bg-blue-600 dark:!text-white"
-                                        }`}
-                                      >
-                                        {item.curriculum_version}
-                                      </AccordionTitle>
-                                      <AccordionContent>
-                                        <div className="space-y-3">
-                                          <div className="flex items-center justify-between">
-                                            <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
-                                              {isShsCurriculum(item)
-                                                ? "Select grade levels"
-                                                : "Select year levels"}
-                                            </span>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handleRemoveCurriculum(item)
-                                              }
-                                              className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-500 dark:text-gray-300 dark:hover:text-red-400"
-                                              aria-label={`Remove ${item.curriculum_version}`}
-                                            >
-                                              <HiX className="h-4 w-4" />
-                                              Remove
-                                            </button>
-                                          </div>
-                                          <div className="flex flex-col gap-2">
-                                            {yearOptions.map((option) => (
-                                              <label
-                                                key={option.value}
-                                                htmlFor={`curriculum-${item.curriculum_id}-${option.value}`}
-                                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-200"
+                                    return (
+                                      <AccordionPanel key={item.curriculum_id}>
+                                        <AccordionTitle
+                                          className={`h-10 rounded-lg px-3 text-sm font-semibold ${
+                                            isShsCurriculum(item)
+                                              ? "!bg-yellow-500 !text-gray-950 hover:!bg-yellow-400 dark:!bg-yellow-500 dark:!text-gray-950 dark:hover:!bg-yellow-400"
+                                              : "!bg-blue-600 !text-white dark:!bg-blue-600 dark:!text-white"
+                                          }`}
+                                        >
+                                          {item.curriculum_version}
+                                        </AccordionTitle>
+                                        <AccordionContent>
+                                          <div className="space-y-3">
+                                            <div className="flex items-center justify-between">
+                                              <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                                                {isShsCurriculum(item)
+                                                  ? "Select grade levels"
+                                                  : "Select year levels"}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleRemoveCurriculum(item)
+                                                }
+                                                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-500 dark:text-gray-300 dark:hover:text-red-400"
+                                                aria-label={`Remove ${item.curriculum_version}`}
                                               >
-                                                <Checkbox
-                                                  id={`curriculum-${item.curriculum_id}-${option.value}`}
-                                                  checked={selectedYears.includes(
-                                                    option.value,
-                                                  )}
-                                                  onChange={(event) => {
-                                                    const checked =
-                                                      event.target.checked;
-                                                    setCurriculumYearSelections(
-                                                      (previous) => {
-                                                        const availableYears =
-                                                          yearOptions.map(
-                                                            (year) =>
-                                                              year.value,
-                                                          );
-                                                        const storedYears =
-                                                          previous[
-                                                            item.curriculum_id
-                                                          ];
-                                                        const validStoredYears =
-                                                          storedYears?.filter(
-                                                            (year) =>
-                                                              availableYears.includes(
-                                                                year,
-                                                              ),
-                                                          ) ?? availableYears;
-                                                        const current =
-                                                          storedYears?.length &&
-                                                          validStoredYears.length ===
-                                                            0
-                                                            ? availableYears
-                                                            : validStoredYears;
-                                                        return {
-                                                          ...previous,
-                                                          [item.curriculum_id]: checked
-                                                            ? [
-                                                                ...new Set([
-                                                                  ...current,
-                                                                  option.value,
-                                                                ]),
-                                                              ]
-                                                            : current.filter(
-                                                                (year) =>
-                                                                  year !==
-                                                                  option.value,
-                                                              ),
-                                                        };
-                                                      },
-                                                    );
-                                                  }}
-                                                />
-                                                <span>{option.label}</span>
-                                              </label>
-                                            ))}
+                                                <HiX className="h-4 w-4" />
+                                                Remove
+                                              </button>
+                                            </div>
+                                            <div className="flex flex-col gap-2">
+                                              {yearOptions.map((option) => (
+                                                <label
+                                                  key={option.value}
+                                                  htmlFor={`curriculum-${item.curriculum_id}-${option.value}`}
+                                                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-200"
+                                                >
+                                                  <Checkbox
+                                                    id={`curriculum-${item.curriculum_id}-${option.value}`}
+                                                    checked={selectedYears.includes(
+                                                      option.value,
+                                                    )}
+                                                    onChange={(event) => {
+                                                      const checked =
+                                                        event.target.checked;
+                                                      setCurriculumYearSelections(
+                                                        (previous) => {
+                                                          const availableYears =
+                                                            yearOptions.map(
+                                                              (year) =>
+                                                                year.value,
+                                                            );
+                                                          const storedYears =
+                                                            previous[
+                                                              item.curriculum_id
+                                                            ];
+                                                          const validStoredYears =
+                                                            storedYears?.filter(
+                                                              (year) =>
+                                                                availableYears.includes(
+                                                                  year,
+                                                                ),
+                                                            ) ?? availableYears;
+                                                          const current =
+                                                            storedYears?.length &&
+                                                            validStoredYears.length ===
+                                                              0
+                                                              ? availableYears
+                                                              : validStoredYears;
+                                                          return {
+                                                            ...previous,
+                                                            [item.curriculum_id]:
+                                                              checked
+                                                                ? [
+                                                                    ...new Set([
+                                                                      ...current,
+                                                                      option.value,
+                                                                    ]),
+                                                                  ]
+                                                                : current.filter(
+                                                                    (year) =>
+                                                                      year !==
+                                                                      option.value,
+                                                                  ),
+                                                          };
+                                                        },
+                                                      );
+                                                    }}
+                                                  />
+                                                  <span>{option.label}</span>
+                                                </label>
+                                              ))}
+                                            </div>
                                           </div>
-                                        </div>
-                                      </AccordionContent>
-                                    </AccordionPanel>
-                                  );
-                                })}
+                                        </AccordionContent>
+                                      </AccordionPanel>
+                                    );
+                                  },
+                                )}
                               </Accordion>
                             ) : (
                               <div className="flex h-[80px] items-center justify-center text-xs text-gray-500 italic">
@@ -3241,54 +3568,61 @@ export default function ScheduleManagement() {
                             );
                           })()}
                         </div>
-                        {curriculumAdd.length > 0 && !hasSelectedCurriculumYear && (
-                          <p className="px-2 text-xs text-red-500">
-                            Select at least one grade or year level to continue.
-                          </p>
-                        )}
+                        {curriculumAdd.length > 0 &&
+                          !hasSelectedCurriculumYear && (
+                            <p className="px-2 text-xs text-red-500">
+                              Select at least one grade or year level to
+                              continue.
+                            </p>
+                          )}
                       </div>
                     </div>
                   </div>
 
                   {/* Right side - Program/Strand filter tabs */}
                   <div className="flex w-[15%] min-w-[120px] shrink-0 flex-col gap-1.5">
-                    <div className="flex-1 max-h-96 overflow-y-auto scrollbar-thumb-gray-400 scrollbar-track-transparent">
+                    <div className="max-h-96 flex-1 scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto">
                       {/* ALL tab */}
                       <button
                         onClick={() => setSelectedCurriculumFilter("ALL")}
                         className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
                           selectedCurriculumFilter === "ALL"
                             ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
-                            : "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+                            : "rounded-r-lg border-l border-gray-500 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <span>ALL</span>
                           {(() => {
-                            const allStatuses = programsForCurriculumSelection.map(
-                              getProgramCurriculumStatus,
-                            );
+                            const allStatuses =
+                              programsForCurriculumSelection.map(
+                                getProgramCurriculumStatus,
+                              );
                             const allComplete =
                               allStatuses.length > 0 &&
-                              allStatuses.every((status) => status === "complete");
+                              allStatuses.every(
+                                (status) => status === "complete",
+                              );
                             const allHaveNone =
                               allStatuses.length > 0 &&
-                              allStatuses.every((status) => status === "missing");
+                              allStatuses.every(
+                                (status) => status === "missing",
+                              );
                             if (allComplete)
                               return (
                                 <Tooltip content="All courses have complete curricula and selected levels">
-                                  <HiCheck className="h-4 w-4 text-green-400 shrink-0 cursor-help" />
+                                  <HiCheck className="h-4 w-4 shrink-0 cursor-help text-green-400" />
                                 </Tooltip>
                               );
                             if (allHaveNone)
                               return (
                                 <Tooltip content="No courses have their curriculum">
-                                  <HiX className="h-4 w-4 text-red-400 shrink-0 cursor-help" />
+                                  <HiX className="h-4 w-4 shrink-0 cursor-help text-red-400" />
                                 </Tooltip>
                               );
                             return (
                               <Tooltip content="Some courses are missing curricula or need each year level selected exactly once">
-                                <HiExclamation className="h-4 w-4 text-yellow-400 shrink-0 cursor-help" />
+                                <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
                               </Tooltip>
                             );
                           })()}
@@ -3296,55 +3630,60 @@ export default function ScheduleManagement() {
                       </button>
 
                       {/* Program/Strand tabs */}
-                      {programsForCurriculumSelection.map((item: ProgramRecord) => {
-                        const curriculumCount = programCurriculumCount(
-                          item.program_code,
-                        );
-                        const curriculumStatus =
-                          getProgramCurriculumStatus(item);
-                        const isSelected =
-                          selectedCurriculumFilter === item.program_code;
-                        const isTertiary = item.year_level?.toLowerCase() === "tertiary";
+                      {programsForCurriculumSelection.map(
+                        (item: ProgramRecord) => {
+                          const curriculumCount = programCurriculumCount(
+                            item.program_code,
+                          );
+                          const curriculumStatus =
+                            getProgramCurriculumStatus(item);
+                          const isSelected =
+                            selectedCurriculumFilter === item.program_code;
+                          const isTertiary =
+                            item.year_level?.toLowerCase() === "tertiary";
 
-                        return (
-                          <button
-                            key={item.program_code}
-                            onClick={() => {
-                              setSelectedCurriculumFilter(item.program_code);
-                              // Auto-search if no curriculum exists for this program
-                              if (curriculumCount === 0) {
-                                setCurriculaSearch(item.program_code);
-                              }
-                            }}
-                            className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                              isSelected
-                                ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
-                                : isTertiary
-                                  ? "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-cyan-900 text-cyan-300 hover:bg-cyan-800 dark:bg-cyan-950 dark:text-cyan-400 dark:hover:bg-cyan-900"
-                                  : "rounded-r-lg border-l border-gray-500 dark:border-gray-300 bg-yellow-900 text-yellow-300 hover:bg-yellow-800 dark:bg-yellow-950 dark:text-yellow-400 dark:hover:bg-yellow-900"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="truncate">{item.program_code}</span>
-                              {curriculumStatus === "missing" ? (
-                                <HiX className="h-4 w-4 text-red-400 shrink-0" />
-                              ) : curriculumStatus === "duplicate" ? (
-                                <Tooltip content="Each year level should be selected only once">
-                                  <HiExclamation className="h-4 w-4 text-yellow-400 shrink-0 cursor-help" />
-                                </Tooltip>
-                              ) : curriculumStatus === "incomplete" ? (
-                                <Tooltip
-                                  content={`Select all ${isTertiary ? 4 : 2} ${isTertiary ? "year levels" : "grade levels"}`}
-                                >
-                                  <HiExclamation className="h-4 w-4 text-yellow-400 shrink-0 cursor-help" />
-                                </Tooltip>
-                              ) : (
-                                <HiCheck className="h-4 w-4 text-green-400 shrink-0" />
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
+                          return (
+                            <button
+                              key={item.program_code}
+                              onClick={() => {
+                                setSelectedCurriculumFilter(item.program_code);
+                                // Auto-search if no curriculum exists for this program
+                                if (curriculumCount === 0) {
+                                  setCurriculaSearch(item.program_code);
+                                }
+                              }}
+                              className={`w-full px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                                isSelected
+                                  ? "rounded-r-lg border-t border-r border-b border-gray-500 dark:border-gray-300 dark:text-white"
+                                  : isTertiary
+                                    ? "rounded-r-lg border-l border-gray-500 bg-cyan-900 text-cyan-300 hover:bg-cyan-800 dark:border-gray-300 dark:bg-cyan-950 dark:text-cyan-400 dark:hover:bg-cyan-900"
+                                    : "rounded-r-lg border-l border-gray-500 bg-yellow-900 text-yellow-300 hover:bg-yellow-800 dark:border-gray-300 dark:bg-yellow-950 dark:text-yellow-400 dark:hover:bg-yellow-900"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="truncate">
+                                  {item.program_code}
+                                </span>
+                                {curriculumStatus === "missing" ? (
+                                  <HiX className="h-4 w-4 shrink-0 text-red-400" />
+                                ) : curriculumStatus === "duplicate" ? (
+                                  <Tooltip content="Each year level should be selected only once">
+                                    <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
+                                  </Tooltip>
+                                ) : curriculumStatus === "incomplete" ? (
+                                  <Tooltip
+                                    content={`Select all ${isTertiary ? 4 : 2} ${isTertiary ? "year levels" : "grade levels"}`}
+                                  >
+                                    <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
+                                  </Tooltip>
+                                ) : (
+                                  <HiCheck className="h-4 w-4 shrink-0 text-green-400" />
+                                )}
+                              </div>
+                            </button>
+                          );
+                        },
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3375,7 +3714,7 @@ export default function ScheduleManagement() {
                 </Label>
                 <textarea
                   id="template-schedule-description"
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
+                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400"
                   rows={3}
                   placeholder="Enter a brief description for this schedule..."
                   value={addScheduleDescription}
@@ -3502,12 +3841,10 @@ export default function ScheduleManagement() {
                 Cancel
               </Button>
             </>
-          ) : creationMode === "auto" && autoStep === "teachers" ? (
+          ) : (creationMode === "auto" || creationMode === "template") &&
+            autoStep === "teachers" ? (
             <>
-              <Button
-                color="alternative"
-                onClick={() => setAutoStep("setup")}
-              >
+              <Button color="alternative" onClick={() => setAutoStep("setup")}>
                 Back
               </Button>
               <Button
@@ -3516,10 +3853,7 @@ export default function ScheduleManagement() {
               >
                 Next: Room Preferences
               </Button>
-              <Button
-                color="alternative"
-                onClick={handleCloseModals}
-              >
+              <Button color="alternative" onClick={handleCloseModals}>
                 Cancel
               </Button>
             </>
@@ -3613,9 +3947,11 @@ export default function ScheduleManagement() {
               setOpenAqWarningModal(false);
               if (pendingAutoPayload) {
                 setOpenAddModal(true);
-                if (creationMode === "auto") {
-                  // Auto mode: proceed to teacher selection
+                if (creationMode === "auto" || creationMode === "template") {
                   setAutoStep("teachers");
+                  setTeacherTab("All");
+                  setTeacherSearchQuery("");
+                  setTeacherSearchDebounced("");
                   loadTeachers();
                 } else {
                   openYearRoomPreferenceStep(
@@ -3630,18 +3966,26 @@ export default function ScheduleManagement() {
         </ModalFooter>
       </Modal>
 
-
       {/* --- TEACHER DETAIL MODAL --- */}
-      <Modal show={openTeacherDetailModal} onClose={() => setOpenTeacherDetailModal(false)} size="xl">
+      <Modal
+        show={openTeacherDetailModal}
+        onClose={() => setOpenTeacherDetailModal(false)}
+        size="xl"
+      >
         {selectedTeacherForDetail && (
           <>
             <ModalHeader className="border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-3">
                 <div className="flex-1">
-                  <div className="text-lg font-bold">{selectedTeacherForDetail.full_name}</div>
+                  <div className="text-lg font-bold">
+                    {selectedTeacherForDetail.full_name}
+                  </div>
                   <div className="text-xs">
-                    {selectedTeacherForDetail.teacher_code} • {selectedTeacherForDetail.department || "General"} •{" "}
-                    {getEmploymentCategory(selectedTeacherForDetail.employment_type)}
+                    {selectedTeacherForDetail.teacher_code} •{" "}
+                    {selectedTeacherForDetail.department || "General"} •{" "}
+                    {getEmploymentCategory(
+                      selectedTeacherForDetail.employment_type,
+                    )}
                   </div>
                 </div>
               </div>
@@ -3649,18 +3993,16 @@ export default function ScheduleManagement() {
             <ModalBody>
               <div className="space-y-4">
                 {/* Preference tabs */}
-                <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700 overflow-x-auto">
+                <div className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-gray-700">
                   {[
                     { key: "overview" as const, label: "Overview" },
                     { key: "preferred_rooms" as const, label: "Rooms" },
                     { key: "preferred_times" as const, label: "Times" },
-                    { key: "preferred_year" as const, label: "Years" },
-                    { key: "preferred_subjects" as const, label: "Subjects" },
                   ].map((tab) => (
                     <button
                       key={tab.key}
                       onClick={() => setTeacherPreferenceTab(tab.key)}
-                      className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                      className={`border-b-2 px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
                         teacherPreferenceTab === tab.key
                           ? "border-blue-500 text-blue-600 dark:text-blue-400"
                           : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
@@ -3676,54 +4018,76 @@ export default function ScheduleManagement() {
                   <div className="space-y-4">
                     {/* Summary of preferences with category-level checkboxes */}
                     {[
-                      { key: "preferred_rooms" as const, label: "Preferred Rooms", color: "blue" },
-                      { key: "preferred_times" as const, label: "Preferred Times", color: "green" },
-                      { key: "preferred_year" as const, label: "Preferred Years", color: "purple" },
-                      { key: "preferred_subjects" as const, label: "Preferred Subjects", color: "amber" },
+                      {
+                        key: "preferred_rooms" as const,
+                        label: "Preferred Rooms",
+                        color: "blue",
+                      },
+                      {
+                        key: "preferred_times" as const,
+                        label: "Preferred Times",
+                        color: "green",
+                      },
                     ].map((pref) => {
-                      const state = getPreferenceCategoryState(selectedTeacherForDetail, pref.key);
-                      const items = selectedTeacherForDetail.preferences?.[pref.key] || [];
+                      const state = getPreferenceCategoryState(
+                        selectedTeacherForDetail,
+                        pref.key,
+                      );
+                      const items =
+                        selectedTeacherForDetail.preferences?.[pref.key] || [];
                       return (
                         <div
                           key={pref.key}
-                          className="rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+                          className="rounded-lg border border-gray-200 p-4 dark:border-gray-700"
                         >
-                          <div className="flex items-center justify-between mb-2">
+                          <div className="mb-2 flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               {/* 3-state category checkbox */}
                               <div
-                                className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
-                                onClick={() => togglePreferenceCategory(selectedTeacherForDetail, pref.key)}
+                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded border-2 border-gray-400 bg-white dark:border-gray-500 dark:bg-gray-800"
+                                onClick={() =>
+                                  togglePreferenceCategory(
+                                    selectedTeacherForDetail,
+                                    pref.key,
+                                  )
+                                }
                               >
                                 {state === "checked" && (
-                                  <HiCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                  <HiCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                                 )}
                                 {state === "partial" && (
-                                  <div className="w-3 h-0.5 bg-amber-500 rounded" />
+                                  <div className="h-0.5 w-3 rounded bg-amber-500" />
                                 )}
                               </div>
-                              <span className="text-sm font-semibold text-gray-900 dark:text-white">{pref.label}</span>
-                              <span className="text-xs text-gray-500 dark:text-gray-400">({items.length})</span>
+                              <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                                {pref.label}
+                              </span>
+                              <span className="text-xs text-gray-500 dark:text-gray-400">
+                                ({items.length})
+                              </span>
                             </div>
                             <span className="text-xs text-gray-500 dark:text-gray-400">
-                              {state === "checked" ? "All enabled" : state === "partial" ? "Partial" : "None enabled"}
+                              {state === "checked"
+                                ? "All enabled"
+                                : state === "partial"
+                                  ? "Partial"
+                                  : "None enabled"}
                             </span>
                           </div>
                           {items.length > 0 ? (
-                            <div className="flex flex-wrap gap-2 ml-7">
+                            <div className="ml-7 flex flex-wrap gap-2">
                               {items.map((item, idx) => {
-                                const itemStr = getPreferenceItemString(pref.key, item as string | TimePreference);
+                                const itemStr = getPreferenceItemString(
+                                  pref.key,
+                                  item as string | TimePreference,
+                                );
                                 return (
                                   <span
                                     key={idx}
                                     className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
                                       pref.color === "blue"
                                         ? "bg-blue-100 dark:bg-blue-900/50 dark:text-white"
-                                        : pref.color === "green"
-                                        ? "bg-green-100 dark:bg-green-900/50 dark:text-white"
-                                        : pref.color === "purple"
-                                        ? "bg-purple-100 dark:bg-purple-900/50 dark:text-white"
-                                        : "bg-amber-100 dark:bg-amber-900/50 dark:text-white"
+                                        : "bg-green-100 dark:bg-green-900/50 dark:text-white"
                                     }`}
                                   >
                                     {itemStr}
@@ -3732,7 +4096,9 @@ export default function ScheduleManagement() {
                               })}
                             </div>
                           ) : (
-                            <div className="text-xs ml-7 italic text-gray-500 dark:text-gray-400">No {pref.label.toLowerCase()} set</div>
+                            <div className="ml-7 text-xs text-gray-500 italic dark:text-gray-400">
+                              No {pref.label.toLowerCase()} set
+                            </div>
                           )}
                         </div>
                       );
@@ -3744,68 +4110,95 @@ export default function ScheduleManagement() {
                 {teacherPreferenceTab !== "overview" && (
                   <div className="space-y-3">
                     {(() => {
-                      const prefKey = teacherPreferenceTab as "preferred_rooms" | "preferred_times" | "preferred_year" | "preferred_subjects";
-                      const items = selectedTeacherForDetail.preferences?.[prefKey] || [];
-                      const state = getPreferenceCategoryState(selectedTeacherForDetail, prefKey);
+                      const prefKey = teacherPreferenceTab as
+                        "preferred_rooms" | "preferred_times";
+                      const items =
+                        selectedTeacherForDetail.preferences?.[prefKey] || [];
+                      const state = getPreferenceCategoryState(
+                        selectedTeacherForDetail,
+                        prefKey,
+                      );
 
                       return (
                         <>
                           {/* Category-level checkbox */}
-                          <div className="flex items-center gap-2 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
+                          <div className="flex items-center gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
                             <div
-                              className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
-                              onClick={() => togglePreferenceCategory(selectedTeacherForDetail, prefKey)}
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded border-2 border-gray-400 bg-white dark:border-gray-500 dark:bg-gray-800"
+                              onClick={() =>
+                                togglePreferenceCategory(
+                                  selectedTeacherForDetail,
+                                  prefKey,
+                                )
+                              }
                             >
                               {state === "checked" && (
-                                <HiCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                <HiCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                               )}
                               {state === "partial" && (
-                                <div className="w-3 h-0.5 bg-amber-500 rounded" />
+                                <div className="h-0.5 w-3 rounded bg-amber-500" />
                               )}
                             </div>
                             <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                              All {prefKey.replace("preferred_", "").replace("_s", "").replace("_", " ")}
+                              All{" "}
+                              {prefKey
+                                .replace("preferred_", "")
+                                .replace("_s", "")
+                                .replace("_", " ")}
                             </span>
-                            <span className="text-xs ml-auto text-gray-500 dark:text-gray-400">
-                              {state === "checked" ? "All enabled" : state === "partial" ? "Partially enabled" : "None enabled"}
+                            <span className="ml-auto text-xs text-gray-500 dark:text-gray-400">
+                              {state === "checked"
+                                ? "All enabled"
+                                : state === "partial"
+                                  ? "Partially enabled"
+                                  : "None enabled"}
                             </span>
                           </div>
 
                           {/* Individual items */}
                           {items.length > 0 ? (
                             items.map((item, idx) => {
-                              const itemStr = getPreferenceItemString(prefKey, item as string | TimePreference);
+                              const itemStr = getPreferenceItemString(
+                                prefKey,
+                                item as string | TimePreference,
+                              );
                               return (
                                 <div
                                   key={idx}
-                                  className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-700"
+                                  className="flex items-center gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
                                 >
                                   <div
-                                    className="w-5 h-5 rounded border-2 border-gray-400 bg-white flex items-center justify-center cursor-pointer dark:border-gray-500 dark:bg-gray-800"
+                                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded border-2 border-gray-400 bg-white dark:border-gray-500 dark:bg-gray-800"
                                     onClick={() =>
                                       togglePreferenceOverride(
                                         selectedTeacherForDetail.teacher_id,
-                                        prefKey + ":" + itemStr
+                                        prefKey + ":" + itemStr,
                                       )
                                     }
                                   >
                                     {(() => {
                                       const override = getPreferenceOverride(
                                         selectedTeacherForDetail.teacher_id,
-                                        prefKey + ":" + itemStr
+                                        prefKey + ":" + itemStr,
                                       );
-                                      const isChecked = override === undefined || override === true;
-                                      return isChecked && (
-                                        <HiCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                      const isChecked =
+                                        override === undefined ||
+                                        override === true;
+                                      return (
+                                        isChecked && (
+                                          <HiCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                                        )
                                       );
                                     })()}
                                   </div>
-                                  <span className="text-sm text-gray-900 dark:text-gray-100">{itemStr}</span>
+                                  <span className="text-sm text-gray-900 dark:text-gray-100">
+                                    {itemStr}
+                                  </span>
                                 </div>
                               );
                             })
                           ) : (
-                            <div className="text-center py-8 text-sm italic text-gray-500 dark:text-gray-400">
+                            <div className="py-8 text-center text-sm text-gray-500 italic dark:text-gray-400">
                               No preferences set for this category.
                             </div>
                           )}
@@ -3817,7 +4210,9 @@ export default function ScheduleManagement() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <Button onClick={() => setOpenTeacherDetailModal(false)}>Close</Button>
+              <Button onClick={() => setOpenTeacherDetailModal(false)}>
+                Close
+              </Button>
             </ModalFooter>
           </>
         )}
@@ -4073,127 +4468,126 @@ export default function ScheduleManagement() {
                 <div className="max-h-[600px] overflow-x-auto overflow-y-auto rounded-xl border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
-                    <tr className="bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                      <th className="sticky left-0 z-10 w-24 border-r border-b bg-gray-100 p-3 text-center font-bold dark:bg-gray-800">
-                        Time
-                      </th>
-                      {daysOfWeek.map((day) => (
-                        <th
-                          key={day}
-                          className="border-r border-b p-3 text-center font-bold"
-                        >
-                          {day.toUpperCase()}
+                      <tr className="bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                        <th className="sticky left-0 z-10 w-24 border-r border-b bg-gray-100 p-3 text-center font-bold dark:bg-gray-800">
+                          Time
                         </th>
-                      ))}
-                    </tr>
+                        {daysOfWeek.map((day) => (
+                          <th
+                            key={day}
+                            className="border-r border-b p-3 text-center font-bold"
+                          >
+                            {day.toUpperCase()}
+                          </th>
+                        ))}
+                      </tr>
                     </thead>
                     <tbody>
-                    {timeSlotsGrid.map((timeSlot, tIdx) => {
-                      const slotTimeParts = timeSlot.split(":");
-                      const slotHour = parseInt(slotTimeParts[0], 10);
-                      const slotMin = parseInt(slotTimeParts[1], 10);
-                      const slotTotalMins = slotHour * 60 + slotMin;
+                      {timeSlotsGrid.map((timeSlot, tIdx) => {
+                        const slotTimeParts = timeSlot.split(":");
+                        const slotHour = parseInt(slotTimeParts[0], 10);
+                        const slotMin = parseInt(slotTimeParts[1], 10);
+                        const slotTotalMins = slotHour * 60 + slotMin;
 
-                      return (
-                        <tr
-                          key={tIdx}
-                          className="border-b dark:border-gray-800"
-                        >
-                          <td className="sticky left-0 z-10 border-r bg-gray-50 p-2 text-center font-mono text-[11px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                            {timeSlot}
-                          </td>
-                          {daysOfWeek.map((day) => {
-                            const matchedEntry =
-                              filteredTimetableEntries.find((entry) => {
-                                if (entry.day !== day) return false;
-                                const [entryStart] =
-                                  entry.startTime.split(" - ");
-                                return entryStart === timeSlot;
-                              });
+                        return (
+                          <tr
+                            key={tIdx}
+                            className="border-b dark:border-gray-800"
+                          >
+                            <td className="sticky left-0 z-10 border-r bg-gray-50 p-2 text-center font-mono text-[11px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                              {timeSlot}
+                            </td>
+                            {daysOfWeek.map((day) => {
+                              const matchedEntry =
+                                filteredTimetableEntries.find((entry) => {
+                                  if (entry.day !== day) return false;
+                                  const [entryStart] =
+                                    entry.startTime.split(" - ");
+                                  return entryStart === timeSlot;
+                                });
 
-                            if (matchedEntry) {
-                              const [startH, startM] = matchedEntry.startTime
-                                .split(":")
-                                .map(Number);
-                              const [endH, endM] = matchedEntry.endTime
-                                .split(":")
-                                .map(Number);
-                              const durationMins =
-                                endH * 60 + endM - (startH * 60 + startM);
-                              const rowSpan = Math.max(
-                                1,
-                                Math.round(durationMins / 30),
-                              );
+                              if (matchedEntry) {
+                                const [startH, startM] = matchedEntry.startTime
+                                  .split(":")
+                                  .map(Number);
+                                const [endH, endM] = matchedEntry.endTime
+                                  .split(":")
+                                  .map(Number);
+                                const durationMins =
+                                  endH * 60 + endM - (startH * 60 + startM);
+                                const rowSpan = Math.max(
+                                  1,
+                                  Math.round(durationMins / 30),
+                                );
 
-                              const blockStyle =
-                                "bg-sky-50 text-sky-950 border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800";
+                                const blockStyle =
+                                  "bg-sky-50 text-sky-950 border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800";
+
+                                return (
+                                  <td
+                                    key={day}
+                                    rowSpan={rowSpan}
+                                    className={`border-r p-1.5 align-top ${blockStyle} border font-sans`}
+                                  >
+                                    <div className="flex h-full flex-col justify-between rounded p-2 shadow-xs">
+                                      <div>
+                                        <div className="text-xs font-bold text-gray-900 dark:text-white">
+                                          {matchedEntry.courseCode}
+                                        </div>
+                                        <div className="truncate text-[10px] opacity-90">
+                                          {matchedEntry.courseName}
+                                        </div>
+                                      </div>
+                                      <div className="mt-2 space-y-0.5 text-[10px] font-semibold opacity-90">
+                                        <div>
+                                          Sec: {matchedEntry.sectionCode}
+                                        </div>
+                                        <div>Room: {matchedEntry.roomName}</div>
+                                        <div>
+                                          Teacher:{" "}
+                                          {matchedEntry.teacherName || "None"}
+                                        </div>
+                                        <div className="font-mono">
+                                          {matchedEntry.startTime} -{" "}
+                                          {matchedEntry.endTime}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                );
+                              }
+
+                              const isCoveredByPrevious =
+                                filteredTimetableEntries.some((entry) => {
+                                  if (entry.day !== day) return false;
+                                  const [startH, startM] = entry.startTime
+                                    .split(":")
+                                    .map(Number);
+                                  const [endH, endM] = entry.endTime
+                                    .split(":")
+                                    .map(Number);
+                                  const entryStartMins = startH * 60 + startM;
+                                  const entryEndMins = endH * 60 + endM;
+                                  return (
+                                    slotTotalMins > entryStartMins &&
+                                    slotTotalMins < entryEndMins
+                                  );
+                                });
+
+                              if (isCoveredByPrevious) {
+                                return null;
+                              }
 
                               return (
                                 <td
                                   key={day}
-                                  rowSpan={rowSpan}
-                                  className={`border-r p-1.5 align-top ${blockStyle} border font-sans`}
-                                >
-                                  <div className="flex h-full flex-col justify-between rounded p-2 shadow-xs">
-                                    <div>
-                                      <div className="text-xs font-bold text-gray-900 dark:text-white">
-                                        {matchedEntry.courseCode}
-                                      </div>
-                                      <div className="truncate text-[10px] opacity-90">
-                                        {matchedEntry.courseName}
-                                      </div>
-                                    </div>
-                                    <div className="mt-2 space-y-0.5 text-[10px] font-semibold opacity-90">
-                                      <div>
-                                        Sec: {matchedEntry.sectionCode}
-                                      </div>
-                                      <div>
-                                        Room: {matchedEntry.roomName}
-                                      </div>
-                                      <div>
-                                        Teacher: {matchedEntry.teacherName || "None"}
-                                      </div>
-                                      <div className="font-mono">
-                                        {matchedEntry.startTime} -{" "}
-                                        {matchedEntry.endTime}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
+                                  className="border-r p-2 text-center text-gray-300 dark:border-gray-800"
+                                ></td>
                               );
-                            }
-
-                            const isCoveredByPrevious =
-                              filteredTimetableEntries.some((entry) => {
-                                if (entry.day !== day) return false;
-                                const [startH, startM] = entry.startTime
-                                  .split(":")
-                                  .map(Number);
-                                const [endH, endM] = entry.endTime
-                                  .split(":")
-                                  .map(Number);
-                                const entryStartMins = startH * 60 + startM;
-                                const entryEndMins = endH * 60 + endM;
-                                return (
-                                  slotTotalMins > entryStartMins &&
-                                  slotTotalMins < entryEndMins
-                                );
-                              });
-
-                            if (isCoveredByPrevious) {
-                              return null;
-                            }
-
-                            return (
-                              <td
-                                key={day}
-                                className="border-r p-2 text-center text-gray-300 dark:border-gray-800"
-                              ></td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
+                            })}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

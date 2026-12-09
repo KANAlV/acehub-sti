@@ -21,6 +21,7 @@ export async function repairGeneratedScheduleInWorker<
   workerOptions: {
     additionalConflictMode: RepairWorkerConflictMode;
     preferenceRules?: RepairWorkerPreferenceRules;
+    sectionConflictGroups?: Array<[string, string[]]>;
   },
 ): Promise<RepairScheduleResult<T>> {
   if (typeof Worker === "undefined") {
@@ -47,6 +48,7 @@ export async function repairGeneratedScheduleInWorker<
       options,
       workerOptions.additionalConflictMode,
       workerOptions.preferenceRules,
+      workerOptions.sectionConflictGroups,
     );
   } catch (error) {
     worker.terminate();
