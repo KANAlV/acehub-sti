@@ -1240,7 +1240,6 @@ export default function SHSProgramsManagement() {
             </h3>
             <DeleteConfirmationDetails
               items={[
-                { label: "Program code", value: programPendingDeletion?.program_code || selectedProgramCode },
                 { label: "Program name", value: programPendingDeletion?.program_name },
                 { label: "Grade 11 students", value: programPendingDeletion?.students?.["11"] ?? 0 },
                 { label: "Grade 12 students", value: programPendingDeletion?.students?.["12"] ?? 0 },

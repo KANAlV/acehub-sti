@@ -2569,7 +2569,6 @@ export default function SubjectsManagement() {
               { label: "Lecture units", value: selectedSubject?.lecture_units },
               { label: "Lab units", value: selectedSubject?.lab_units },
               { label: "Lab type", value: selectedSubject?.lab_type_name || selectedSubject?.lab_type },
-              { label: "Subject ID", value: selectedSubject?.subject_id },
             ]}
           />
         </ModalBody>

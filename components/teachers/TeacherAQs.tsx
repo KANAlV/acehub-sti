@@ -2135,8 +2135,6 @@ export default function TeacherAQs() {
                 { label: "Academic qualification", value: aqToDelete?.aq },
                 { label: "Approval status", value: aqToDelete?.approved },
                 { label: "Teacher", value: selectedTeacher?.full_name },
-                { label: "Teacher code", value: selectedTeacher?.teacher_code },
-                { label: "PSCS ID", value: aqToDelete?.pscs_id },
                 { label: "Department", value: selectedTeacher?.department },
               ]}
             />

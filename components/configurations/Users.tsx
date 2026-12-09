@@ -1282,7 +1282,6 @@ export default function UsersManagement() {
                 { label: "Username", value: selectedUser?.username },
                 { label: "Email", value: selectedUser?.email },
                 { label: "Assigned role", value: selectedUser?.role_name },
-                { label: "User ID", value: selectedUser?.user_id || rowID },
               ]}
             />
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">

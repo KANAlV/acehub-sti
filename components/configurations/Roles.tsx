@@ -714,7 +714,6 @@ export default function RolesManagement() {
             <DeleteConfirmationDetails
               items={[
                 { label: "Role", value: baseFormData.role_name || editFormData.role_name },
-                { label: "Role ID", value: rowID },
                 {
                   label: "Module access",
                   value:

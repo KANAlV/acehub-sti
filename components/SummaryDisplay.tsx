@@ -994,7 +994,6 @@ export default function SummaryDisplay({ scheduleName }: ScheduleSummaryProps) {
             <DeleteConfirmationDetails
               items={[
                 { label: "Schedule", value: scheduleName },
-                { label: "Schedule ID", value: scheduleID },
                 {
                   label: "Active status",
                   value: isDisplayed === null ? "Unavailable" : isDisplayed ? "Active" : "Inactive",

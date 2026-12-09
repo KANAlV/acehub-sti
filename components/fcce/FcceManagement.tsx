@@ -1377,10 +1377,6 @@ export default function FcceManagement() {
                         <p className="text-center">You are about to permanently delete this FCCE record. This action cannot be undone.</p>
                         <dl className="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800 sm:grid-cols-2">
                             <div className="min-w-0">
-                                <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">PSCS ID</dt>
-                                <dd className="break-words font-medium text-gray-900 dark:text-white [overflow-wrap:anywhere]">{recordPendingDeletion?.pscs_id || editPscsId || "Unavailable"}</dd>
-                            </div>
-                            <div className="min-w-0">
                                 <dt className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Course Name</dt>
                                 <dd className="break-words font-medium text-gray-900 dark:text-white [overflow-wrap:anywhere]">{recordPendingDeletion?.course_name || editCourseName || "Unavailable"}</dd>
                             </div>
