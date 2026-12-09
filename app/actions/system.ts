@@ -4,6 +4,11 @@ import { cookies } from "next/headers";
 import { LocalTimetableEntry } from "@/components/schedules/ScheduleTimetable";
 import { getSuperadminSession } from "@/lib/superadmin-auth";
 import { isValidReservationDate } from "@/utils/reservationDates";
+import {
+  areValidStudentCounts,
+  isValidProgramCode,
+  isValidProgramName,
+} from "@/utils/validation";
 
 /*************
  * DASHBOARD *
@@ -2297,6 +2302,21 @@ export async function fetchProgramsCount(
 /* CREATE PROGRAM */
 export async function createProgram(actor: string, input: ProgramInput) {
   try {
+    if (!isValidProgramCode(input.program_code)) {
+      return { success: false, error: "Invalid characters in Program Code." };
+    }
+
+    if (input.program_name != null && !isValidProgramName(input.program_name)) {
+      return { success: false, error: "Invalid characters in Program Name." };
+    }
+
+    if (!areValidStudentCounts(input.students)) {
+      return {
+        success: false,
+        error: "Student counts must be whole numbers between 0 and 500.",
+      };
+    }
+
     const [result] = await sql<{ programs_create: string }[]>`
       SELECT programs_create(
                ${input.program_code},
@@ -2332,6 +2352,21 @@ export async function updateProgram(
   input: Partial<Omit<ProgramInput, "program_code">>,
 ) {
   try {
+    if (!isValidProgramCode(programCode)) {
+      return { success: false, error: "Invalid characters in Program Code." };
+    }
+
+    if (input.program_name != null && !isValidProgramName(input.program_name)) {
+      return { success: false, error: "Invalid characters in Program Name." };
+    }
+
+    if (!areValidStudentCounts(input.students)) {
+      return {
+        success: false,
+        error: "Student counts must be whole numbers between 0 and 500.",
+      };
+    }
+
     await sql`
       SELECT programs_update(
                ${programCode},

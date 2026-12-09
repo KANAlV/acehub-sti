@@ -77,6 +77,11 @@ export const filterAlphaDashSpace = (str: string): string =>
         .replace(/-{2,}/g, "-")
         .replace(/\s+/g, " ");
 
+const MIDDLE_NAME_PATTERN = /^(?=.*[a-zA-Z].*[a-zA-Z])[a-zA-Z]+(?:[ -][a-zA-Z]+)*$/;
+
+export const isValidMiddleName = (value: string): boolean =>
+    typeof value === "string" && MIDDLE_NAME_PATTERN.test(value.trim());
+
 /**
  * Allows alphanumeric characters, spaces, hyphens, and underscores.
  * Collapses consecutive or mixed special characters (e.g., "--", "__", "-_") into a single character.
@@ -96,6 +101,41 @@ export const filterAlphanumericDashUnderscoreComma = (str: string): string =>
         .replace(/[^a-zA-Z0-9_,\- ]/g, "")
         .replace(/[,_-]{2,}/g, (match: string): string => match[0])
         .replace(/\s+/g, " ");
+
+const PROGRAM_CODE_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
+const PROGRAM_NAME_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
+
+export const filterProgramCodeName = (str: string): string =>
+    str.replace(/[^a-zA-Z0-9 _()\[\]-]/g, "").replace(/\s+/g, " ");
+
+export const isValidProgramCode = (value: string): boolean =>
+    typeof value === "string" && PROGRAM_CODE_PATTERN.test(value.trim());
+
+export const isValidProgramName = (value: string): boolean =>
+    typeof value === "string" && PROGRAM_NAME_PATTERN.test(value.trim());
+
+export const isValidStudentCount = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 500;
+
+export const parseWholeStudentCount = (value: unknown): number | null => {
+    if (typeof value === "number") {
+        return isValidStudentCount(value) ? value : null;
+    }
+
+    if (typeof value !== "string" || !/^\d+$/.test(value.trim())) {
+        return null;
+    }
+
+    const parsed = Number(value.trim());
+    return isValidStudentCount(parsed) ? parsed : null;
+};
+
+export const areValidStudentCounts = (students: unknown): boolean => {
+    if (students == null) return true;
+    if (typeof students !== "object") return false;
+
+    return Object.values(students).every(isValidStudentCount);
+};
 
 /**
  * Allows alphanumeric characters, spaces, hyphens, commas, and underscores.
