@@ -2,6 +2,8 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { fetchUserRole } from "@/app/actions/user";
+import { fetchProgramHeadDepartments } from "@/app/actions/system";
+import { useSession } from "@/app/providers";
 import { Spinner } from "flowbite-react";
 import {
     HiBookOpen,
@@ -29,6 +31,7 @@ interface DetailedStep {
     description: string;
     details: string[];
     phase?: string;
+    requiredPermissions?: (keyof UserPermissions)[];
 }
 
 interface SubTabGuide {
@@ -36,6 +39,7 @@ interface SubTabGuide {
     tabName: string;
     summary: string;
     steps: DetailedStep[];
+    requiredPermissions?: (keyof UserPermissions)[];
 }
 
 interface ModuleGuide {
@@ -72,40 +76,69 @@ export default function HelpPage() {
     const [searchQuery, setSearchQuery] = useState<string>("");
     const [debouncedSearch, setDebouncedSearch] = useState<string>("");
     const contentScrollRef = useRef<HTMLDivElement>(null);
+    const { sessionEmail, sessionLoaded, isSuperadmin } = useSession();
     const [permissions, setPermissions] = useState<UserPermissions | null>(null);
     const [roleName, setRoleName] = useState<string>("");
+    const [isProgramHead, setIsProgramHead] = useState(false);
     const [isLoading, setLoading] = useState(true);
 
     useEffect(() => {
+        if (!sessionLoaded) return;
+        let isCurrent = true;
+
         async function fetchRole() {
-            const res = await fetchUserRole("");
-            if (res.success && res.data) {
-                const perms = {
-                    booking: Boolean(res.data.booking),
-                    personal_schedule: Boolean(res.data.personal_schedule),
-                    academic_qualification: Boolean(res.data.academic_qualification),
-                    schedules: Boolean(res.data.schedules),
-                    courses: Boolean(res.data.courses),
-                    rooms: Boolean(res.data.rooms),
-                    subjects: Boolean(res.data.subjects),
-                    teachers: Boolean(res.data.teachers),
-                    maq: Boolean(res.data.maq),
-                    fcce: Boolean(res.data.fcce),
-                    help: Boolean(res.data.help),
-                    config: Boolean(res.data.config),
-                    superuser: Boolean(res.data.superuser),
-                };
-                setPermissions(perms);
-                const rawRole = (res.data as { role_name?: string }).role_name ?? "";
-                setRoleName(rawRole);
-                // Determine default module based on role
-                const defaultModule = getDefaultModuleForRole(perms, rawRole);
-                setActiveModuleId(defaultModule);
+            setLoading(true);
+            try {
+                const [res, programHeadResult] = await Promise.all([
+                    fetchUserRole(""),
+                    sessionEmail && !isSuperadmin
+                        ? fetchProgramHeadDepartments(sessionEmail)
+                        : Promise.resolve({ success: false, data: [] as string[] }),
+                ]);
+                if (!isCurrent) return;
+
+                if (res.success && res.data) {
+                    const perms = {
+                        booking: Boolean(res.data.booking),
+                        personal_schedule: Boolean(res.data.personal_schedule),
+                        academic_qualification: Boolean(res.data.academic_qualification),
+                        schedules: Boolean(res.data.schedules),
+                        courses: Boolean(res.data.courses),
+                        rooms: Boolean(res.data.rooms),
+                        subjects: Boolean(res.data.subjects),
+                        teachers: Boolean(res.data.teachers),
+                        maq: Boolean(res.data.maq),
+                        fcce: Boolean(res.data.fcce),
+                        help: Boolean(res.data.help),
+                        config: Boolean(res.data.config),
+                        superuser: Boolean(res.data.superuser),
+                    };
+                    setPermissions(perms);
+                    const rawRole = (res.data as { role_name?: string }).role_name ?? "";
+                    const hasProgramHeadAccess = Boolean(
+                        programHeadResult.success && programHeadResult.data.length > 0
+                    );
+                    setIsProgramHead(hasProgramHeadAccess);
+                    setRoleName(rawRole);
+                    setActiveModuleId(
+                        getDefaultModuleForRole(perms, rawRole, hasProgramHeadAccess)
+                    );
+                } else {
+                    setPermissions(null);
+                    setIsProgramHead(false);
+                }
+            } catch (error) {
+                console.error("Failed to load Help permissions:", error);
+            } finally {
+                if (isCurrent) setLoading(false);
             }
-            setLoading(false);
         }
         void fetchRole();
-    }, []);
+
+        return () => {
+            isCurrent = false;
+        };
+    }, [isSuperadmin, sessionEmail, sessionLoaded]);
 
     useEffect(() => {
         const handler = setTimeout(() => {
@@ -118,47 +151,89 @@ export default function HelpPage() {
     const permissionToModules: Record<keyof UserPermissions, string[]> = {
         booking: ["room_scheduling"],
         personal_schedule: ["personal_info"],
-        academic_qualification: ["teachers"],
-        schedules: ["schedules", "teacher_pre-assignments"],
+        academic_qualification: [],
+        schedules: ["schedules"],
         courses: ["courses"],
         rooms: ["rooms"],
         subjects: ["subjects"],
         teachers: ["teachers"],
-        maq: ["maq"],
-        fcce: ["fcce"],
+        maq: [],
+        fcce: [],
         help: [],
         config: ["configurations"],
         superuser: ["configurations"],
     };
 
     // Determine which modules the current user can access based on permissions
-    function getAccessibleModuleIds(perms: UserPermissions): string[] {
-        const accessible = new Set<string>();
-        // Always show Getting Started for users with config access
-        if (perms.config || perms.superuser) {
+    function getAccessibleModuleIds(
+        perms: UserPermissions,
+        rawRole: string,
+        hasProgramHeadAccess: boolean,
+    ): string[] {
+        const accessible = new Set<string>(["dashboard"]);
+        const roleLower = rawRole.trim().toLowerCase();
+        const isAssignmentAdmin =
+            perms.superuser || roleLower === "superuser" || roleLower === "superadmin";
+        const setupPermissions: (keyof UserPermissions)[] = [
+            "config",
+            "rooms",
+            "courses",
+            "maq",
+            "subjects",
+            "teachers",
+            "academic_qualification",
+            "fcce",
+            "schedules",
+        ];
+
+        if (
+            roleLower === "academic head" &&
+            setupPermissions.every((permission) => perms[permission])
+        ) {
             accessible.add("getting_started");
         }
-        // Dashboard is shown to users with schedules or personal_schedule
-        if (perms.schedules || perms.personal_schedule) {
-            accessible.add("dashboard");
-        }
+
         // Map permissions to modules
         for (const [perm, moduleIds] of Object.entries(permissionToModules)) {
             if (perms[perm as keyof UserPermissions]) {
                 moduleIds.forEach((id) => accessible.add(id));
             }
         }
+
+        if (roleLower === "academic head" && perms.maq) accessible.add("maq");
+        if (roleLower === "academic head" && perms.fcce) accessible.add("fcce");
+        if (perms.schedules || isAssignmentAdmin) {
+            accessible.add("assignment_periods");
+        }
+        if (perms.schedules || hasProgramHeadAccess || isAssignmentAdmin) {
+            accessible.add("teacher_assignment");
+        }
+        if (roleLower === "superadmin") accessible.add("superadmin_account");
+
         return [...accessible];
     }
 
     // Get the default module for a role based on permissions
-    function getDefaultModuleForRole(perms: UserPermissions, rawRole: string): string {
-        const accessible = getAccessibleModuleIds(perms);
+    function getDefaultModuleForRole(
+        perms: UserPermissions,
+        rawRole: string,
+        hasProgramHeadAccess: boolean,
+    ): string {
+        const accessible = getAccessibleModuleIds(perms, rawRole, hasProgramHeadAccess);
         const roleLower = rawRole.toLowerCase();
 
-        // Academic Head / Superuser — start with Getting Started
-        if ((roleLower.includes("academic") || roleLower.includes("super")) && perms.config) {
+        // Academic Head — start with the full setup guide when available
+        if (
+            (roleLower.includes("academic") || roleLower.includes("super")) &&
+            accessible.includes("getting_started")
+        ) {
             return "getting_started";
+        }
+        if (isSuperadmin && accessible.includes("superadmin_account")) {
+            return "superadmin_account";
+        }
+        if (hasProgramHeadAccess && accessible.includes("teacher_assignment")) {
+            return "teacher_assignment";
         }
         // Teacher with personal_schedule — start with their personal schedule
         if (perms.personal_schedule && accessible.includes("personal_info")) {
@@ -172,32 +247,19 @@ export default function HelpPage() {
         if (roleLower.includes("assistant") && perms.booking) {
             return "room_scheduling";
         }
-        // Fallback: first accessible module
-        if (accessible.length > 0) {
-            return accessible[0];
-        }
-        return "dashboard";
+
+        if (accessible.includes("configurations")) return "configurations";
+        return accessible.find((moduleId) => moduleId !== "dashboard") ?? "dashboard";
     }
 
-    // Build role description for the welcome banner
-    function getRoleDescription(perms: UserPermissions, rawRole: string): string {
-        const roleLower = rawRole.toLowerCase();
-        if (roleLower.includes("academic") || roleLower.includes("super")) {
-            return "You have full access to all system modules — configure settings, manage faculty, generate schedules, and monitor evaluations.";
+    function getRoleDescription(accessibleModuleTitles: string[]): string {
+        if (accessibleModuleTitles.length === 0) {
+            return "No module guides are available for your current role permissions.";
         }
-        if (roleLower.includes("registrar")) {
-            return "You can manage courses and programs, view the dashboard, and access help documentation.";
-        }
-        if (roleLower.includes("assistant")) {
-            return "You can reserve rooms for special events and access help documentation.";
-        }
-        if (perms.personal_schedule) {
-            return "You can view your personal teaching schedule, manage your availability and preferences, and access help documentation.";
-        }
-        return "Browse the available modules below to learn how to use AceHub.";
+
+        return `This guide shows only the modules available to your role: ${accessibleModuleTitles.join(", ")}.`;
     }
 
-    const accessibleModuleIds = permissions ? getAccessibleModuleIds(permissions) : [];
     const modules: ModuleGuide[] = [
         {
             id: "getting_started",
@@ -265,14 +327,14 @@ export default function HelpPage() {
                 {
                     stepNumber: 4,
                     phase: "PHASE 1 — CONFIGURATION & REQUIRED DATA",
-                    title: "Step 4 — MAQ (Matrix of Academic Qualifications): Define Academic Qualifications",
+                    title: "Step 4 — MAQ (Matrix of Academic Qualification): Define Academic Qualifications",
                     description:
                         "Create the master list of Academic Qualification (AQ) codes that will be used to match teachers to subjects.",
                     details: [
-                        "Navigate to MAQ (Matrix of Academic Qualifications) from the sidebar.",
-                        "Switch to the 'Matrix of Academic Qualifications' tab.",
+                        "Navigate to MAQ (Matrix of Academic Qualification) from the sidebar.",
+                        "Switch to the 'Matrix of Academic Qualification' tab.",
                         "Click '+ Add Qualification' to register each AQ (Academic Qualification) code (e.g., BSCS, BSIT, MIT, BA English). These are the degree or certification codes that qualify teachers to teach specific subjects.",
-                        "Add all AQ codes that your faculty hold or may hold. You can also organize related AQs into MAQ Clusters for easier auditing.",
+                        "Add all AQ codes that your faculty hold or may hold. You can also organize related AQs into MAQ (Matrix of Academic Qualification) Clusters for easier auditing.",
                         "Why this comes before Subjects: Each subject will require one or more AQ codes. The scheduler only assigns teachers who hold the required AQ for a subject. Define your AQs first so they are available when you configure subjects.",
                         "After adding all AQ codes, proceed to Step 5.",
                     ],
@@ -299,30 +361,28 @@ export default function HelpPage() {
                     phase: "PHASE 1 — CONFIGURATION & REQUIRED DATA",
                     title: "Step 6 — Teachers: Register Faculty & Assign Qualifications",
                     description:
-                        "Add all faculty members, assign their academic qualifications, and manage FCCE (Faculty Class & Course Evaluation) records.",
+                        "Add all faculty members, assign their academic qualifications, and manage FCCE (Faculty Competency Certification Exam) records.",
                     details: [
                         "Navigate to Teachers from the sidebar.",
                         "In the Faculty Directory, click '+ Add Teacher' to register each faculty member with their PSCS (Personal Standard Classification System) ID, full name, email, department, and employment type (FT, PTFL, PT, or Proby).",
                         "You can bulk-import teachers via Excel template — download the template, fill in the columns, and upload.",
                         "Teacher AQ: Click on each teacher to open their AQ (Academic Qualification) Inspector Panel, then click '+ Add AQ' to assign their academic qualifications (the AQ codes you created in Step 4). Set the status to Approved for verified credentials.",
                         "The scheduler uses these AQ assignments to determine which teachers can teach which subjects. A teacher without any AQ assigned will not be considered for subject assignments.",
-                        "FCCE: Manage Faculty Class & Course Evaluation (FCCE) records. Create terms, add evaluation records, and track teacher performance evaluations.",
+                        "FCCE: Manage Faculty Competency Certification Exam records. Create terms, add exam records, and track teacher results.",
                         "After all teachers are registered with their AQs, your system is ready for the next phase.",
                     ],
                 },
                 {
                     stepNumber: 7,
                     phase: "PHASE 1 — CONFIGURATION & REQUIRED DATA",
-                    title: "Step 7 — Optional: Set Teacher Pre-assignments",
+                    title: "Step 7 — Optional: Create an Assignment Period and Pre-assign Teachers",
                     description:
-                        "Lock specific teachers to specific subjects and sections before running the scheduler.",
+                        "Set the academic period and, when needed, assign specific teachers to subjects before generating the schedule.",
                     details: [
-                        "Navigate to Teacher Pre-assignments from the sidebar or via the Teachers page.",
-                        "Pre-assignments are optional but recommended if you have specific teacher-to-subject preferences that must be honored.",
-                        "Select a teacher, choose the Program, Section, and Subject Code, and click 'Add Assignment' to lock the binding.",
-                        "The scheduler will prioritize these pre-assigned bindings during schedule generation.",
-                        "You can also bulk-import pre-assignments via Excel template.",
-                        "If you skip this step, the scheduler will assign teachers freely based on AQ matching and load balancing.",
+                        "Open Assignment Periods, create a period for the right school year and terms, and select the curricula and year levels it should include.",
+                        "Set the period as active, then open it to go to Teachers assignment.",
+                        "If a teacher must be assigned to a specific subject, select that teacher and subject in the assignment workspace and review the qualification and workload checks before saving.",
+                        "This step is optional. If you do not make pre-assignments, schedule generation can match teachers using the saved qualifications, preferences, and workload settings.",
                     ],
                 },
                 {
@@ -350,7 +410,7 @@ export default function HelpPage() {
                         "✓ Configurations: Max students per section, faculty load limits, prep limits, overload parameters, break periods, departments, and room types are all set.",
                         "✓ Rooms: At least one room of each required type is registered with a floor level.",
                         "✓ Courses: All SHS strands and/or Tertiary programs are registered with accurate student counts.",
-                        "✓ MAQ (Matrix of Academic Qualifications): All Academic Qualification codes used by your faculty are registered.",
+                        "✓ MAQ (Matrix of Academic Qualification): All Academic Qualification codes used by your faculty are registered.",
                         "✓ Subjects: All courses are registered with lecture/lab units, and each subject has at least one required AQ (Academic Qualification) assigned.",
                         "✓ Teachers: All faculty are registered with employment type, and each teacher has at least one approved AQ assigned.",
                         "✓ (Optional) Pre-assignments: Any locked teacher-to-subject bindings are saved in a template.",
@@ -399,13 +459,14 @@ export default function HelpPage() {
                 "KPI (Key Performance Indicator) stat cards for Total Entries, Active Teachers, Subjects, and Total Units",
                 "Teacher Workload Summary bar tracking Active, Overloaded, and Average Usage",
                 "Color-coded teacher capacity badges (Available, Moderate, Near Capacity, At Max, Overloaded)",
-                "Quick navigation to Edit Timetable or inspect individual teacher load profiles",
+                "Role-dependent links to timetable and teacher details",
             ],
             steps: [
                 {
                     stepNumber: 1,
                     title: "Verify Active Master Schedule Banner",
                     description: "Check which schedule configuration is currently set as the active dashboard display.",
+                    requiredPermissions: ["schedules"],
                     details: [
                         "Review the schedule title and generation description at the top banner — this tells you which timetable is currently published.",
                         "If no schedule is displayed yet, you will see a prompt to create or activate a schedule. Click 'Go to Schedules' to navigate to the Schedules module.",
@@ -431,13 +492,14 @@ export default function HelpPage() {
                         "The Active count shows how many teachers currently have assigned units in the schedule.",
                         "The Overloaded counter highlights faculty who exceed their standard employment unit limit — investigate these cases to rebalance assignments.",
                         "Avg Usage displays the average percentage of teaching capacity used across all faculty — a healthy range is typically 70–90%.",
-                        "If Overloaded is high, consider redistributing subjects or adjusting Faculty Load limits in Configurations.",
+                        "If Overloaded is high, report it to the staff member who manages teacher assignments and workload settings.",
                     ],
                 },
                 {
                     stepNumber: 4,
                     title: "Inspect Individual Teacher Cards & Timetable",
                     description: "Drill down into specific faculty assignments or open the full timetable grid.",
+                    requiredPermissions: ["teachers", "schedules"],
                     details: [
                         "Each Teacher Card shows the instructor's name, assigned subjects, current units, remaining available units, and subject prep limit.",
                         "The capacity badge on each card is color-coded: green (Available), blue (Moderate), yellow (Near Capacity), orange (At Max), red (Overloaded).",
@@ -450,6 +512,7 @@ export default function HelpPage() {
                     stepNumber: 5,
                     title: "Navigate from Dashboard to Related Modules",
                     description: "Use the Dashboard as a launchpad to access other system modules for deeper inspection.",
+                    requiredPermissions: ["schedules", "teachers", "subjects"],
                     details: [
                         "Click 'Go to Schedules' to manage schedule generation, activation, and export.",
                         "Click 'View All Teachers' to access the Teachers module for faculty directory and AQ (Academic Qualification) management.",
@@ -631,18 +694,16 @@ export default function HelpPage() {
         },
         {
             id: "subjects",
-            title: "Subjects & Subject AQ",
+            title: "Subjects & Curriculum",
             route: "/subjects",
             icon: HiCollection,
             description:
-                "Manage institutional course catalogs, lecture/laboratory unit allocations, required room types, Excel bulk operations, and Subject Academic Qualifications.",
+                "Manage curriculum versions, institutional course catalogs, lecture/laboratory unit allocations, required room types, and Excel bulk operations.",
             roles: ["Academic Head"],
             features: [
-                "Two dedicated workspace tabs: Subject Management and Subject AQ (Academic Qualification)",
+                "Separate Subject Management and Subject Curriculum workspaces",
                 "Lecture and Laboratory unit breakdowns with required Lab Room Type mapping",
                 "Excel (.xlsx / .csv) template download, bulk subject import, and catalog export",
-                "Subject-to-AQ mapping to enforce qualified teacher assignments during scheduling",
-                "Note: AQ = Academic Qualification",
             ],
             tabs: [
                 {
@@ -694,10 +755,46 @@ export default function HelpPage() {
                     ],
                 },
                 {
+                    tabId: "subject-curriculum",
+                    tabName: "Subject Curriculum Tab",
+                    summary:
+                        "Create curriculum versions for programs, then open a version to view and manage its linked subjects.",
+                    steps: [
+                        {
+                            stepNumber: 1,
+                            title: "Browse Curriculum Versions",
+                            description: "Find a curriculum version before opening or updating its subject list.",
+                            details: [
+                                "Open the 'Subject Curriculum' tab on the Subjects page.",
+                                "Search by curriculum version, sort the list by its columns, and use the page controls to move through results.",
+                            ],
+                        },
+                        {
+                            stepNumber: 2,
+                            title: "Create a Curriculum Version",
+                            description: "Add a version linked to an existing course or program.",
+                            details: [
+                                "Click 'Add New Curriculum', select a Course, and enter the version suffix.",
+                                "Check the combined curriculum version shown in the form, then submit and confirm the new record.",
+                            ],
+                        },
+                        {
+                            stepNumber: 3,
+                            title: "Open a Curriculum and Manage Its Subjects",
+                            description: "View and maintain the subject records attached to a curriculum version.",
+                            details: [
+                                "Select a curriculum row or its arrow to open the detail page.",
+                                "Use the detail page's subject list and available actions to review or update the subjects linked to that version.",
+                            ],
+                        },
+                    ],
+                },
+                {
                     tabId: "subject-aq",
                     tabName: "Subject AQ (Academic Qualification) Tab",
                     summary:
-                        "Link Minimum Academic Qualification (MAQ) codes to specific subjects so the scheduler only assigns qualified instructors. Note: MAQ = Matrix of Academic Qualifications, AQ = Academic Qualification.",
+                        "Link MAQ (Matrix of Academic Qualification) codes to specific subjects so the scheduler only assigns qualified instructors. Note: AQ = Academic Qualification.",
+                    requiredPermissions: ["academic_qualification"],
                     steps: [
                         {
                             stepNumber: 1,
@@ -714,7 +811,7 @@ export default function HelpPage() {
                             description: "Specify which academic credentials qualify a teacher to handle the course.",
                             details: [
                                 "Select a subject row to open its qualification assignment panel or modal.",
-                                "Choose one or more valid Academic Qualification (AQ) codes from the available MAQ (Matrix of Academic Qualifications) list.",
+                                "Choose one or more valid Academic Qualification (AQ) codes from the available MAQ (Matrix of Academic Qualification) list.",
                                 "Save the mapping so the schedule generator and pre-assignment validator recognize these requirements.",
                             ],
                         },
@@ -737,14 +834,12 @@ export default function HelpPage() {
             route: "/teachers",
             icon: HiUserGroup,
             description:
-                "Maintain the faculty directory, manage employment classifications, import teacher rosters via Excel, and review or approve Teacher Academic Qualifications (AQs) with fully detailed verification workflows.",
+                "Maintain the teacher directory, manage employment classifications, and import or export teacher records using Excel.",
             roles: ["Academic Head"],
             features: [
                 "Faculty directory with search, sorting, and Employment Status filtering (FT, PTFL, PT, Proby)",
                 "Excel (.xlsx) bulk teacher import and roster export workflows with strict PSCS ID validation",
-                "Teacher AQ Inspector Panel with Approved, Pending/Requested, and Denied approval workflows",
-                "Credential verification and direct links to Teacher Pre-assignments templates",
-                "Note: FT = Full-Time, PTFL = Part-Time Full Load, PT = Part-Time, PSCS = Personal Standard Classification System, AQ = Academic Qualification",
+                "Note: FT = Full-Time, PTFL = Part-Time Full Load, PT = Part-Time, PSCS = Personal Standard Classification System",
             ],
             tabs: [
                 {
@@ -790,6 +885,7 @@ export default function HelpPage() {
                     tabName: "Teacher AQ (Academic Qualification) Approvals & Inspector",
                     summary:
                         "Assign Academic Qualifications (AQ) to instructors and manage Pending, Approved, and Denied qualification verification statuses.",
+                    requiredPermissions: ["academic_qualification"],
                     steps: [
                         {
                             stepNumber: 1,
@@ -824,31 +920,31 @@ export default function HelpPage() {
         },
         {
             id: "maq",
-            title: "Matrix of Academic Qualifications (MAQ)",
+            title: "Matrix of Academic Qualification (MAQ)",
             route: "/maq",
             icon: HiShieldCheck,
             description:
-                "Define master Academic Qualification (AQ) codes and organize them into MAQ (Matrix of Academic Qualifications) Clusters to standardize faculty-subject eligibility rules across all academic departments.",
+                "Define master Academic Qualification (AQ) codes and organize them into MAQ (Matrix of Academic Qualification) Clusters to standardize faculty-subject eligibility rules across all academic departments.",
             roles: ["Academic Head"],
             features: [
-                "Two structured tabs: MAQ Clusters and Matrix of Academic Qualifications",
+                "Two structured tabs: MAQ Clusters and Matrix of Academic Qualification",
                 "Master AQ code creation and deletion with strict uniqueness validation",
                 "Cluster grouping to bundle related qualifications across programs for streamlined auditing",
-                "Note: MAQ = Matrix of Academic Qualifications, AQ = Academic Qualification",
+                "Note: MAQ = Matrix of Academic Qualification, AQ = Academic Qualification",
             ],
             tabs: [
                 {
                     tabId: "maq-clusters",
-                    tabName: "MAQ (Matrix of Academic Qualifications) Clusters Tab",
+                    tabName: "MAQ (Matrix of Academic Qualification) Clusters Tab",
                     summary:
                         "Group related Academic Qualifications into logical clusters for streamlined curriculum and faculty competency mapping.",
                     steps: [
                         {
                             stepNumber: 1,
-                            title: "View Existing MAQ (Matrix of Academic Qualifications) Clusters",
+                            title: "View Existing MAQ (Matrix of Academic Qualification) Clusters",
                             description: "Inspect grouped qualification clusters in the default MAQ view.",
                             details: [
-                                "Open the MAQ (Matrix of Academic Qualifications) module from the sidebar (defaults to the 'MAQ Clusters' tab').",
+                                "Open the MAQ (Matrix of Academic Qualification) module from the sidebar (defaults to the 'MAQ Clusters' tab').",
                                 "Use the search input to filter clusters by cluster name or included AQ (Academic Qualification) codes.",
                             ],
                         },
@@ -874,16 +970,16 @@ export default function HelpPage() {
                 },
                 {
                     tabId: "maq-master-list",
-                    tabName: "Matrix of Academic Qualifications Tab",
+                    tabName: "Matrix of Academic Qualification Tab",
                     summary:
-                        "Manage the master registry of valid Academic Qualification (AQ) codes (e.g., BSCS, BSIT, MIT) used across Subjects and Teachers. Note: MAQ = Matrix of Academic Qualifications, AQ = Academic Qualification.",
+                        "Manage the master registry of valid Academic Qualification (AQ) codes (e.g., BSCS, BSIT, MIT) used across Subjects and Teachers. Note: MAQ = Matrix of Academic Qualification, AQ = Academic Qualification.",
                     steps: [
                         {
                             stepNumber: 1,
-                            title: "Switch to Matrix of Academic Qualifications",
+                            title: "Switch to Matrix of Academic Qualification",
                             description: "Access the master list of AQ (Academic Qualification) codes.",
                             details: [
-                                "Click the 'Matrix of Academic Qualifications' tab on the MAQ page.",
+                                "Click the 'Matrix of Academic Qualification' tab on the MAQ page.",
                                 "Search for specific qualifications using the 'Search qualification...' box or click the column header to sort alphabetically.",
                             ],
                         },
@@ -984,74 +1080,129 @@ export default function HelpPage() {
             ],
         },
         {
-            id: "teacher_pre-assignments",
-            title: "Teacher Pre-assignments",
-            route: "/teachers",
-            icon: HiClipboardList,
+            id: "assignment_periods",
+            title: "Assignment Periods",
+            route: "/teaching-assignment-periods",
+            icon: HiCollection,
             description:
-                "Create pre-assignment templates to lock specific teachers to subjects and sections before running schedule generation.",
-            roles: ["Academic Head"],
+                "Create and select the school-year assignment period that controls which curricula and year levels are used for teacher assignments.",
+            roles: ["Users with Schedules permission", "Admin", "Superuser", "Superadmin"],
             features: [
-                "Template-based pre-assignment management (/teachers/teacher_pre-assignments/[template])",
-                "Tracking of pre-assigned units, subject prep counts, and load limits",
-                "Excel template import/export for bulk pre-assignment distribution",
-                "Priority enforcement during schedule generation",
+                "Search and sort teaching assignment periods",
+                "Choose an academic year, Tertiary semester, SHS (Senior High School) term, curricula, and year levels",
+                "Set one period as active for the teacher assignment workspace",
             ],
             steps: [
                 {
                     stepNumber: 1,
-                    title: "Open or Create a Pre-assignment Template",
-                    description: "Select a pre-assignment template workspace from the Teachers or Pre-assignments view.",
+                    title: "Open and Review Assignment Periods",
+                    description: "Use the Assignment Periods page to find a period or start a new one.",
                     details: [
-                        "Navigate to the Teacher Pre-assignments module from the Teachers page or directly via the template URL.",
-                        "Each template represents a separate pre-assignment scenario — you can maintain multiple templates for different terms or what-if scenarios.",
-                        "Review the faculty metrics list showing each instructor's current pre-assigned units against their employment load limit.",
-                        "The metrics panel displays Current Units, Max Units, Remaining Units, and Load Status for each teacher.",
+                        "Select 'Assignment Periods' from the sidebar. This page is available to users with Schedules permission and Superuser/Superadmin access.",
+                        "Search by period name, or select the Period and Date Added column headings to sort the list.",
+                        "Select a period row to open its Teachers assignment workspace.",
                     ],
                 },
                 {
                     stepNumber: 2,
-                    title: "Assign Subjects & Sections to a Teacher",
-                    description: "Manually bind specific courses and sections to an instructor before schedule generation.",
+                    title: "Create a Period",
+                    description: "Set the academic year and terms that will be used for teacher assignments.",
                     details: [
-                        "Select an instructor from the template list to open their pre-assignment panel.",
-                        "Choose the target Program, Section, and Subject Code from the dropdown selectors.",
-                        "The system validates that the instructor holds the required Academic Qualification (AQ) for the selected subject — if not, an AQ mismatch warning appears. Note: AQ = Academic Qualification.",
-                        "Verify the instructor remains within their allowed unit limit and subject prep limit after the assignment.",
-                        "Click 'Add Assignment' to lock the pre-assignment. The teacher's unit counters update immediately.",
+                        "Select 'Add Period'. Choose the starting school year; the next year is shown for you.",
+                        "Choose the Tertiary Term / Semester and the SHS (Senior High School) Term for this period.",
+                        "Search for curricula, then add the curricula you need. Use the program list to filter your selections.",
+                        "For each selected curriculum, choose the grade or year levels to include. Check the completion marks and make sure each selected curriculum has the levels you intend to use.",
+                        "Select 'Save Period'. You need at least one curriculum and at least one selected grade/year level. The period name is created from the selected year and terms.",
                     ],
                 },
                 {
                     stepNumber: 3,
-                    title: "Remove or Modify Pre-assignments",
-                    description: "Adjust existing pre-assignments when curriculum or faculty availability changes.",
+                    title: "Set the Period Used for Assignments",
+                    description: "Only the active period is used by the Teachers assignment workspace.",
                     details: [
-                        "Open a teacher's pre-assignment panel and locate the assignment you want to modify.",
-                        "Click the remove or delete control next to the assignment to free the teacher from that binding.",
-                        "To reassign a different section or subject, remove the old assignment and create a new one.",
-                        "Pre-assignments are enforced during schedule generation — removing them allows the engine to reassign freely.",
+                        "On the period row, select 'Set as active'. The row changes to 'Active' and the other period is no longer active.",
+                        "Open the active row to manage its teacher assignments.",
+                        "If a period is wrong, create or select the correct period and set it active before assigning teachers.",
+                    ],
+                },
+            ],
+        },
+        {
+            id: "teacher_assignment",
+            title: "Teachers assignment",
+            route: "/teacher_assignment",
+            icon: HiClipboardList,
+            description:
+                "Review teacher workloads and assign eligible subjects within the selected teaching assignment period before generating a timetable.",
+            roles: ["Program Head", "Users with Schedules permission", "Admin", "Superuser", "Superadmin"],
+            features: [
+                "Teacher assignment view filtered by the selected department where applicable",
+                "Manual subject assignment with qualification, certification, preparation, and load checks",
+                "Optional subject auto-assignment and assignment removal",
+                "Assignment constraints and active-period management",
+            ],
+            steps: [
+                {
+                    stepNumber: 1,
+                    title: "Open the Active Assignment Period",
+                    description: "Assignments are saved under a teaching assignment period.",
+                    details: [
+                        "Open Teachers assignment from the sidebar. If you have Schedules or Admin access, you can select the period through Assignment Periods; the page uses the active period.",
+                        "If you are a Program Head without Assignment Periods access, ask an Admin to create and activate the needed period. If the page says there are multiple active periods, ask an Admin to leave only the intended period active.",
+                        "Program Heads work with the department linked to their account. Users who can choose a department should check that the correct one is selected.",
+                    ],
+                },
+                {
+                    stepNumber: 2,
+                    title: "Choose a Teacher and Review Their Workload",
+                    description: "Select a teacher before adding or removing subject assignments.",
+                    details: [
+                        "Use the search, filters, and department selection available on the teacher list to find a teacher.",
+                        "Select the teacher row to open their assignment details. Review current subjects, assigned units, preparation count, load limit, and remaining capacity.",
+                        "Check the teacher's approved Academic Qualifications (AQ), preferences, and Faculty Competency Certification Exam (FCCE) status when shown.",
+                    ],
+                },
+                {
+                    stepNumber: 3,
+                    title: "Assign a Subject to the Selected Teacher",
+                    description: "Add a subject only after checking that its requirements fit the teacher and period.",
+                    details: [
+                        "From the unassigned subjects list, select the subject you want to assign. The 'Assign Subject' form shows the selected teacher and subject details.",
+                        "Review the Academic Year / Semester, the teacher's approved AQs, preferred subjects, and the subject's required AQs and FCCE result.",
+                        "Review projected preparation and load before saving. A warning may ask you to confirm when requirements or standard limits are not met; do not continue unless the assignment is approved.",
+                        "If the teacher would exceed the allowed maximum overload, choose another teacher or subject instead.",
                     ],
                 },
                 {
                     stepNumber: 4,
-                    title: "Bulk Import or Export Pre-assignments via Excel",
-                    description: "Manage large-scale faculty load pre-assignments using Excel spreadsheets.",
+                    title: "Remove an Assignment or Change It",
+                    description: "Update an existing assignment when the teacher or subject changes.",
                     details: [
-                        "Click the Excel / Import button to download the Pre-assignment Excel template with the correct column headers.",
-                        "Enter Teacher PSCS (Personal Standard Classification System) IDs, Section Codes, and Course Codes in the designated columns — do not rename or reorder headers.",
-                        "Upload the completed .xlsx file and review the row-by-row validation summary for any missing fields, duplicate assignments, unit overloads, or AQ (Academic Qualification) mismatches.",
-                        "Click 'Import' to commit all valid rows, or click 'Export' to download the current template as an Excel workbook for backup or distribution.",
+                        "Select the teacher and locate the subject in their assigned-subject list.",
+                        "Use the remove control and confirm the removal. The subject can then be assigned to another teacher.",
+                        "To change the subject or teacher, remove the old assignment and create the corrected assignment.",
                     ],
                 },
                 {
                     stepNumber: 5,
-                    title: "Use Pre-assignments in Schedule Generation",
-                    description: "Ensure pre-assignments are respected when running the timetable generator.",
+                    title: "Use Auto-assign Subjects When Appropriate",
+                    description: "The page can suggest and save assignments for subjects that do not yet have a teacher.",
                     details: [
-                        "Before generating a schedule, verify that all desired pre-assignments are saved in the active template.",
-                        "The scheduler prioritizes pre-assigned teacher-to-subject bindings during Stage 2 (Subject Mapping).",
-                        "If a pre-assigned teacher is unavailable for a required slot, the engine may still place the class as unassigned — review and resolve manually.",
-                        "After schedule generation, compare the final timetable against your pre-assignments to confirm all locked bindings were honored.",
+                        "Open the page actions menu and select 'Auto-assign Subjects'. Review the confirmation before starting.",
+                        "The matching uses current program counts, active teachers, teacher preferences, approved AQs, passed FCCE records, and workload limits.",
+                        "Suitable matches are saved as pre-assignments. Subjects without a suitable teacher remain unassigned. This action does not create timetable entries or room bookings.",
+                        "Review the completion counts, then inspect the teacher assignments and resolve any remaining subjects manually.",
+                    ],
+                },
+                {
+                    stepNumber: 6,
+                    title: "Check Constraints and Prepare for Schedule Generation",
+                    description: "Make sure the period includes the right curriculum and that the assignment data is ready.",
+                    details: [
+                        "Use the constraints control to review the curricula and year levels included in the period. Save any needed changes.",
+                        "Confirm teacher assignments, subject requirements, and load/preparation counts before leaving the page.",
+                        "When ready, open Schedules to generate a timetable. Review the generated timetable separately; teacher pre-assignments do not guarantee that every class can fit into a valid time and room.",
+                        "Users with Schedules permission can open the page actions menu and choose 'Delete Pre-assignment'. Deleting a template permanently removes its assignment period and assignments; confirm only when they are no longer needed.",
                     ],
                 },
             ],
@@ -1179,11 +1330,11 @@ export default function HelpPage() {
         },
         {
             id: "fcce",
-            title: "FCCE (Faculty Class & Course Evaluation)",
+            title: "FCCE (Faculty Competency Certification Exam)",
             route: "/fcce",
             icon: HiDocumentReport,
             description:
-                "Manage Faculty Class & Course Evaluation (FCCE) records across academic terms, including term creation, record management, Excel bulk operations, unmatched record tracking, and archiving workflows.",
+                "Manage Faculty Competency Certification Exam (FCCE) records across academic terms, including term creation, record management, Excel bulk operations, unmatched record tracking, and archiving workflows.",
             roles: ["Academic Head"],
             features: [
                 "Two dedicated workspace tabs: FCCE Term Management and FCCE Management",
@@ -1193,21 +1344,21 @@ export default function HelpPage() {
                 "Unmatched records view to isolate records with invalid PSCS IDs or missing teacher data",
                 "Archive and unarchive workflows for historical FCCE term records",
                 "Search, sort, and paginate across all FCCE records with archive status filtering",
-                "Note: FCCE = Faculty Class & Course Evaluation, PSCS = Personal Standard Classification System, AY = Academic Year, CRUD = Create, Read, Update, Delete",
+                "Note: FCCE = Faculty Competency Certification Exam, PSCS = Personal Standard Classification System, AY = Academic Year, CRUD = Create, Read, Update, Delete",
             ],
             tabs: [
                 {
                     tabId: "fcce-term-management",
                     tabName: "FCCE Term Management Tab",
                     summary:
-                        "Create and manage Academic Year / Semester terms, add individual FCCE records, and link evaluations to specific academic periods.",
+                        "Create and manage Academic Year / Semester terms, add individual FCCE records, and link certification exam results to specific academic periods.",
                     steps: [
                         {
                             stepNumber: 1,
                             title: "Browse Existing Academic Years",
                             description: "View all configured academic year and semester combinations.",
                             details: [
-                                "Open the FCCE (Faculty Class & Course Evaluation) module from the left sidebar — it defaults to the 'FCCE Term Management' tab.",
+                                "Open the FCCE (Faculty Competency Certification Exam) module from the left sidebar — it defaults to the 'FCCE Term Management' tab.",
                                 "The table lists all Academic Year / Semester codes (e.g., 202425T1) sorted by most recent.",
                                 "Use the search bar to filter by AY-Semester code, or click column headers to sort ascending or descending.",
                                 "Each row shows the AY-Semester code and a 'View Records' button to navigate to that term's FCCE detail page.",
@@ -1228,7 +1379,7 @@ export default function HelpPage() {
                         {
                             stepNumber: 3,
                             title: "Add an Individual FCCE Record",
-                            description: "Manually add a faculty evaluation record to the selected academic term.",
+                            description: "Manually add a faculty certification exam record to the selected academic term.",
                             details: [
                                 "Click '+ Add FCCE Record' to open the record creation modal.",
                                 "Enter or search the Teacher's PSCS (Personal Standard Classification System) ID — the system validates against the registered teacher roster.",
@@ -1244,7 +1395,7 @@ export default function HelpPage() {
                             description: "Navigate to a term's detail page to manage its FCCE records.",
                             details: [
                                 "Click the 'View Records' button on any Academic Year row to open the term detail page.",
-                                "The detail page shows all FCCE (Faculty Class & Course Evaluation) records for that term with search, sort, and pagination controls.",
+                                "The detail page shows all Faculty Competency Certification Exam records for that term with search, sort, and pagination controls.",
                                 "From here you can add, edit, or delete individual records, or use Excel import/export for bulk operations.",
                                 "Click the back arrow to return to the Term Management overview.",
                             ],
@@ -1264,14 +1415,14 @@ export default function HelpPage() {
                             details: [
                                 "Open the 'FCCE Management' tab to access the central FCCE workspace.",
                                 "Use the view mode toggle buttons at the top: 'ALL' shows every FCCE record, 'UNMATCHED' isolates records where the PSCS ID does not match any registered teacher.",
-                                "Note: FCCE = Faculty Class & Course Evaluation, PSCS = Personal Standard Classification System.",
+                                "Note: FCCE = Faculty Competency Certification Exam, PSCS = Personal Standard Classification System.",
                                 "The Unmatched count badge shows how many records currently have unresolved teacher data.",
                             ],
                         },
                         {
                             stepNumber: 2,
                             title: "Search, Filter, and Sort FCCE Records",
-                            description: "Locate specific evaluation records across all academic terms.",
+                            description: "Locate specific certification exam records across all academic terms.",
                             details: [
                                 "Type a PSCS ID, Course Name, or AY-Semester code into the search bar to filter records as you type.",
                                 "Use the Archive Filter dropdown to show only Active records, Archived records, or All records.",
@@ -1293,7 +1444,7 @@ export default function HelpPage() {
                         {
                             stepNumber: 4,
                             title: "Bulk Import FCCE Records via Excel",
-                            description: "Upload a large batch of evaluation records using a formatted Excel spreadsheet.",
+                            description: "Upload a large batch of certification exam records using a formatted Excel spreadsheet.",
                             details: [
                                 "Click the Excel / Import button on the toolbar to open the Excel operations modal.",
                                 "Select the 'Import' tab, then drag and drop or browse for an .xlsx file.",
@@ -1409,12 +1560,13 @@ export default function HelpPage() {
             route: "/configurations",
             icon: HiCog,
             description:
-                "Administer institutional scheduling constraints, faculty workload rules, break windows, departments, room types, RBAC (Role-Based Access Control) roles, user accounts, blacklists, and audit logs.",
-            roles: ["Academic Head"],
+                "Set scheduling rules and reference data; Admin access also includes user, role, log, and database tools.",
+            roles: ["Academic Head", "Admin", "Superuser", "Superadmin"],
             features: [
-                "9 modular configuration tabs covering academic limits, facility types, security, and auditing",
+                "Configuration tabs are limited to the permissions assigned to your role",
+                "Settings include academic limits, break periods, departments, and room types",
                 "Input validation and change detection on all system parameters",
-                "Complete audit logging of every administrative modification",
+                "Admin tabs include User Management, Logs, and Database Functions",
             ],
             tabs: [
                 {
@@ -1509,48 +1661,112 @@ export default function HelpPage() {
                 },
                 {
                     tabId: "config-security-logs",
-                    tabName: "Roles, Users, Blacklist & Logs",
+                    tabName: "Admin Tools: Users, Roles, Blacklist, Logs & Database Functions",
                     summary:
-                        "Control user access permissions, manage institutional user accounts, isolate blacklisted emails, and audit system logs.",
+                        "Manage user accounts and role access, block accounts when needed, review or export logs, and access database maintenance tools.",
+                    requiredPermissions: ["superuser"],
                     steps: [
                         {
                             stepNumber: 1,
-                            title: "Configure Roles & Users",
-                            description: "Manage RBAC permission flags and user role assignments.",
+                            title: "Manage Users and Their Roles",
+                            description: "Find user accounts, add or update records, and assign an available role.",
                             details: [
-                                "Open the 'Roles' tab to toggle module permissions per role. Note: RBAC = Role-Based Access Control.",
-                                "Open the 'Users' tab to inspect synced Microsoft accounts and assign or update their system roles.",
+                                "Open Configurations > User Management > Users. Search or sort the list to find an account.",
+                                "Use the add action to enter a user's name, email, and role; use the row's edit action to update the account or assigned role.",
+                                "Before deleting a user or changing their role, confirm the account and access change are correct. A user's role controls which modules are available.",
                             ],
                         },
                         {
                             stepNumber: 2,
-                            title: "Manage Blacklisted Accounts",
-                            description: "Restrict system access for unauthorized or separated accounts.",
+                            title: "Set Role Permissions",
+                            description: "Choose which system areas each role is allowed to use.",
                             details: [
-                                "Open the 'Blacklist' tab to add an email address to the blocked list (users matching this list are redirected to /blacklisted upon login).",
-                                "Remove an entry from the blacklist to restore access.",
+                                "Open Configurations > User Management > Roles and add or edit a role.",
+                                "Set the role name and check only the permissions it needs: Booking, Personal Schedule, Academic Qualification, Schedules, Courses, Rooms, Subjects, Teachers, MAQ, FCCE, Help, Config, and Admin.",
+                                "Save the role, then review the permission list again. A role name by itself does not grant access; the checkboxes control module access.",
+                                "Do not remove reserved system roles or grant MAQ/FCCE permissions to roles other than Academic Head.",
                             ],
                         },
                         {
                             stepNumber: 3,
-                            title: "Audit System Logs",
-                            description: "Review chronological records of all administrative actions.",
+                            title: "Manage the Blacklist",
+                            description: "Block access for an account or remove a block when access should be restored.",
                             details: [
-                                "Open the 'Logs' tab to view Timestamp, User, Action, and Details for every create, update, and delete event.",
-                                "Use the 'Search logs...' bar or sort by Timestamp, User, or Action to trace specific changes.",
+                                "Open Configurations > User Management > Blacklist and search for the email or account.",
+                                "Use the add-to-blacklist action for an account that should be blocked. Accounts on the list are denied access at sign-in.",
+                                "Use the remove action only when the block should be lifted. Confirm before deleting a user record as a separate action.",
+                            ],
+                        },
+                        {
+                            stepNumber: 4,
+                            title: "Review and Export System Logs",
+                            description: "Search for recorded changes and save a text copy when needed.",
+                            details: [
+                                "Open Configurations > Logs. Review the Timestamp, User, and Action columns; select a column heading to sort.",
+                                "Enter a search term in 'Search logs...' and select 'Refresh' to reload the results. Use the page controls to move through records.",
+                                "Select 'Export Logs' to download the matching records as a text file.",
+                                "'Truncate Logs' clears the log records. Use it only with explicit approval after considering the audit history that will be removed.",
+                            ],
+                        },
+                        {
+                            stepNumber: 5,
+                            title: "Use Database Functions Only for Approved Maintenance",
+                            description: "These actions can clear table data or restore default records and may not be reversible.",
+                            requiredPermissions: ["superuser"],
+                            details: [
+                                "Open Configurations > Database Functions and review the table group and action label before selecting anything.",
+                                "Actions can truncate data, restore the default configuration, reset roles, or remove non-Superadmin users. The exact action depends on the selected table.",
+                                "Proceed only when the maintenance task is approved and the affected data is understood. Read the confirmation carefully; do not use these controls as a normal way to edit records.",
                             ],
                         },
                     ],
                 },
             ],
         },
+        {
+            id: "superadmin_account",
+            title: "Superadmin Account",
+            route: "/configurations",
+            icon: HiShieldCheck,
+            description:
+                "Change the username and password for the local Superadmin sign-in account.",
+            roles: ["Superadmin"],
+            features: [
+                "Available only to the local Superadmin account",
+                "Username and password must both be supplied because the password hash is tied to the username",
+                "Password must contain at least 8 characters and match the confirmation field",
+            ],
+            steps: [
+                {
+                    stepNumber: 1,
+                    title: "Open the Superadmin Account Tab",
+                    description: "Use this tab only when signed in as the local Superadmin account.",
+                    details: [
+                        "Open Configurations and select 'Superadmin Account'. This tab is not shown to regular Admin or Superuser roles.",
+                        "Enter the new username and a new password of at least 8 characters, then enter the same password again in Confirm new password.",
+                        "Check that the password match message is shown, then submit and complete the confirmation countdown to save.",
+                        "Store the new credentials securely. You will need the updated username and password for the next local Superadmin sign-in.",
+                    ],
+                },
+            ],
+        },
     ];
 
-    const filteredModules = modules.filter((mod) => {
-        // Only show modules the user has permission to access
-        if (accessibleModuleIds.length > 0 && !accessibleModuleIds.includes(mod.id)) {
-            return false;
-        }
+    const accessibleModuleIds = permissions
+        ? getAccessibleModuleIds(permissions, roleName, isProgramHead)
+        : [];
+    const accessibleModules = permissions
+        ? modules
+            .filter((mod) => accessibleModuleIds.includes(mod.id))
+            .map((mod) => ({
+                ...mod,
+                tabs: mod.tabs?.filter((tab) =>
+                    (tab.requiredPermissions ?? []).every((permission) => permissions[permission])
+                ),
+            }))
+        : [];
+
+    const filteredModules = accessibleModules.filter((mod) => {
         const q = debouncedSearch.toLowerCase();
         if (!q) return true;
         return (
@@ -1581,12 +1797,36 @@ export default function HelpPage() {
         );
     });
 
-    const currentModule = modules.find((m) => m.id === activeModuleId) || modules[0];
+    const currentModule =
+        accessibleModules.find((module) => module.id === activeModuleId) ??
+        accessibleModules[0] ??
+        modules[0];
     const CurrentIcon = currentModule.icon;
+    const currentModuleFeatures = [...currentModule.features];
+    if (currentModule.id === "subjects" && permissions?.academic_qualification) {
+        currentModuleFeatures.push(
+            "Subject AQ (Academic Qualification) rules link subjects to qualified teachers."
+        );
+    }
+    if (currentModule.id === "teachers" && permissions?.academic_qualification) {
+        currentModuleFeatures.push(
+            "Teacher AQ (Academic Qualification) review includes Approved, Pending, and Denied records."
+        );
+    }
+    if (currentModule.id === "teacher_assignment") {
+        currentModuleFeatures.push(
+            "Teacher assignments are saved under the selected active Assignment Period."
+        );
+    }
+    if (currentModule.id === "configurations" && permissions?.superuser) {
+        currentModuleFeatures.push(
+            "Superuser access also includes user, role, blacklist, audit-log, and database maintenance tools."
+        );
+    }
 
     const handleSelectModule = (moduleId: string) => {
         setActiveModuleId(moduleId);
-        const targetMod = modules.find((m) => m.id === moduleId);
+        const targetMod = accessibleModules.find((module) => module.id === moduleId);
         if (targetMod?.tabs && targetMod.tabs.length > 0) {
             setActiveSubTabId(targetMod.tabs[0].tabId);
         } else {
@@ -1603,9 +1843,12 @@ export default function HelpPage() {
             currentModule.tabs[0]
             : null;
 
-    const displayedSteps: DetailedStep[] = currentSubTab
-        ? currentSubTab.steps
-        : currentModule.steps || [];
+    const moduleSteps = currentSubTab ? currentSubTab.steps : currentModule.steps || [];
+    const displayedSteps: DetailedStep[] = permissions
+        ? moduleSteps.filter((step) =>
+            (step.requiredPermissions ?? []).every((permission) => permissions[permission])
+        )
+        : [];
 
     const renderStep = (step: DetailedStep) => (
         <div
@@ -1662,6 +1905,28 @@ export default function HelpPage() {
                         <div className="text-sm text-gray-500 dark:text-gray-400">Loading Help Guide...</div>
                     </div>
                 </div>
+            ) : permissions === null ? (
+                <div className="flex h-full items-center justify-center">
+                    <div className="max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center shadow-sm dark:border-red-900 dark:bg-gray-800">
+                        <h2 className="text-lg font-semibold text-red-700 dark:text-red-300">
+                            Unable to load your role access
+                        </h2>
+                        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+                            Help guides are hidden until your permissions can be confirmed. Refresh the page or contact your administrator.
+                        </p>
+                    </div>
+                </div>
+            ) : !permissions.help ? (
+                <div className="flex h-full items-center justify-center">
+                    <div className="max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-center shadow-sm dark:border-gray-700 dark:bg-gray-800">
+                        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                            Help access is not enabled for your role
+                        </h2>
+                        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+                            Ask your administrator to enable Help access if you need these guides.
+                        </p>
+                    </div>
+                </div>
             ) : (
                 <>
             {/* Fixed Top Header Banner */}
@@ -1681,12 +1946,12 @@ export default function HelpPage() {
                                     {roleName}
                                 </span>
                                 <p className="text-blue-100 text-xs sm:text-sm max-w-2xl">
-                                    {permissions ? getRoleDescription(permissions, roleName) : "Browse the available modules below to learn how to use AceHub."}
+                                    {getRoleDescription(accessibleModules.map((module) => module.title))}
                                 </p>
                             </div>
                         )}
                         <p className="text-blue-100 text-xs sm:text-sm max-w-2xl">
-                            Select any system module to view authorized roles, tab functions, Excel workflows, and step-by-step instructions.
+                            Select an available module for its ordered steps. The first-time system setup guide is grouped into phases.
                         </p>
                     </div>
 
@@ -1804,30 +2069,15 @@ export default function HelpPage() {
 
                     <hr className="border-gray-200 dark:border-gray-700" />
 
-                    {/* Authorized Roles */}
+                    {/* Role Access */}
                     <div>
                         <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2.5">
-                            Authorized User Roles
+                            Your Role Access
                         </h3>
                         <div className="flex flex-wrap gap-2">
-                            {currentModule.roles.map((role, idx) => {
-                                const isCurrentUser = roleName.toLowerCase() === role.toLowerCase()
-                                    || (roleName.toLowerCase().includes("academic") && role.toLowerCase().includes("academic"))
-                                    || (roleName.toLowerCase().includes("super") && role.toLowerCase().includes("academic"));
-                                return (
-                                    <span
-                                        key={idx}
-                                        className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
-                                            isCurrentUser
-                                                ? "bg-green-100 dark:bg-green-950/60 text-green-800 dark:text-green-300 border-green-300 dark:border-green-700 shadow-sm"
-                                                : "bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/70"
-                                        }`}
-                                    >
-                                        {role}
-                                        {isCurrentUser && " (You)"}
-                                    </span>
-                                );
-                            })}
+                            <span className="rounded-full border border-green-300 bg-green-100 px-3 py-1 text-xs font-medium text-green-800 shadow-sm dark:border-green-700 dark:bg-green-950/60 dark:text-green-300">
+                                {roleName || "Assigned role"} (You)
+                            </span>
                         </div>
                     </div>
 
@@ -1837,7 +2087,7 @@ export default function HelpPage() {
                             Key Features & Capabilities
                         </h3>
                         <ul className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            {currentModule.features.map((feature, idx) => (
+                            {currentModuleFeatures.map((feature, idx) => (
                                 <li
                                     key={idx}
                                     className="p-3.5 bg-gray-50 dark:bg-gray-900/50 rounded-xl border border-gray-200 dark:border-gray-700 text-sm text-gray-700 dark:text-gray-200 flex items-start gap-2.5"
