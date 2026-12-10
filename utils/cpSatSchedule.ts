@@ -17,6 +17,7 @@ export interface CpSatSchedulingEntry {
   sectionConflictGroups?: string[];
   subjectId: string;
   teacherId: string | null;
+  teacherOptions?: string[];
   durationMinutes: number;
   candidates: CpSatPlacementCandidate[];
 }
@@ -54,6 +55,7 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
   isBreakTime: (day: string, startTime: string, endTime: string) => boolean;
   getRooms: (entry: T) => readonly CpSatRoomOption[];
   getPreferencePenalty: (entry: T) => number;
+  getTeacherOptions?: (entry: T) => readonly string[] | undefined;
   maxCandidatesPerDay?: number;
 }
 
@@ -189,7 +191,11 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
         allowedTimeGroups.length > 0 ? allowedTimeGroups : restrictedTimeGroups,
         maxCandidatesPerDay,
       );
-      if (allowedTimeGroups.length > 0 && restrictedTimeGroups.length > 0) {
+      if (
+        allowedTimeGroups.length > 0 &&
+        restrictedTimeGroups.length > 0 &&
+        dayCandidates.length < maxCandidatesPerDay
+      ) {
         dayCandidates.push(...selectCandidates(restrictedTimeGroups, 1));
       }
       const isBreakCandidate = (candidate: CpSatPlacementCandidate) =>
@@ -202,17 +208,27 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
         const bestBreakCandidate = timeGroups
           .flatMap(({ placements }) => placements)
           .find(isBreakCandidate);
-        if (bestBreakCandidate) dayCandidates.push(bestBreakCandidate);
+        if (bestBreakCandidate && dayCandidates.length < maxCandidatesPerDay) {
+          dayCandidates.push(bestBreakCandidate);
+        }
       }
       dayGroups.push(dayCandidates);
     }
 
     const id = getComponentKey(entry);
+    const teacherOptions = Array.from(
+      new Set(options.getTeacherOptions?.(entry) ?? []),
+    );
     return {
       id,
       sectionCode: entry.sectionCode,
       subjectId: entry.subjectId,
       teacherId: entry.teacherId,
+      ...(teacherOptions.length > 1 &&
+      entry.teacherId !== null &&
+      teacherOptions.includes(entry.teacherId)
+        ? { teacherOptions }
+        : {}),
       durationMinutes,
       candidates: dayGroups.flat(),
     };

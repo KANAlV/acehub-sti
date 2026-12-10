@@ -1047,6 +1047,7 @@ export default function ScheduleManagement() {
       tertiaryTerm,
       shsTerm,
       allSubjects.map((subject) => subject.program_code || ""),
+      allSubjects,
     );
     console.log("=== GENERATED SECTIONS RESULT ===", sectionRes);
 

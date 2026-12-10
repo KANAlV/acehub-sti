@@ -103,16 +103,23 @@ export const filterAlphanumericDashUnderscoreComma = (str: string): string =>
         .replace(/\s+/g, " ");
 
 const PROGRAM_CODE_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
-const PROGRAM_NAME_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
+const PROGRAM_NAME_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _(),\[\]-]+$/;
+
+export const PROGRAM_NAME_MAX_LENGTH = 300;
 
 export const filterProgramCodeName = (str: string): string =>
     str.replace(/[^a-zA-Z0-9 _()\[\]-]/g, "").replace(/\s+/g, " ");
+
+export const filterProgramName = (str: string): string =>
+    str.replace(/[^a-zA-Z0-9 _(),\[\]-]/g, "").replace(/\s+/g, " ");
 
 export const isValidProgramCode = (value: string): boolean =>
     typeof value === "string" && PROGRAM_CODE_PATTERN.test(value.trim());
 
 export const isValidProgramName = (value: string): boolean =>
-    typeof value === "string" && PROGRAM_NAME_PATTERN.test(value.trim());
+    typeof value === "string" &&
+    value.length <= PROGRAM_NAME_MAX_LENGTH &&
+    PROGRAM_NAME_PATTERN.test(value.trim());
 
 export const isValidStudentCount = (value: unknown): value is number =>
     typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 500;

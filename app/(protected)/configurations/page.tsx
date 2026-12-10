@@ -76,6 +76,11 @@ export default function Configuration() {
   const normalizedRoleName = userRoleName.trim().toLowerCase();
   const canAccessDatabaseFunctions =
     isSuperadmin || ["admin", "superuser"].includes(normalizedRoleName);
+  const canAccessDepartments =
+    permissions?.config ||
+    permissions?.superuser ||
+    ["admin", "superuser"].includes(normalizedRoleName) ||
+    isSuperadmin;
   useEffect(() => {
     async function fetchPermissions() {
       setUserRoleName("");
@@ -129,14 +134,16 @@ export default function Configuration() {
   const availableMainTabs = useMemo(() => {
     const tabs: string[] = [];
 
-    if (permissions?.config && !isSuperadmin) {
+    if (permissions?.config) {
       tabs.push(
         "break-periods",
         "faculty-load",
         "class-settings",
         "room-types",
-        "departments",
       );
+    }
+    if (canAccessDepartments) {
+      tabs.push("departments");
     }
     if (permissions?.superuser) {
       tabs.push("user-management", "logs");
@@ -152,6 +159,7 @@ export default function Configuration() {
   }, [
     permissions?.config,
     permissions?.superuser,
+    canAccessDepartments,
     isSuperadmin,
     canAccessDatabaseFunctions,
   ]);
@@ -228,7 +236,7 @@ export default function Configuration() {
           }}
         >
           {/* Tabs: Visible when permissions.config is true */}
-          {permissions.config && !isSuperadmin && (
+          {permissions.config && (
             <TabItem
               active={activeTabKey === "break-periods"}
               title="Break Periods"
@@ -238,7 +246,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && !isSuperadmin && (
+          {permissions.config && (
             <TabItem
               active={activeTabKey === "faculty-load"}
               title="Faculty Load"
@@ -248,7 +256,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && !isSuperadmin && (
+          {permissions.config && (
             <TabItem
               active={activeTabKey === "class-settings"}
               title="Class Settings"
@@ -262,7 +270,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && !isSuperadmin && (
+          {permissions.config && (
             <TabItem
               active={activeTabKey === "room-types"}
               title="Room Types"
@@ -272,8 +280,8 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {/* New Departments Tab under config permissions */}
-          {permissions.config && !isSuperadmin && (
+          {/* Departments are available to configuration and admin users */}
+          {canAccessDepartments && (
             <TabItem
               active={activeTabKey === "departments"}
               title="Departments"

@@ -1,3 +1,5 @@
+import { getSectionSubjectOfferingKey } from "./autoScheduleTeacherAssignments.ts";
+
 export interface PreassignmentCurriculumSelection {
   curriculumId: string;
   curriculumVersion: string;
@@ -13,6 +15,14 @@ export interface PreassignmentGenerationConfig {
 export interface TemplateTeacherAssignment {
   teacher_id: string;
   subject_id: string;
+  section_code?: string | null;
+  is_active?: boolean;
+}
+
+export interface SectionSubjectAssignmentStatus {
+  subject_id: string;
+  section_code?: string | null;
+  is_active?: boolean;
 }
 
 const allYearLevels = ["1", "2", "3", "4", "11", "12"];
@@ -96,18 +106,44 @@ export function parsePreassignmentGenerationConfig(
   };
 }
 
-export function buildTemplateTeacherBySubject(
+export function buildTemplateTeacherBySectionSubject(
   assignments: TemplateTeacherAssignment[],
 ): Map<string, string> {
-  const teacherBySubject = new Map<string, string>();
+  const teacherBySectionSubject = new Map<string, string>();
   for (const assignment of assignments) {
-    const assignedTeacher = teacherBySubject.get(assignment.subject_id);
+    const sectionCode = assignment.section_code?.trim();
+    if (assignment.is_active === false || !sectionCode) continue;
+
+    const key = getSectionSubjectOfferingKey(
+      sectionCode,
+      assignment.subject_id,
+    );
+    const assignedTeacher = teacherBySectionSubject.get(key);
     if (assignedTeacher && assignedTeacher !== assignment.teacher_id) {
       throw new Error(
-        `The selected template assigns subject ${assignment.subject_id} to multiple teachers.`,
+        `The selected template assigns subject ${assignment.subject_id} in section ${sectionCode} to multiple teachers.`,
       );
     }
-    teacherBySubject.set(assignment.subject_id, assignment.teacher_id);
+    teacherBySectionSubject.set(key, assignment.teacher_id);
   }
-  return teacherBySubject;
+  return teacherBySectionSubject;
+}
+
+export function getAssignedSectionSubjectKeys(
+  assignments: SectionSubjectAssignmentStatus[],
+): Set<string> {
+  return new Set(
+    assignments
+      .filter(
+        (assignment) =>
+          assignment.is_active !== false &&
+          Boolean(assignment.section_code?.trim()),
+      )
+      .map((assignment) =>
+        getSectionSubjectOfferingKey(
+          assignment.section_code!.trim(),
+          assignment.subject_id,
+        ),
+      ),
+  );
 }

@@ -53,6 +53,7 @@ export default async function TeacherAssignmentTermPage({
         initialDepartment={department || undefined}
         canChooseDepartment={access.isAdmin}
         canDeleteTemplate={access.hasScheduleAccess}
+        canManageCurriculumConstraints={access.hasScheduleAccess}
       />
     </main>
   );

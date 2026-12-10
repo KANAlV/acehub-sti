@@ -88,6 +88,13 @@ const DAYS_OF_WEEK = [
   { id: 6, name: "Saturday" },
 ];
 
+const AVAILABILITY_TIME_OPTIONS = Array.from({ length: 31 }, (_, index) => {
+  const totalMinutes = 7 * 60 + index * 30;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+});
+
 const DEFAULT_FULLTIME_AVAILABILITY: AvailabilitySlot[] = [
   {
     day: "[Mon - Fri]",
@@ -2381,12 +2388,17 @@ export default function TeachersManagement() {
                     >
                       Start Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="add_avail_start"
-                      type="time"
                       value={addAvailStart}
                       onChange={(e) => setAddAvailStart(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <div>
@@ -2396,12 +2408,17 @@ export default function TeachersManagement() {
                     >
                       End Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="add_avail_end"
-                      type="time"
                       value={addAvailEnd}
                       onChange={(e) => setAddAvailEnd(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <Button
@@ -2699,12 +2716,17 @@ export default function TeachersManagement() {
                     >
                       Start Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="edit_avail_start"
-                      type="time"
                       value={editAvailStart}
                       onChange={(e) => setEditAvailStart(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <div>
@@ -2714,12 +2736,17 @@ export default function TeachersManagement() {
                     >
                       End Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="edit_avail_end"
-                      type="time"
                       value={editAvailEnd}
                       onChange={(e) => setEditAvailEnd(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <Button

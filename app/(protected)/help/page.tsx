@@ -673,7 +673,7 @@ export default function HelpPage() {
                             description: "Create a tertiary program entry with 1st to 4th year student counts.",
                             details: [
                                 "Click '+ Add Program' in the upper-right toolbar.",
-                                "Enter the Program Code (up to 13 characters, e.g., BSIT) and full Program Name (up to 100 characters).",
+                                "Enter the Program Code (up to 13 characters, e.g., BSIT) and full Program Name (up to 300 characters).",
                                 "Enter enrolled student counts for 1st Year, 2nd Year, 3rd Year, and 4th Year (max 1,000 per year).",
                                 "Click 'Save' to add the program.",
                             ],

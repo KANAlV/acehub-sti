@@ -41,10 +41,12 @@ import { useMsal } from "@azure/msal-react";
 import ExcelJS from "exceljs";
 import {
   filterProgramCodeName,
+  filterProgramName,
   filterNumeric,
   isValidProgramCode,
   isValidProgramName,
   parseWholeStudentCount,
+  PROGRAM_NAME_MAX_LENGTH,
 } from "@/utils/validation";
 import {
   fetchPrograms,
@@ -177,14 +179,14 @@ export default function SHSProgramsManagement() {
   };
 
   const handleProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawVal = e.target.value.slice(0, 100);
-    const val = filterProgramCodeName(rawVal);
+    const rawVal = e.target.value.slice(0, PROGRAM_NAME_MAX_LENGTH);
+    const val = filterProgramName(rawVal);
     setInputProgramName(val);
   };
 
   const handleEditProgramNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawVal = e.target.value.slice(0, 100);
-    const val = filterProgramCodeName(rawVal);
+    const rawVal = e.target.value.slice(0, PROGRAM_NAME_MAX_LENGTH);
+    const val = filterProgramName(rawVal);
     setEditProgramName(val);
   };
 
@@ -1104,7 +1106,7 @@ export default function SHSProgramsManagement() {
               <TextInput
                 id="program_name"
                 placeholder="e.g. Science, Technology, Engineering, and Mathematics"
-                maxLength={100}
+                maxLength={PROGRAM_NAME_MAX_LENGTH}
                 value={inputProgramName}
                 onChange={handleProgramNameChange}
               />
@@ -1175,7 +1177,7 @@ export default function SHSProgramsManagement() {
               </div>
               <TextInput
                 id="edit_program_name"
-                maxLength={100}
+                maxLength={PROGRAM_NAME_MAX_LENGTH}
                 value={editProgramName}
                 onChange={handleEditProgramNameChange}
               />

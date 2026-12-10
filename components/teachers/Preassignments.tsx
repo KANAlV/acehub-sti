@@ -902,39 +902,7 @@ export default function PreassignmentTemplatesManagement() {
                           : "rounded-r-lg border-l border-gray-500 bg-gray-200 text-gray-600 hover:bg-gray-300 dark:border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span>ALL</span>
-                        {(() => {
-                          const statuses = programs.map(
-                            getProgramCurriculumStatus,
-                          );
-                          const allComplete =
-                            statuses.length > 0 &&
-                            statuses.every((status) => status === "complete");
-                          const allMissing =
-                            statuses.length > 0 &&
-                            statuses.every((status) => status === "missing");
-                          if (allComplete) {
-                            return (
-                              <Tooltip content="All courses have complete curricula and selected levels">
-                                <HiCheck className="h-4 w-4 shrink-0 cursor-help text-green-400" />
-                              </Tooltip>
-                            );
-                          }
-                          if (allMissing) {
-                            return (
-                              <Tooltip content="No courses have their curriculum">
-                                <HiX className="h-4 w-4 shrink-0 cursor-help text-red-400" />
-                              </Tooltip>
-                            );
-                          }
-                          return (
-                            <Tooltip content="Some courses are missing curricula or need each year level selected exactly once">
-                              <HiExclamation className="h-4 w-4 shrink-0 cursor-help text-yellow-400" />
-                            </Tooltip>
-                          );
-                        })()}
-                      </div>
+                      <span>ALL</span>
                     </button>
 
                     {programs.map((program) => {
