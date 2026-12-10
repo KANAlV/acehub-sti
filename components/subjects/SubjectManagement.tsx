@@ -59,6 +59,7 @@ import {
   fetchSubjects,
   fetchSubjectsCount,
   createSubject,
+  createSubjectsBatch,
   updateSubject,
   deleteSubject,
   fetchPrograms,
@@ -71,6 +72,7 @@ import {
   CurriculumRecord,
   SubjectRecord,
   SubjectInput,
+  SubjectImportBatchItem,
   SubjectAQClusterRecord,
 } from "@/app/actions/system";
 
@@ -1231,6 +1233,8 @@ export default function SubjectsManagement() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
+      const subjectsToCreate: SubjectImportBatchItem[] = [];
+
       for (const item of rowsToProcess) {
         const departmentKey = item.department.trim().toLowerCase();
         let department = departmentByName.get(departmentKey);
@@ -1248,7 +1252,8 @@ export default function SubjectsManagement() {
           appendImportLog(`Department "${department}" created.`);
         }
 
-        const payload: SubjectInput = {
+        subjectsToCreate.push({
+          rowNum: item.rowNum,
           curriculum: item.curr,
           program_code: item.prog,
           department,
@@ -1258,21 +1263,41 @@ export default function SubjectsManagement() {
           lab_units: item.lab,
           lab_type: item.labTypeId,
           year_term: item.yearTerm,
-        };
+        });
+      }
 
-        const res = await createSubject(actor, payload);
-        if (res?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.name} / ${item.code}): Imported successfully.`);
-        } else {
-          const errorMsg = res?.error || "Creation failed.";
-          if (errorMsg.includes("duplicate key") || errorMsg.includes("subjects_cur_sub_constraint")) {
-            appendImportLog(`Row ${item.rowNum} (${item.code}): Skipped. Subject already exists in the system.`);
-          } else {
-            appendImportLog(`Row ${item.rowNum} (${item.code}): Failed to create subject: ${errorMsg}`);
+      for (let start = 0; start < subjectsToCreate.length; start += 10) {
+        const batch = subjectsToCreate.slice(start, start + 10);
+        const batchResult = await createSubjectsBatch(actor, batch);
+
+        if (!batchResult.success) {
+          const errorMsg = batchResult.error || "Subject batch creation failed.";
+          batch.forEach((item) => {
+            appendImportLog(`Row ${item.rowNum} (${item.course_code}): Failed to create subject: ${errorMsg}`);
             failCount++;
-          }
+          });
+          continue;
         }
+
+        const resultsByIndex = new Map(
+          batchResult.results.map((result) => [result.inputIndex, result]),
+        );
+
+        batch.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
+            successCount++;
+            appendImportLog(`Row ${item.rowNum} (${item.course_name} / ${item.course_code}): Imported successfully.`);
+          } else {
+            const errorMsg = result?.error || "No result returned for this row.";
+            if (errorMsg.includes("duplicate key") || errorMsg.includes("subjects_cur_sub_constraint")) {
+              appendImportLog(`Row ${item.rowNum} (${item.course_code}): Skipped. Subject already exists in the system.`);
+            } else {
+              appendImportLog(`Row ${item.rowNum} (${item.course_code}): Failed to create subject: ${errorMsg}`);
+              failCount++;
+            }
+          }
+        });
       }
 
       appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);

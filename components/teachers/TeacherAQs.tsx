@@ -53,6 +53,7 @@ import { MdFolderCopy } from "react-icons/md";
 import {
   AQRecord,
   createTeacherAQ,
+  createTeacherAQBatch,
   deleteTeacherAQ,
   fetchTeacherAQRecords,
   fetchTeachers,
@@ -663,18 +664,6 @@ export default function TeacherAQs() {
       const templateTeachers =
         teacherRes?.success && Array.isArray(teacherRes.data) ? teacherRes.data : [];
 
-      // Fetch all AQ records for pre-filling existing AQ data
-      const aqRes = await fetchTeacherAQRecords(
-        undefined,
-        undefined,
-        undefined,
-        "created_at",
-        "DESC",
-        10000,
-        1,
-      );
-      const templateAqs = aqRes?.success && Array.isArray(aqRes.data) ? aqRes.data : [];
-
       const workbook = new ExcelJS.Workbook();
 
       // --- Sheet 1: Instructions ---
@@ -689,11 +678,11 @@ export default function TeacherAQs() {
         "This workbook contains 4 sheets: Instructions, TeacherAQ, AQ Cluster, and Individual AQ.",
         "",
         "STEP 1: Open the 'TeacherAQ' sheet. You will see all teachers pre-filled with their information.",
-        "Columns A-E (Teacher Code, Name, Department, Employment, Total AQ) are READ-ONLY and cannot be edited.",
+        "Columns A-D (Teacher Code, Name, Department, Employment) are READ-ONLY and cannot be edited.",
         "",
-        "STEP 2: To add Academic Qualifications (AQs) to a teacher, use columns F and G:",
-        "  - Column F (Add Cluster): Enter cluster names separated by commas (e.g., 'Bachelor of Science in Nursing, Master of Arts in Education').",
-        "  - Column G (Add Individual AQ): Enter individual AQ names separated by commas (e.g., 'TESDA NC II in Cooking, TESDA NC II in Bread and Pastry Production').",
+        "STEP 2: To add Academic Qualifications (AQs) to a teacher, use columns E and F:",
+        "  - Column E (Add Cluster): Enter cluster names separated by commas (e.g., 'Bachelor of Science in Nursing, Master of Arts in Education').",
+        "  - Column F (Add Individual AQ): Enter individual AQ names separated by commas (e.g., 'TESDA NC II in Cooking, TESDA NC II in Bread and Pastry Production').",
         "",
         "STEP 3: To find valid AQ names, refer to the 'AQ Cluster' and 'Individual AQ' sheets.",
         "  - 'AQ Cluster' sheet lists all available clusters and their entry AQs.",
@@ -701,8 +690,8 @@ export default function TeacherAQs() {
         "  - Copy the exact name from these reference sheets and paste it into the TeacherAQ sheet.",
         "",
         "STEP 4: You can add multiple AQs in a single cell by separating them with commas.",
-        "  Example for Column F: 'Cluster Name 1, Cluster Name 2'",
-        "  Example for Column G: 'Individual AQ 1, Individual AQ 2'",
+        "  Example for Column E: 'Cluster Name 1, Cluster Name 2'",
+        "  Example for Column F: 'Individual AQ 1, Individual AQ 2'",
         "",
         "STEP 5: When a cluster is added, it automatically expands to include all its entry AQs.",
         "",
@@ -710,7 +699,7 @@ export default function TeacherAQs() {
         "",
         "IMPORTANT NOTES:",
         "- Only the TeacherAQ sheet is read during import. Do not rename or delete it.",
-        "- Do not edit columns A-E in the TeacherAQ sheet. Only edit columns F and G.",
+        "- Do not edit columns A-D in the TeacherAQ sheet. Only edit columns E and F.",
         "- AQ names must match exactly as listed in the reference sheets. Typos will cause validation errors.",
         "- Status defaults to 'Approved' for all imported AQs.",
         "- Leave a cell blank if you do not want to add any AQ of that type for that teacher.",
@@ -838,30 +827,22 @@ export default function TeacherAQs() {
       // --- Sheet 4: TeacherAQ (Main editable sheet) ---
       const teacherAqSheet = workbook.addWorksheet("TeacherAQ") as WorksheetWithValidation;
 
-      // Define columns: read-only teacher info + Total AQ + editable Add Cluster + Add Individual AQ
+      // Define columns: read-only teacher info + editable Add Cluster + Add Individual AQ
       teacherAqSheet.columns = [
         { header: "Teacher Code", key: "teacher_code", width: 20 },
         { header: "Teacher Name", key: "teacher_name", width: 35 },
         { header: "Department", key: "department", width: 28 },
         { header: "Employment", key: "employment", width: 22 },
-        { header: "Total AQ", key: "total_aq", width: 14 },
         { header: "Add Cluster", key: "add_cluster", width: 45 },
         { header: "Add Individual AQ", key: "add_individual_aq", width: 45 },
       ];
-
-      // Build a map of pscs_id to AQ records
-      const aqMap = new Map<string, AQRecord[]>();
-      templateAqs.forEach((aq: AQRecord) => {
-        if (!aqMap.has(aq.pscs_id)) aqMap.set(aq.pscs_id, []);
-        aqMap.get(aq.pscs_id)!.push(aq);
-      });
 
       // Header styling
       const headerRow = teacherAqSheet.getRow(1);
       headerRow.font = { bold: true, color: { argb: "FFFFFFFF" } };
 
-      // Read-only columns (A-E) header styling
-      for (let col = 1; col <= 5; col++) {
+      // Read-only columns (A-D) header styling
+      for (let col = 1; col <= 4; col++) {
         const cell = headerRow.getCell(col);
         cell.fill = {
           type: "pattern",
@@ -870,8 +851,8 @@ export default function TeacherAQs() {
         };
         cell.font = { bold: true, color: { argb: "FF374151" } };
       }
-      // Editable columns (F-G) header styling
-      for (let col = 6; col <= 7; col++) {
+      // Editable columns (E-F) header styling
+      for (let col = 5; col <= 6; col++) {
         const editableHeader = headerRow.getCell(col);
         editableHeader.fill = {
           type: "pattern",
@@ -883,22 +864,17 @@ export default function TeacherAQs() {
 
       // Pre-fill all teachers
       templateTeachers.forEach((teacher: TeacherRecord) => {
-        const teacherAqs = aqMap.get(teacher.pscs_id || "") || [];
-        const counts = getAQStatusCountsFromRecords(teacherAqs);
-        const totalAq = counts.approved + counts.pending + counts.failed + counts.denied;
-
         const row = teacherAqSheet.addRow({
           teacher_code: teacher.teacher_code || "",
           teacher_name: teacher.full_name || "",
           department: teacher.department || "",
           employment: teacher.employment_type || "",
-          total_aq: totalAq,
           add_cluster: "",
           add_individual_aq: "",
         });
 
-        // Lock read-only columns (A-E) with gray background
-        for (let col = 1; col <= 5; col++) {
+        // Lock read-only columns (A-D) with gray background
+        for (let col = 1; col <= 4; col++) {
           const cell = row.getCell(col);
           cell.fill = {
             type: "pattern",
@@ -907,8 +883,8 @@ export default function TeacherAQs() {
           };
           cell.font = { color: { argb: "FF6B7280" } };
         }
-        // Editable columns (F-G) with light blue background hint
-        for (let col = 6; col <= 7; col++) {
+        // Editable columns (E-F) with light blue background hint
+        for (let col = 5; col <= 6; col++) {
           const cell = row.getCell(col);
           cell.fill = {
             type: "pattern",
@@ -918,10 +894,10 @@ export default function TeacherAQs() {
         }
       });
 
-      // Lock read-only columns (A-E) — data validation to prevent editing
+      // Lock read-only columns (A-D) — data validation to prevent editing
       const totalRows = templateTeachers.length;
-      for (let col = 1; col <= 5; col++) {
-        const colLetter = String.fromCharCode(64 + col); // A, B, C, D, E
+      for (let col = 1; col <= 4; col++) {
+        const colLetter = String.fromCharCode(64 + col); // A, B, C, D
         teacherAqSheet.dataValidations.add(`${colLetter}2:${colLetter}${totalRows + 1}`, {
           type: "custom",
           allowBlank: true,
@@ -961,7 +937,7 @@ export default function TeacherAQs() {
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet("AQ Export") as WorksheetWithValidation;
 
-      // Same columns as template: read-only teacher info + Total AQ + existing AQs
+      // Export columns: read-only teacher info + Total AQ + existing AQs
       worksheet.columns = [
         { header: "Teacher Code", key: "teacher_code", width: 20 },
         { header: "Teacher Name", key: "teacher_name", width: 35 },
@@ -1393,26 +1369,50 @@ export default function TeacherAQs() {
       const readyRowCount = new Set(rowsToProcess.map((item) => item.rowNumber)).size;
       appendImportLog(`${readyRowCount} row(s) ready to import.`);
 
-      // Process each row asynchronously
-      for (const item of rowsToProcess) {
-        const customAqCode = `AQ-${Date.now()}-${item.rowNumber}`;
-        const aqContents: Record<string, JSONValue> = {
-          custom_aq_id: customAqCode,
-        };
+      for (let start = 0; start < rowsToProcess.length; start += 10) {
+        const batch = rowsToProcess.slice(start, start + 10);
+        const batchTime = Date.now();
+        const res = await createTeacherAQBatch(
+          batch.map((item, index) => ({
+            rowNum: item.rowNumber,
+            pscs_id: item.pscsId,
+            aq: item.aqName,
+            contents: {
+              custom_aq_id: `AQ-${batchTime}-${item.rowNumber}-${start + index}`,
+            },
+            approved: item.status,
+          })),
+        );
 
-        const res = await createTeacherAQ(item.pscsId, item.aqName, aqContents, item.status);
-        if (res?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): Imported successfully.`);
-          // Add newly created AQ to the existing set to prevent duplicates within the same import batch
-          const key = `${item.pscsId}|||${item.aqName.toUpperCase()}`;
-          existingAqSet.add(key);
-        } else {
-          appendImportLog(
-            `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${res?.error || "Creation failed."}`,
-          );
-          failCount++;
+        if (!res.success) {
+          for (const item of batch) {
+            appendImportLog(
+              `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${res.error || "Creation failed."}`,
+            );
+            failCount++;
+          }
+          continue;
         }
+
+        const resultsByIndex = new Map(
+          res.results.map((result) => [result.inputIndex, result]),
+        );
+        batch.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
+            successCount++;
+            appendImportLog(
+              `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): Imported successfully.`,
+            );
+            const key = `${item.pscsId}|||${item.aqName.toUpperCase()}`;
+            existingAqSet.add(key);
+          } else {
+            appendImportLog(
+              `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${result?.error || "Creation failed."}`,
+            );
+            failCount++;
+          }
+        });
       }
 
       // Report duplicates skipped

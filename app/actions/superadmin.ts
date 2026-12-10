@@ -72,6 +72,26 @@ async function isSuperadmin() {
   return status?.is_blacklisted !== true;
 }
 
+async function canExecuteDatabaseFunctions() {
+  if (await getSuperadminSession()) return true;
+
+  const cookieStore = await cookies();
+  const email = cookieStore.get("user_email")?.value?.trim().toLowerCase();
+  if (!email) return false;
+
+  const user = await fetchUserRole(email);
+  const roleName = user.data?.role_name?.trim().toLowerCase();
+  if (!user.success || !["admin", "superuser"].includes(roleName ?? "")) {
+    return false;
+  }
+
+  const [status] = await sql<{ is_blacklisted: boolean | null }[]>`
+    SELECT get_user_logoff_status(${email}) AS is_blacklisted;
+  `;
+
+  return status?.is_blacklisted !== true;
+}
+
 async function getSessionEmail() {
   const superadminSession = await getSuperadminSession();
   if (superadminSession) return superadminSession.superadminId;
@@ -502,10 +522,11 @@ export async function executeDatabaseFunction(
   }
 
   try {
-    if (!(await isSuperadmin())) {
+    if (!(await canExecuteDatabaseFunctions())) {
       return {
         success: false,
-        error: "Only superadmins can perform this action.",
+        error:
+          "Only local Superadmins and users with the admin or superuser role can perform this action.",
       };
     }
 
@@ -643,6 +664,14 @@ export async function updateCurrentSuperadminCredentials(
     };
   }
 
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(username)) {
+    return {
+      success: false,
+      error:
+        "Username can only contain letters, numbers, hyphens, and underscores.",
+    };
+  }
+
   const normalizedUsername = username.trim().toLowerCase();
   if (
     !normalizedUsername ||
@@ -682,6 +711,7 @@ export async function updateCurrentSuperadminCredentials(
       };
     }
 
+    await createLog(null, "superadmin credentials changed");
     return { success: true };
   } catch (error) {
     console.error("Failed to update current superadmin credentials:", error);
@@ -1010,7 +1040,7 @@ export async function authenticateSuperadmin(
 
     stage = "creating Superadmin session";
     await setSuperadminSession(login.data);
-    await createLog(null, "Break-Glass account used!");
+    await createLog(null, "Superadmin account used!");
     await purgeOldLogs();
     return { success: true };
   } catch (error) {

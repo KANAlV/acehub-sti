@@ -53,10 +53,11 @@ import {
   syncMaqClusterEntries,
   deleteMaqCluster,
   fetchMaq,
-  createMaq,
   MaqClusterWithEntriesRecord,
   MaqRecord,
   MaqClusterEntryItem,
+  createMaqBatch,
+  createMaqClusterImportBatch,
 } from "@/app/actions/system";
 import {
   filterAlphanumericDashUnderscoreComma,
@@ -663,30 +664,110 @@ export default function MaqClusterPage() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
+      type ImportTask =
+        | { type: "maq"; rowNum: number; aq: string }
+        | { type: "cluster"; rowNum: number; clusterName: string; aqs: string[] };
+
+      const importTasks: ImportTask[] = [];
       for (const item of rowsToProcess) {
-        if (!item.clusterName) {
+        if (item.clusterName) {
+          importTasks.push({
+            type: "cluster",
+            rowNum: item.rowNum,
+            clusterName: item.clusterName,
+            aqs: item.aqs,
+          });
+        } else {
           for (const aq of item.aqs) {
-            const createRes = await createMaq(actor, aq);
-            if (createRes?.success) {
-              successCount++;
-              appendImportLog(`Row ${item.rowNum} (${aq}): Imported successfully.`);
-            } else {
-              appendImportLog(`Row ${item.rowNum} (${aq}): ${createRes?.error || "Import failed."}`);
+            importTasks.push({ type: "maq", rowNum: item.rowNum, aq });
+          }
+        }
+      }
+
+      let taskIndex = 0;
+      while (taskIndex < importTasks.length) {
+        if (importTasks[taskIndex].type === "maq") {
+          const batch: { rowNum: number; aq: string }[] = [];
+          while (taskIndex < importTasks.length && batch.length < 10) {
+            const task = importTasks[taskIndex];
+            if (task.type !== "maq") break;
+            batch.push(task);
+            taskIndex++;
+          }
+
+          const res = await createMaqBatch(
+            actor,
+            batch.map(({ rowNum, aq }) => ({ rowNum, aq })),
+          );
+          if (!res.success) {
+            for (const item of batch) {
+              appendImportLog(
+                `Row ${item.rowNum} (${item.aq}): ${res.error || "Import failed."}`,
+              );
               failCount++;
             }
+            continue;
           }
-          continue;
-        }
 
-        const createRes = await createMaqCluster(actor, item.clusterName);
-        const syncRes = await syncMaqClusterEntries(actor, item.clusterName, item.aqs);
-
-        if (createRes?.success || syncRes?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.clusterName}): Imported successfully.`);
+          const resultsByIndex = new Map(
+            res.results.map((result) => [result.inputIndex, result]),
+          );
+          batch.forEach((item, index) => {
+            const result = resultsByIndex.get(index + 1);
+            if (result?.success) {
+              successCount++;
+              appendImportLog(`Row ${item.rowNum} (${item.aq}): Imported successfully.`);
+            } else {
+              appendImportLog(
+                `Row ${item.rowNum} (${item.aq}): ${result?.error || "Import failed."}`,
+              );
+              failCount++;
+            }
+          });
         } else {
-          appendImportLog(`Row ${item.rowNum} (${item.clusterName}): ${syncRes?.error || createRes?.error || "Import failed."}`);
-          failCount++;
+          const batch: { rowNum: number; clusterName: string; aqs: string[] }[] = [];
+          while (taskIndex < importTasks.length && batch.length < 10) {
+            const task = importTasks[taskIndex];
+            if (task.type !== "cluster") break;
+            batch.push(task);
+            taskIndex++;
+          }
+
+          const res = await createMaqClusterImportBatch(
+            actor,
+            batch.map(({ rowNum, clusterName, aqs }) => ({
+              rowNum,
+              clusterName,
+              aqs,
+            })),
+          );
+          if (!res.success) {
+            for (const item of batch) {
+              appendImportLog(
+                `Row ${item.rowNum} (${item.clusterName}): ${res.error || "Import failed."}`,
+              );
+              failCount++;
+            }
+            continue;
+          }
+
+          const resultsByIndex = new Map(
+            res.results.map((result) => [result.inputIndex, result]),
+          );
+          batch.forEach((item, index) => {
+            const result = resultsByIndex.get(index + 1);
+            if (result?.success) {
+              successCount++;
+              appendImportLog(
+                `Row ${item.rowNum} (${item.clusterName}): Imported successfully.`,
+              );
+            } else {
+              appendImportLog(
+                `Row ${item.rowNum} (${item.clusterName}): ${result?.error || "Import failed."}`,
+              );
+              failCount++;
+            }
+          });
         }
       }
 

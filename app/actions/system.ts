@@ -2432,6 +2432,10 @@ export interface SubjectInput {
   year_term?: string | null;
 }
 
+export interface SubjectImportBatchItem extends SubjectInput {
+  rowNum: number;
+}
+
 export interface SubjectRecord {
   subject_id: string;
   curriculum: string | null;
@@ -2656,6 +2660,55 @@ export async function createSubject(actor: string, input: SubjectInput) {
   }
 }
 
+export async function createSubjectsBatch(
+  actor: string,
+  items: SubjectImportBatchItem[],
+) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.subjects_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog(
+            "",
+            "create_subject",
+            `course_code: '${item.course_code}', course_name: '${item.course_name}'`,
+          );
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create subjects batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create subject records.",
+      results: [],
+    };
+  }
+}
+
 /* UPDATE - UPDATE SUBJECT */
 export async function updateSubject(
   actor: string,
@@ -2734,6 +2787,14 @@ export interface SyncSubjectAQInput {
   courseName?: string;
   programCode: string;
   aqs: string[];
+}
+
+export interface SubjectAQImportBatchItem {
+  rowNum: number;
+  courseCode: string;
+  courseName: string;
+  programCode: string;
+  aqs: (string | null)[];
 }
 
 export interface SubjectAQClusterRecord {
@@ -2892,6 +2953,55 @@ export async function syncSubjectAQ(actor: string, input: SyncSubjectAQInput) {
     return {
       success: false,
       error: (error as Error).message || "Failed to sync subject AQ entries.",
+    };
+  }
+}
+
+export async function syncSubjectAQBatch(
+  actor: string,
+  items: SubjectAQImportBatchItem[],
+) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.subject_aq_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog(
+            "",
+            "sync_subject_aq",
+            `course_code: '${item.courseCode}', program_code: '${item.programCode}', aq_count: ${item.aqs.length}`,
+          );
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to sync subject AQ batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to sync subject AQ records.",
+      results: [],
     };
   }
 }
@@ -3711,6 +3821,30 @@ export async function fetchTeacherPreassignmentsCount(
 export type JSONValue =
   string | number | boolean | null | JSONValue[] | { [key: string]: JSONValue };
 
+interface ImportBatchDbResult {
+  input_index: number;
+  row_num: number;
+  success: boolean;
+  record_id: string | null;
+  error: string | null;
+}
+
+export interface ImportBatchOutcome {
+  inputIndex: number;
+  rowNum: number;
+  success: boolean;
+  recordId?: string;
+  error?: string;
+}
+
+const MAX_IMPORT_BATCH_SIZE = 10;
+
+function importBatchSizeError(length: number): string | null {
+  return length > MAX_IMPORT_BATCH_SIZE
+    ? `Import batches may contain at most ${MAX_IMPORT_BATCH_SIZE} rows.`
+    : null;
+}
+
 export interface AQRecord {
   aq_id: string;
   pscs_id: string;
@@ -3821,6 +3955,60 @@ export async function createTeacherAQ(
     return {
       success: false,
       error: (error as Error).message || "Failed to create teacher AQ record.",
+    };
+  }
+}
+
+export interface TeacherAQImportBatchItem {
+  rowNum: number;
+  pscs_id: string;
+  aq: string;
+  contents: Record<string, JSONValue>;
+  approved: string;
+}
+
+export async function createTeacherAQBatch(items: TeacherAQImportBatchItem[]) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.teacher_aq_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog(
+            "",
+            "create_teacher_aq",
+            `pscs_id: ${item.pscs_id}, aq: ${item.aq}, contents: ${item.contents}, status: ${item.approved}`,
+          );
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create teacher AQ batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create teacher AQ records.",
+      results: [],
     };
   }
 }
@@ -4037,6 +4225,53 @@ export async function createMaq(actor: string, aq: string) {
   }
 }
 
+export interface MaqImportBatchItem {
+  rowNum: number;
+  aq: string;
+}
+
+export async function createMaqBatch(actor: string, items: MaqImportBatchItem[]) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.maq_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog("", "create_maq", `aq: '${item.aq}'`);
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create MAQ batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create MAQ records.",
+      results: [],
+    };
+  }
+}
+
 /* DELETE MAQ */
 export async function deleteMaq(actor: string, aq: string) {
   try {
@@ -4218,6 +4453,76 @@ export async function syncMaqClusterEntries(
   }
 }
 
+export interface MaqClusterImportBatchItem {
+  rowNum: number;
+  clusterName: string;
+  aqs: string[];
+}
+
+interface MaqClusterImportDbResult extends ImportBatchDbResult {
+  cluster_created: boolean;
+  entries_synced: boolean;
+}
+
+export async function createMaqClusterImportBatch(
+  actor: string,
+  items: MaqClusterImportBatchItem[],
+) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<MaqClusterImportDbResult[]>`
+      SELECT *
+      FROM public.maq_cluster_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults.flatMap((result) => {
+        const item = items[result.input_index - 1];
+        if (!item) return [];
+
+        const logs: Promise<void>[] = [];
+        if (result.cluster_created) {
+          logs.push(
+            createLog("", "create_maq_cluster", `cluster_name: '${item.clusterName}'`),
+          );
+        }
+        if (result.entries_synced) {
+          logs.push(
+            createLog(
+              "",
+              "sync_maq_cluster_entries",
+              `cluster_name: '${item.clusterName}', count: ${item.aqs.length}`,
+            ),
+          );
+        }
+        return logs;
+      }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create MAQ cluster batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create MAQ cluster records.",
+      results: [],
+    };
+  }
+}
+
 /********
  * FCCE *
  ********/
@@ -4340,6 +4645,56 @@ export async function createFcce(actor: string, input: FcceInput) {
     return {
       success: false,
       error: (error as Error).message || "Failed to create FCCE record.",
+    };
+  }
+}
+
+export interface FcceImportBatchItem extends FcceInput {
+  rowNum: number;
+}
+
+export async function createFcceBatch(actor: string, items: FcceImportBatchItem[]) {
+  const sizeError = importBatchSizeError(items.length);
+  if (sizeError) return { success: false, error: sizeError, results: [] };
+  if (items.length === 0) return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.fcce_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog(
+            "",
+            "create_fcce",
+            `pscs_id: '${item.pscs_id}', course_name: '${item.course_name}', ay_sem: '${item.ay_sem ?? "N/A"}'`,
+          );
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create FCCE batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create FCCE records.",
+      results: [],
     };
   }
 }

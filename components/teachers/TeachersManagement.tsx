@@ -247,7 +247,7 @@ export default function TeachersManagement() {
   // --- Pagination Constants --- //
   const maxRowTeacher = 10;
   const [currentTeacherPage, setCurrentTeacherPage] = useState(1);
-  const [pageChangingTeachers, setPageChangingTeachers] = useState(false);
+  const fetchPageImmediately = useRef(false);
 
   // --- Toast Constants --- //
   const [showToast, setShowToast] = useState(false);
@@ -713,7 +713,7 @@ export default function TeachersManagement() {
         const pscs_id = filterNumeric(getCellValue(row.getCell(pscsCol).value)).slice(0, 13);
         const teacher_code = filterAlphaNoSpace(getCellValue(row.getCell(codeCol).value)).slice(0, 6).toUpperCase();
         const f_name = filterAlphaDashSpace(getCellValue(row.getCell(fNameCol).value)).slice(0, 50).toUpperCase();
-        const m_name = filterAlphaDashSpace(getCellValue(row.getCell(mNameCol).value)).slice(0, 50).toUpperCase();
+        const m_name = filterAlphaDashSpace(getCellValue(row.getCell(mNameCol).value)).toUpperCase();
         const surname = filterAlphaDashSpace(getCellValue(row.getCell(surnameCol).value)).slice(0, 50).toUpperCase();
         const suffix = filterAlpha(getCellValue(row.getCell(suffixCol).value)).slice(0, 10).toUpperCase();
         const email = filterEmail(getCellValue(row.getCell(emailCol).value)).slice(0, 100);
@@ -787,12 +787,6 @@ export default function TeachersManagement() {
 
         if (!pscs_id || !teacher_code || !f_name || !surname || !email) {
           appendImportLog(`Row ${rowNumber}: Skipped. Mandatory fields are missing.`);
-          failCount++;
-          return;
-        }
-
-        if (!isValidMiddleName(m_name)) {
-          appendImportLog(`Row ${rowNumber} (${teacher_code}): Skipped. Middle Name must contain at least 2 letters; initials are not allowed.`);
           failCount++;
           return;
         }
@@ -993,11 +987,13 @@ export default function TeachersManagement() {
   }, []);
 
   const onPageChangeTeachers = useCallback((page: number) => {
-    setPageChangingTeachers(true);
+    if (page === currentTeacherPage) return;
+
+    fetchPageImmediately.current = true;
+    setLoading(true);
     setTeachers([]);
     setCurrentTeacherPage(page);
-    setPageChangingTeachers(false);
-  }, []);
+  }, [currentTeacherPage]);
 
   const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(e.target.value);
@@ -1639,6 +1635,9 @@ export default function TeachersManagement() {
   }, []);
 
   useEffect(() => {
+    const delay = fetchPageImmediately.current ? 0 : 1500;
+    fetchPageImmediately.current = false;
+
     const delayDebounceFn = setTimeout(() => {
       void getTeachers(
         searchTerm,
@@ -1649,7 +1648,7 @@ export default function TeachersManagement() {
         maxRowTeacher,
         currentTeacherPage,
       );
-    }, 1500);
+    }, delay);
 
     return () => clearTimeout(delayDebounceFn);
   }, [searchTerm, statusFilter, departmentFilter, sortTeachersBy, sortTeachersDir, currentTeacherPage, getTeachers]);

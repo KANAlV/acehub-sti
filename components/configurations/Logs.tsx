@@ -406,7 +406,10 @@ export default function AuditLogs() {
                 <TableRow
                   key={item.log_id ?? `${item.created_at}-${index}`}
                   className={
-                    item.action === "Break-Glass account used!"
+                    (item.action === "Break-Glass account used!" ||
+                      item.action === "Superadmin account used!" ||
+                      item.action === "Local Superadmin password changed!" ||
+                      item.action === "superadmin credentials changed")
                       ? "bg-red-500 hover:bg-red-500 dark:bg-red-500 dark:hover:bg-red-500"
                       : item.action === "Tripped Superadmin Login Timeout"
                         ? "bg-yellow-500 hover:bg-yellow-500 dark:bg-yellow-500 dark:hover:bg-yellow-500"
@@ -415,7 +418,10 @@ export default function AuditLogs() {
                 >
                   <TableCell
                     className={`text-sm whitespace-nowrap ${
-                      item.action === "Break-Glass account used!"
+                      (item.action === "Break-Glass account used!" ||
+                        item.action === "Superadmin account used!" ||
+                        item.action === "Local Superadmin password changed!" ||
+                        item.action === "superadmin credentials changed")
                         ? "text-white"
                         : item.action === "Tripped Superadmin Login Timeout"
                           ? "text-black"
@@ -426,7 +432,10 @@ export default function AuditLogs() {
                   </TableCell>
                   <TableCell
                     className={`font-medium whitespace-nowrap ${
-                      item.action === "Break-Glass account used!"
+                      (item.action === "Break-Glass account used!" ||
+                        item.action === "Superadmin account used!" ||
+                        item.action === "Local Superadmin password changed!" ||
+                        item.action === "superadmin credentials changed")
                         ? "text-white"
                         : item.action === "Tripped Superadmin Login Timeout"
                           ? "text-black"
@@ -437,7 +446,10 @@ export default function AuditLogs() {
                   </TableCell>
                   <TableCell
                     className={`font-semibold whitespace-nowrap ${
-                      item.action === "Break-Glass account used!"
+                      (item.action === "Break-Glass account used!" ||
+                        item.action === "Superadmin account used!" ||
+                        item.action === "Local Superadmin password changed!" ||
+                        item.action === "superadmin credentials changed")
                         ? "text-white"
                         : item.action === "Tripped Superadmin Login Timeout"
                           ? "text-black"

@@ -60,12 +60,22 @@ export default function Configuration() {
   const msalAccount = instance.getActiveAccount() || accounts[0];
 
   // Fallback to cookie session when MSAL memory is empty (after page reload)
-  const account = msalAccount || (sessionEmail ? { username: sessionEmail, name: sessionName || sessionEmail.split("@")[0] } : null);
+  const account =
+    msalAccount ||
+    (sessionEmail
+      ? {
+          username: sessionEmail,
+          name: sessionName || sessionEmail.split("@")[0],
+        }
+      : null);
   const username = account?.username;
 
   /** --- Fetch Roles --- **/
   const [permissions, setPermissions] = useState<UserPermissions | null>(null);
   const [userRoleName, setUserRoleName] = useState("");
+  const normalizedRoleName = userRoleName.trim().toLowerCase();
+  const canAccessDatabaseFunctions =
+    isSuperadmin || ["admin", "superuser"].includes(normalizedRoleName);
   useEffect(() => {
     async function fetchPermissions() {
       setUserRoleName("");
@@ -79,7 +89,9 @@ export default function Configuration() {
 
       if (result.success && result.data) {
         setUserRoleName(
-          typeof result.data.role_name === "string" ? result.data.role_name : "",
+          typeof result.data.role_name === "string"
+            ? result.data.role_name
+            : "",
         );
         setPermissions({
           booking: Boolean(result.data.booking),
@@ -117,7 +129,7 @@ export default function Configuration() {
   const availableMainTabs = useMemo(() => {
     const tabs: string[] = [];
 
-    if (permissions?.config) {
+    if (permissions?.config && !isSuperadmin) {
       tabs.push(
         "break-periods",
         "faculty-load",
@@ -129,7 +141,7 @@ export default function Configuration() {
     if (permissions?.superuser) {
       tabs.push("user-management", "logs");
     }
-    if (permissions?.superuser) {
+    if (canAccessDatabaseFunctions) {
       tabs.push("database-functions");
     }
     if (isSuperadmin) {
@@ -137,13 +149,22 @@ export default function Configuration() {
     }
 
     return tabs;
-  }, [permissions?.config, permissions?.superuser, isSuperadmin]);
+  }, [
+    permissions?.config,
+    permissions?.superuser,
+    isSuperadmin,
+    canAccessDatabaseFunctions,
+  ]);
 
   useEffect(() => {
     if (permissions !== null) {
-      if (!permissions.config && !permissions.superuser) {
+      if (
+        !permissions.config &&
+        !permissions.superuser &&
+        !canAccessDatabaseFunctions
+      ) {
         console.log(
-          `[Access Denied]: User '${username}' requested access to protected route, but lacks required permissions.`
+          `[Access Denied]: User '${username}' requested access to protected route, but lacks required permissions.`,
         );
         router.push("/unauthorized_access");
       } else if (!activeTabKey && availableMainTabs.length > 0) {
@@ -152,7 +173,14 @@ export default function Configuration() {
         setActiveTabKey(availableMainTabs[0]);
       }
     }
-  }, [permissions, router, username, activeTabKey, availableMainTabs]);
+  }, [
+    permissions,
+    router,
+    username,
+    activeTabKey,
+    availableMainTabs,
+    canAccessDatabaseFunctions,
+  ]);
 
   useEffect(() => {
     document.title = "AceHub | Configurations";
@@ -170,9 +198,12 @@ export default function Configuration() {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center bg-white dark:bg-gray-900">
         <div className="text-center">
-          <h2 className="text-xl font-bold text-red-500">Failed to load permissions</h2>
+          <h2 className="text-xl font-bold text-red-500">
+            Failed to load permissions
+          </h2>
           <p className="mt-2 text-gray-600 dark:text-gray-400">
-            Please try refreshing the page or contact support if the problem persists.
+            Please try refreshing the page or contact support if the problem
+            persists.
           </p>
         </div>
       </div>
@@ -197,7 +228,7 @@ export default function Configuration() {
           }}
         >
           {/* Tabs: Visible when permissions.config is true */}
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "break-periods"}
               title="Break Periods"
@@ -207,7 +238,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "faculty-load"}
               title="Faculty Load"
@@ -217,7 +248,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "class-settings"}
               title="Class Settings"
@@ -231,7 +262,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "room-types"}
               title="Room Types"
@@ -242,7 +273,7 @@ export default function Configuration() {
           )}
 
           {/* New Departments Tab under config permissions */}
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "departments"}
               title="Departments"
@@ -306,7 +337,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.superuser && (
+          {canAccessDatabaseFunctions && (
             <TabItem
               active={activeTabKey === "database-functions"}
               title="Database Functions"

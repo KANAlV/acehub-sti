@@ -102,6 +102,11 @@ export default function ProtectedLayout({
 
   const router = useRouter();
   const pathname = usePathname();
+  const isSuperadminAllowedPath = [
+    "/timetable",
+    "/configurations",
+    "/help",
+  ].some((path) => pathname === path || pathname.startsWith(`${path}/`));
   const hasFetchedPermissions = useRef<string | null>(null);
 
   const { mode, toggleMode } = useThemeMode();
@@ -286,6 +291,12 @@ export default function ProtectedLayout({
 
     void checkPerm();
   }, [permissions]);
+
+  useEffect(() => {
+    if (isSuperadmin && !isSuperadminAllowedPath) {
+      router.replace("/timetable");
+    }
+  }, [isSuperadmin, isSuperadminAllowedPath, router]);
 
   /** --- Logoff Checker --- **/
   useEffect(() => {
@@ -551,8 +562,39 @@ export default function ProtectedLayout({
         >
           {/* Navigation Items (Stretches to fill remaining vertical space) */}
           <SidebarItems className="flex flex-1 flex-col justify-between">
+            {isSuperadmin && (
+              <SidebarItemGroup>
+                {!collapsed ? (
+                  <div>
+                    <Button
+                      outline
+                      color="alternative"
+                      onClick={() => redirectPage("/timetable")}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/timetable") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                    >
+                      <HiCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      <span className="ml-2">Timetable</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <Tooltip content="Timetable" placement="right">
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/timetable")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/timetable") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                      >
+                        <HiCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+                  </div>
+                )}
+              </SidebarItemGroup>
+            )}
+
             {/* Main Top Navigation */}
-            <SidebarItemGroup>
+            <SidebarItemGroup className={isSuperadmin ? "hidden" : undefined}>
               {
                 /** Extended **/
                 !collapsed ? (
@@ -643,7 +685,9 @@ export default function ProtectedLayout({
                     <Button
                       outline
                       color="alternative"
-                      onClick={() => redirectPage("/teaching-assignment-periods")}
+                      onClick={() =>
+                        redirectPage("/teaching-assignment-periods")
+                      }
                       className={`w-full justify-start text-left hover:bg-gray-500/20 ${isActive("/teaching-assignment-periods") ? "bg-gray-500/20" : "cursor-pointer"} ${permissions?.schedules || isTeacherAssignmentAdmin ? "" : "hidden"}`}
                     >
                       <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
@@ -822,7 +866,9 @@ export default function ProtectedLayout({
                       <Button
                         outline
                         color="alternative"
-                        onClick={() => redirectPage("/teaching-assignment-periods")}
+                        onClick={() =>
+                          redirectPage("/teaching-assignment-periods")
+                        }
                         className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isTeacherAssignmentAdmin || permissions?.schedules ? "" : "hidden"} ${isActive("/teaching-assignment-periods") ? "bg-gray-500/20" : "cursor-pointer"}`}
                       >
                         <HiArrowDownOnSquareStack className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
@@ -914,7 +960,56 @@ export default function ProtectedLayout({
             </SidebarItemGroup>
 
             {/* Middle Group */}
-            <SidebarItemGroup>
+            {isSuperadmin && (
+              <SidebarItemGroup>
+                {!collapsed ? (
+                  <div>
+                    <Button
+                      outline
+                      color="alternative"
+                      onClick={() => redirectPage("/help")}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/help") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                    >
+                      <HiQuestionMarkCircle className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      <span className="ml-2">Help</span>
+                    </Button>
+                    <Button
+                      outline
+                      color="alternative"
+                      onClick={() => redirectPage("/configurations")}
+                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/configurations") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                    >
+                      <HiMiniCog6Tooth className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      <span className="ml-2">Configurations</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <Tooltip content="Help" placement="right">
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/help")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/help") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                      >
+                        <HiQuestionMarkCircle className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+                    <Tooltip content="Configurations" placement="right">
+                      <Button
+                        outline
+                        color="alternative"
+                        onClick={() => redirectPage("/configurations")}
+                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/configurations") ? "bg-gray-500/20" : "cursor-pointer"}`}
+                      >
+                        <HiMiniCog6Tooth className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
+                      </Button>
+                    </Tooltip>
+                  </div>
+                )}
+              </SidebarItemGroup>
+            )}
+            <SidebarItemGroup className={isSuperadmin ? "hidden" : undefined}>
               {!collapsed ? (
                 <>
                   <Button
@@ -1006,7 +1101,8 @@ export default function ProtectedLayout({
 
         <ProtectedRoute>
           <main className="relative flex h-full flex-1 flex-col overflow-auto border-t border-l border-gray-200 shadow-md shadow-gray-400/30 dark:border-gray-700">
-            {checkingPermission ? (
+            {checkingPermission ||
+            (isSuperadmin && !isSuperadminAllowedPath) ? (
               <div className="flex h-full w-full flex-col items-center justify-center bg-white/85 backdrop-blur-xs dark:bg-gray-900/85">
                 <Spinner size="xl" />
                 <div className="mt-2 text-sm font-medium text-gray-700 dark:text-gray-300">

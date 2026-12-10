@@ -46,11 +46,10 @@ import ExcelJS from "exceljs";
 import {
   fetchFcce,
   fetchFcceCount,
-  createFcce,
+  createFcceBatch,
   updateFcce,
   ArchivedMode,
   FcceRecord,
-  FcceInput,
 } from "@/app/actions/system";
 
 const REQUIRED_HEADERS = ["PSCS ID", "Course Name", "Academic Year / Semester", "Status"];
@@ -397,23 +396,47 @@ export default function FcceTermDetailPage() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (const item of rowsToProcess) {
-        const payload: FcceInput = {
-          pscs_id: item.pscsId,
-          course_name: item.courseName,
-          ay_sem: item.aySem,
-          pass: item.pass,
-          archived: false,
-        };
+      for (let start = 0; start < rowsToProcess.length; start += 10) {
+        const batch = rowsToProcess.slice(start, start + 10);
+        const res = await createFcceBatch(
+          actor,
+          batch.map((item) => ({
+            rowNum: item.rowNum,
+            pscs_id: item.pscsId,
+            course_name: item.courseName,
+            ay_sem: item.aySem,
+            pass: item.pass,
+            archived: false,
+          })),
+        );
 
-        const res = await createFcce(actor, payload);
-        if (res?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.courseName} / ${item.pscsId}): Imported successfully.`);
-        } else {
-          appendImportLog(`Row ${item.rowNum} (${item.pscsId}): ${res?.error || "Creation failed."}`);
-          failCount++;
+        if (!res.success) {
+          for (const item of batch) {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.pscsId}): ${res.error || "Creation failed."}`,
+            );
+            failCount++;
+          }
+          continue;
         }
+
+        const resultsByIndex = new Map(
+          res.results.map((result) => [result.inputIndex, result]),
+        );
+        batch.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
+            successCount++;
+            appendImportLog(
+              `Row ${item.rowNum} (${item.courseName} / ${item.pscsId}): Imported successfully.`,
+            );
+          } else {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.pscsId}): ${result?.error || "Creation failed."}`,
+            );
+            failCount++;
+          }
+        });
       }
 
       appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
