@@ -172,6 +172,7 @@ function haveShsSectionGroupConflict(
 export interface ScheduleAssignmentResult {
   success: boolean;
   scheduleEntries: ScheduleEntry[];
+  fallbackScheduleEntries?: ScheduleEntry[];
   error?: string;
 }
 
@@ -3518,6 +3519,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error: `No valid time and room options were found for ${missingCount} class meeting${missingCount === 1 ? "" : "s"}. Candidate issue counts: no teacher assigned=${unassignedTeacherCount}; missing teacher=${missingTeacherCount}; unavailable teacher time=${unavailableTimeCount}; no compatible room=${noCompatibleRoomCount}; other=${otherCount}.${roomIssueList.length > 0 ? `\n\nSubjects without a compatible room:\n${roomIssueList.map((issue) => `- ${issue}`).join("\n")}` : ""}`,
         };
       }
@@ -3696,6 +3699,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error,
         };
       }
@@ -3811,6 +3816,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error: formatGeneratedScheduleValidationError(cpSatValidation),
         };
       }
