@@ -13,8 +13,8 @@ export const msalConfig = {
   },
   system: {
     enableLegacyPolling: true,
-    popupBridgeTimeout: 60000, // 60 seconds for popup communication
-    iframeBridgeTimeout: 60000, // 60 seconds for silent token refresh
+    popupBridgeTimeout: 300000, // 5 minutes for popup communication
+    iframeBridgeTimeout: 300000, // 5 minutes for silent token refresh
   },
   cache: {
     cacheLocation: "memoryStorage",
