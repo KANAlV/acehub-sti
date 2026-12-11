@@ -2,7 +2,6 @@
 
 import {
   Button,
-  Badge,
   Card,
   Label,
   Modal,
@@ -26,12 +25,10 @@ import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
 import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import {
   ProgramHeadRecord,
-  ProgramRecord,
   createProgramHead,
   deleteDepartment,
   fetchProgramHeads,
   fetchProgramHeadsCount,
-  fetchPrograms,
   fetchTeachers,
   TeacherRecord,
   updateProgramHead,
@@ -109,10 +106,7 @@ export default function DepartmentManagement() {
   const [teacherSuggestions, setTeacherSuggestions] = useState<string[]>([]);
   const [showTeacherDropdown, setShowTeacherDropdown] = useState(false);
   const [isLoadingTeachers, setIsLoadingTeachers] = useState(false);
-  const [programOptions, setProgramOptions] = useState<ProgramRecord[]>([]);
-  const [programSearch, setProgramSearch] = useState("");
   const [selectedPrograms, setSelectedPrograms] = useState<string[]>([]);
-  const [showProgramDropdown, setShowProgramDropdown] = useState(false);
 
   // Add State
   const [deptName, setDeptName] = useState("");
@@ -156,7 +150,6 @@ export default function DepartmentManagement() {
     editDeptName(item.department);
     setDeptHeadEmail(item.email ?? "");
     setSelectedPrograms(parseProgramHeadCourses(item.courses));
-    setProgramSearch("");
     setDeptNameError("");
     setDeptHeadEmailError("");
     setOpenEditModal(true);
@@ -166,7 +159,6 @@ export default function DepartmentManagement() {
     setDeptName("");
     setDeptHeadEmail("");
     setSelectedPrograms([]);
-    setProgramSearch("");
     setDeptNameError("");
     setDeptHeadEmailError("");
     setOpenAddModal(true);
@@ -224,9 +216,7 @@ export default function DepartmentManagement() {
     setInitialDeptName("");
     setDeptHeadEmail("");
     setSelectedPrograms([]);
-    setProgramSearch("");
     setShowTeacherDropdown(false);
-    setShowProgramDropdown(false);
   };
 
   /** --- CRUD Operations --- **/
@@ -282,8 +272,6 @@ export default function DepartmentManagement() {
       return;
     }
 
-    if (selectedPrograms.length === 0) return;
-
     const response = await createProgramHead({
       department: deptName.trim(),
       email: deptHeadEmail.trim() || null,
@@ -319,8 +307,6 @@ export default function DepartmentManagement() {
       setDeptHeadEmailError("Email must contain @alabang.sti.edu.");
       return;
     }
-
-    if (selectedPrograms.length === 0) return;
 
     const response = await updateProgramHead(initialDeptName, {
       department: newDeptName.trim(),
@@ -443,48 +429,6 @@ export default function DepartmentManagement() {
     };
   }, [deptHeadEmail, openAddModal, openEditModal]);
 
-  useEffect(() => {
-    async function loadProgramOptions() {
-      const response = await fetchPrograms(
-        null,
-        "all",
-        "program_code",
-        "ASC",
-        0,
-        1,
-      );
-      if (response.success) setProgramOptions(response.data);
-    }
-
-    void loadProgramOptions();
-  }, []);
-
-  const filteredProgramOptions = programOptions.filter((program) => {
-    const search = programSearch.trim().toLowerCase();
-    return (
-      !selectedPrograms.includes(program.program_code) &&
-      `${program.program_code} ${program.program_name}`
-        .toLowerCase()
-        .includes(search)
-    );
-  });
-
-  function getProgramLabel(programCode: string) {
-    const program = programOptions.find(
-      (option) => option.program_code === programCode,
-    );
-    return program?.program_name
-      ? `${program.program_code} — ${program.program_name}`
-      : programCode;
-  }
-
-  function getProgramBadgeColor(programCode: string): "blue" | "warning" {
-    const program = programOptions.find(
-      (option) => option.program_code === programCode,
-    );
-    return program?.year_level?.toLowerCase() === "shs" ? "warning" : "blue";
-  }
-
   function renderDepartmentFormFields(isEdit: boolean) {
     const name = isEdit ? newDeptName : deptName;
     const onNameChange = isEdit
@@ -583,84 +527,6 @@ export default function DepartmentManagement() {
             </p>
           )}
         </div>
-
-        <div>
-          <div className="mb-2 block">
-            <Label htmlFor={isEdit ? "edit_program_search" : "program_search"}>
-              Programs / Strands
-            </Label>
-          </div>
-          <div className="relative">
-            <TextInput
-              id={isEdit ? "edit_program_search" : "program_search"}
-              placeholder="Type to search programs or strands..."
-              value={programSearch}
-              onChange={(event) => {
-                setProgramSearch(event.target.value);
-                setShowProgramDropdown(Boolean(event.target.value.trim()));
-              }}
-              onFocus={() =>
-                setShowProgramDropdown(Boolean(programSearch.trim()))
-              }
-            />
-            {showProgramDropdown && programSearch.trim() && (
-              <div className="absolute z-20 mt-1 max-h-40 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-800">
-                {filteredProgramOptions.length > 0 ? (
-                  filteredProgramOptions.map((program) => (
-                    <button
-                      key={`${program.year_level}-${program.program_code}`}
-                      type="button"
-                      className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        setSelectedPrograms((previous) =>
-                          previous.includes(program.program_code)
-                            ? previous
-                            : [...previous, program.program_code],
-                        );
-                        setProgramSearch("");
-                        setShowProgramDropdown(false);
-                      }}
-                    >
-                      {program.program_code} — {program.program_name}
-                    </button>
-                  ))
-                ) : (
-                  <div className="p-2.5 text-center text-xs text-gray-500 dark:text-gray-400">
-                    No matching programs or strands found.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="mt-2 flex min-h-[42px] flex-wrap gap-1.5 rounded-lg border border-gray-200 p-2 dark:border-gray-700">
-            {selectedPrograms.length > 0 ? (
-              selectedPrograms.map((programCode) => (
-                <Badge
-                  key={programCode}
-                  color={getProgramBadgeColor(programCode)}
-                  size="sm"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>{getProgramLabel(programCode)}</span>
-                    <HiX
-                      className="h-3.5 w-3.5 shrink-0 cursor-pointer hover:text-red-500"
-                      onClick={() =>
-                        setSelectedPrograms((previous) =>
-                          previous.filter((item) => item !== programCode),
-                        )
-                      }
-                    />
-                  </span>
-                </Badge>
-              ))
-            ) : (
-              <span className="self-center text-xs text-red-500 dark:text-red-400">
-                Select at least one program or strand.
-              </span>
-            )}
-          </div>
-        </div>
       </div>
     );
   }
@@ -716,7 +582,6 @@ export default function DepartmentManagement() {
             <TableRow>
               <TableHeadCell>Dept. Name</TableHeadCell>
               <TableHeadCell>Dept. Head</TableHeadCell>
-              <TableHeadCell>Programs</TableHeadCell>
               <TableHeadCell>
                 <span className="sr-only">Edit</span>
               </TableHeadCell>
@@ -744,28 +609,6 @@ export default function DepartmentManagement() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="max-w-[16rem] overflow-x-auto scrollbar-thumb-gray-400 scrollbar-track-transparent">
-                      <div className="flex w-max flex-nowrap gap-1.5">
-                        {parseProgramHeadCourses(item.courses).length > 0 ? (
-                          parseProgramHeadCourses(item.courses).map((program) => (
-                            <Badge
-                              key={program}
-                              color={getProgramBadgeColor(program)}
-                              size="sm"
-                              className="shrink-0 whitespace-nowrap"
-                            >
-                              {getProgramLabel(program)}
-                            </Badge>
-                          ))
-                        ) : (
-                          <span className="text-xs text-gray-400 dark:text-gray-500">
-                            No programs
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
                     <a
                       onClick={() => loadEditData(item)}
                       className="text-primary-600 dark:text-primary-500 cursor-pointer font-medium hover:underline"
@@ -778,7 +621,7 @@ export default function DepartmentManagement() {
             ) : isLoading ? (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={3}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   <div className="flex items-center justify-center">
@@ -790,7 +633,7 @@ export default function DepartmentManagement() {
             ) : (
               <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                 <TableCell
-                  colSpan={4}
+                  colSpan={3}
                   className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                 >
                   No departments found yet.
@@ -829,8 +672,7 @@ export default function DepartmentManagement() {
             disabled={
               !deptName.trim() ||
               Boolean(deptNameError) ||
-              Boolean(deptHeadEmailError) ||
-              selectedPrograms.length === 0
+              Boolean(deptHeadEmailError)
             }
           >
             Save
@@ -859,8 +701,7 @@ export default function DepartmentManagement() {
               disabled={
                 Boolean(deptNameError) ||
                 Boolean(deptHeadEmailError) ||
-                !newDeptName.trim() ||
-                selectedPrograms.length === 0
+                !newDeptName.trim()
               }
             >
               Save
