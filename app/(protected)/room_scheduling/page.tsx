@@ -604,7 +604,7 @@ function WeekTimetable({
 
       <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">
         {error ||
-          "Scheduled classes, break periods, and dated reservations are shown for the selected room."}
+          "Scheduled classes, break periods, and dated room schedules are shown for the selected room."}
       </p>
       <div className="mb-3 flex flex-wrap items-start gap-4">
         <ul
@@ -637,7 +637,7 @@ function WeekTimetable({
           </li>
           <li className="flex items-center gap-1.5">
             <span className="inline-block h-3 w-3 rounded border border-fuchsia-300 bg-fuchsia-50 dark:border-fuchsia-700 dark:bg-fuchsia-950" />
-            Reservation
+            Room Schedule
           </li>
           <li className="flex items-center gap-1.5">
             <span className="inline-block h-3 w-3 rounded border border-fuchsia-400 bg-fuchsia-200 dark:border-fuchsia-600 dark:bg-fuchsia-900" />
@@ -663,7 +663,7 @@ function WeekTimetable({
         ),
       ) && (
         <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">
-          Reservation blocks are draggable. Drag one to another time slot to
+          Room schedule blocks are draggable. Drag one to another time slot to
           move it; rescheduled blocks can be returned to the sidebar with X.
         </p>
       )}
@@ -975,7 +975,7 @@ function WeekTimetable({
                     {timetableDays.map((date) => (
                       <td
                         key={`${date.toISOString()}-${time}`}
-                        aria-label={`Drop a reservation at ${formatTime(time)} on ${date.toLocaleDateString()}`}
+                        aria-label={`Drop a room schedule at ${formatTime(time)} on ${date.toLocaleDateString()}`}
                         className="relative border-r border-gray-200 last:border-r-0 hover:bg-blue-50/60 dark:border-gray-700 dark:hover:bg-blue-950/30"
                       />
                     ))}
@@ -1022,6 +1022,12 @@ export default function BookingPage() {
   const [reservationError, setReservationError] = useState<string | null>(null);
   const [isAddingReservation, setIsAddingReservation] = useState(false);
   const [isSavingReservation, setIsSavingReservation] = useState(false);
+  const [holidayWarning, setHolidayWarning] = useState<{
+    holidayName: string;
+    dateLabel: string;
+    action: () => void | Promise<void>;
+  } | null>(null);
+  const [holidayWarningCountdown, setHolidayWarningCountdown] = useState(3);
   const [deletingReservationId, setDeletingReservationId] = useState<
     string | null
   >(null);
@@ -1073,7 +1079,6 @@ export default function BookingPage() {
     year: "numeric",
   });
   const selectedHoliday = getHoliday(selectedDate);
-  const isSelectedDateHoliday = Boolean(selectedHoliday);
   const today = new Date();
   const isSelectedDateInPast =
     new Date(
@@ -1413,7 +1418,7 @@ export default function BookingPage() {
       if (!reservationResult.success) {
         setReservations([]);
         setReservationError(
-          reservationResult.error || "Reservations could not be loaded.",
+          reservationResult.error || "Room schedules could not be loaded.",
         );
       } else {
         setReservations(reservationResult.data || []);
@@ -1432,6 +1437,20 @@ export default function BookingPage() {
   useEffect(() => {
     setReservationPage(1);
   }, [selectedDate, reservationReloadKey]);
+
+  useEffect(() => {
+    if (!holidayWarning || holidayWarningCountdown === 0) return;
+
+    const timeoutId = window.setTimeout(
+      () =>
+        setHolidayWarningCountdown((countdown) =>
+          Math.max(0, countdown - 1),
+        ),
+      1000,
+    );
+
+    return () => window.clearTimeout(timeoutId);
+  }, [holidayWarning, holidayWarningCountdown]);
 
   useEffect(() => {
     if (!isAddingReservation) return;
@@ -1501,7 +1520,7 @@ export default function BookingPage() {
       );
       return;
     }
-    if (isSelectedDateInPast || selectedHoliday) return;
+    if (isSelectedDateInPast) return;
 
     setReservationDescription("");
     setReservationAssignmentMode("manual");
@@ -1524,14 +1543,8 @@ export default function BookingPage() {
       );
       return;
     }
-    if (selectedHoliday) {
-      setReservationError(
-        `Reservations cannot be made on ${selectedHoliday.name}.`,
-      );
-      return;
-    }
     if (isSelectedDateInPast) {
-      setReservationError("Reservations cannot be added for past dates.");
+      setReservationError("Room schedules cannot be added for past dates.");
       return;
     }
 
@@ -1548,7 +1561,7 @@ export default function BookingPage() {
     );
     const isManualAssignment = reservationAssignmentMode === "manual";
     if (!isManualAssignment && !currentRoom?.room_id) {
-      setReservationError("Select a room before adding a reservation.");
+      setReservationError("Select a room before adding a room schedule.");
       return;
     }
     if (!isManualAssignment && !isReservationTimeValid) {
@@ -1557,7 +1570,7 @@ export default function BookingPage() {
     }
     if (!isManualAssignment && conflictingReservations.length > 0) {
       setReservationError(
-        "The selected room and time overlap an existing reservation.",
+        "The selected room and time overlap another room schedule.",
       );
       return;
     }
@@ -1637,6 +1650,30 @@ export default function BookingPage() {
       }
     }
 
+    const saveReservations = () =>
+      saveNewReservations(
+        entriesToCreate,
+        currentRoom,
+        isManualAssignment,
+      );
+    if (selectedHoliday) {
+      setHolidayWarningCountdown(3);
+      setHolidayWarning({
+        holidayName: selectedHoliday.name,
+        dateLabel: selectedDateLabel,
+        action: saveReservations,
+      });
+      return;
+    }
+
+    await saveReservations();
+  }
+
+  async function saveNewReservations(
+    entriesToCreate: Parameters<typeof createReservations>[0],
+    currentRoom: ReservationRoom | undefined,
+    isManualAssignment: boolean,
+  ) {
     setIsSavingReservation(true);
     setReservationError(null);
     const result = await createReservations(entriesToCreate);
@@ -1644,7 +1681,7 @@ export default function BookingPage() {
 
     if (!result.success) {
       setReservationError(
-        result.error || "Reservation entries could not be created.",
+        result.error || "Room schedule entries could not be created.",
       );
       return;
     }
@@ -1658,6 +1695,14 @@ export default function BookingPage() {
     }
     setIsAddingReservation(false);
     setReservationReloadKey((key) => key + 1);
+  }
+
+  async function confirmHolidayWarning() {
+    if (!holidayWarning || holidayWarningCountdown > 0) return;
+
+    const action = holidayWarning.action;
+    setHolidayWarning(null);
+    await action();
   }
 
   async function handleReservationDrop(
@@ -1688,7 +1733,7 @@ export default function BookingPage() {
           : 0;
     if (duration <= 0) {
       setReservationError(
-        "The reservation has no valid time range to place in the timetable.",
+        "This schedule has no valid time range to place in the timetable.",
       );
       return;
     }
@@ -1699,14 +1744,10 @@ export default function BookingPage() {
       date.getDate(),
     );
     const holiday = getHoliday(targetDate);
-    if (holiday) {
-      setReservationError(`Reservations cannot be placed on ${holiday.name}.`);
-      return;
-    }
     const todayDate = new Date();
     todayDate.setHours(0, 0, 0, 0);
     if (targetDate < todayDate) {
-      setReservationError("Reservations cannot be assigned to past dates.");
+      setReservationError("Room schedules cannot be assigned to past dates.");
       return;
     }
 
@@ -1717,13 +1758,13 @@ export default function BookingPage() {
       endTime > RESERVATION_END_MINUTES
     ) {
       setReservationError(
-        "That time slot cannot fit this reservation before 10:00 PM.",
+        "That time slot cannot fit this schedule before 10:00 PM.",
       );
       return;
     }
     if (isLoadingReservations) {
       setReservationError(
-        "Wait for reservations to finish loading before assigning.",
+        "Wait for room schedules to finish loading before assigning.",
       );
       return;
     }
@@ -1734,7 +1775,7 @@ export default function BookingPage() {
       (isLoadingTimetable || timetableError)
     ) {
       setReservationError(
-        "The active timetable must be available before assigning this reservation.",
+        "The active timetable must be available before assigning this schedule.",
       );
       return;
     }
@@ -1803,7 +1844,7 @@ export default function BookingPage() {
           endTime > entry.start_time,
       )
     ) {
-      setReservationError("That room and time overlap another reservation.");
+      setReservationError("That room and time overlap another room schedule.");
       return;
     }
 
@@ -1818,22 +1859,42 @@ export default function BookingPage() {
     );
     if (!originalReservation) return;
 
-    setReservationChanges((currentChanges) => {
-      const nextChanges = new Map(currentChanges);
-      const matchesOriginal =
-        originalReservation.room_id === placement.room_id &&
-        originalReservation.day === placement.day &&
-        originalReservation.start_time === placement.start_time &&
-        originalReservation.end_time === placement.end_time;
+    const applyPlacement = () =>
+      setReservationChanges((currentChanges) => {
+        const nextChanges = new Map(currentChanges);
+        const matchesOriginal =
+          originalReservation.room_id === placement.room_id &&
+          originalReservation.day === placement.day &&
+          originalReservation.start_time === placement.start_time &&
+          originalReservation.end_time === placement.end_time;
 
-      if (matchesOriginal) {
-        nextChanges.delete(reservationId);
-      } else {
-        nextChanges.set(reservationId, placement);
-      }
+        if (matchesOriginal) {
+          nextChanges.delete(reservationId);
+        } else {
+          nextChanges.set(reservationId, placement);
+        }
 
-      return nextChanges;
-    });
+        return nextChanges;
+      });
+    if (holiday) {
+      setHolidayWarningCountdown(3);
+      setHolidayWarning({
+        holidayName: holiday.name,
+        dateLabel: targetDate.toLocaleDateString(undefined, {
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        }),
+        action: () => {
+          applyPlacement();
+          setReservationError(null);
+        },
+      });
+      return;
+    }
+
+    applyPlacement();
     setReservationError(null);
   }
 
@@ -1928,21 +1989,21 @@ export default function BookingPage() {
         } else {
           saveErrors.push(
             result.error ||
-              `Reservation ${reservation.description} was not saved.`,
+              `Room schedule ${reservation.description} was not saved.`,
           );
         }
       } catch (error) {
         saveErrors.push(
           error instanceof Error
             ? error.message
-            : `Reservation ${reservation.description} was not saved.`,
+            : `Room schedule ${reservation.description} was not saved.`,
         );
       }
     }
 
     if (saveErrors.length > 0) {
       setReservationError(
-        `Some reservation changes could not be saved: ${saveErrors.join(" ")}`,
+        `Some room schedule changes could not be saved: ${saveErrors.join(" ")}`,
       );
     }
     setIsSavingReservation(false);
@@ -1955,7 +2016,7 @@ export default function BookingPage() {
       const result = await deleteReservation(reservationId);
       if (!result.success) {
         setReservationError(
-          result.error || "Reservation could not be deleted.",
+          result.error || "Room schedule could not be deleted.",
         );
         return;
       }
@@ -1971,7 +2032,7 @@ export default function BookingPage() {
       setReservationError(
         error instanceof Error
           ? error.message
-          : "Reservation could not be deleted.",
+          : "Room schedule could not be deleted.",
       );
     } finally {
       setDeletingReservationId(null);
@@ -1983,10 +2044,10 @@ export default function BookingPage() {
       <div className="space-y-6">
         <header>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Room reservation calendar
+            Room Scheduling Calendar
           </h1>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            Browse dates and review room reservations.
+            Browse dates and review room schedules.
           </p>
         </header>
 
@@ -2060,7 +2121,7 @@ export default function BookingPage() {
                   role="alert"
                   className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                 >
-                  Holiday information is unavailable. Reservations are disabled
+                  Holiday information is unavailable. Room schedules are disabled
                   until it can be verified.
                 </p>
               )}
@@ -2104,7 +2165,7 @@ export default function BookingPage() {
                           }) +
                           (isSunday ? ", unavailable" : "") +
                           (holiday ? `, ${holiday.name} holiday` : "") +
-                          (hasReservation ? ", has reservation" : "")
+                          (hasReservation ? ", has room schedule" : "")
                         }
                         title={holiday?.name}
                         aria-disabled={isSunday}
@@ -2210,7 +2271,7 @@ export default function BookingPage() {
             <div className="mt-5 border-t border-gray-200 pt-5 dark:border-gray-700">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
-                  Reservations
+                  Room Schedules
                   {!isLoadingReservations && ` (${visibleReservations.length})`}
                 </h2>
                 <button
@@ -2221,26 +2282,25 @@ export default function BookingPage() {
                     isLoadingHolidays ||
                     holidayLookupError ||
                     isSelectedDateInPast ||
-                    isSelectedDateHoliday ||
                     isSavingReservation
                   }
                   title={
                     selectedHoliday
-                      ? `Reservations cannot be made on ${selectedHoliday.name}.`
+                      ? `Adding a room schedule on ${selectedHoliday.name} requires confirmation.`
                       : isLoadingHolidays || holidayLookupError
-                        ? "The Philippine holiday calendar must be available to add reservations."
+                        ? "The Philippine holiday calendar must be available to add room schedules."
                         : isSelectedDateInPast
-                          ? "Reservations cannot be added for past dates."
+                          ? "Room schedules cannot be added for past dates."
                           : undefined
                   }
                   className="shrink-0 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
-                  + Add reservation
+                  + Add room schedule
                 </button>
               </div>
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                Reservations for {selectedDateLabel}, including unassigned
-                reservations for the week.
+                Room schedules for {selectedDateLabel}, including unassigned
+                schedules for the week.
               </p>
               {isLoadingHolidays && (
                 <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
@@ -2249,8 +2309,8 @@ export default function BookingPage() {
               )}
               {selectedHoliday && (
                 <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                  {selectedHoliday.name}: reservations cannot be made on this
-                  holiday.
+                  {selectedHoliday.name} is a public holiday. You can still add
+                  a room schedule after confirming the warning.
                 </p>
               )}
               {reservationError && !isAddingReservation && (
@@ -2264,7 +2324,7 @@ export default function BookingPage() {
 
               {isLoadingReservations ? (
                 <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">
-                  Loading reservations…
+                  Loading room schedules…
                 </p>
               ) : visibleReservations.length > 0 ? (
                 <>
@@ -2335,7 +2395,7 @@ export default function BookingPage() {
                               aria-label={`Show ${reservationDisplayName} in ${reservationRoomName || "its assigned room"}`}
                               title={
                                 reservationRoomName
-                                  ? "Show this reservation's room"
+                                  ? "Show this room schedule's room"
                                   : undefined
                               }
                               className="min-w-0 flex-1 rounded text-left transition-opacity outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-default disabled:hover:opacity-100"
@@ -2390,7 +2450,7 @@ export default function BookingPage() {
                                       ? "Drag into the timetable to move this block"
                                       : isReschedule
                                         ? "Drag into the timetable to move this reschedule"
-                                        : "Drag into the timetable to move this reservation"}
+                                        : "Drag into the timetable to move this room schedule"}
                                 </p>
                               )}
                             </button>
@@ -2407,8 +2467,8 @@ export default function BookingPage() {
                                 deletingReservationId !== null ||
                                 isSavingReservation
                               }
-                              aria-label={`Delete reservation: ${reservationDisplayName}`}
-                              title="Delete reservation"
+                              aria-label={`Delete room schedule: ${reservationDisplayName}`}
+                              title="Delete room schedule"
                               className="shrink-0 rounded-md p-1.5 text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
                             >
                               <HiTrash className="h-4 w-4" aria-hidden="true" />
@@ -2420,7 +2480,7 @@ export default function BookingPage() {
                   </ul>
                   {reservationPageCount > 1 && (
                     <nav
-                      aria-label="Reservation entries pagination"
+                      aria-label="Room schedule entries pagination"
                       className="mt-4 flex items-center justify-between gap-3 border-t border-gray-200 pt-3 dark:border-gray-700"
                     >
                       <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -2438,7 +2498,7 @@ export default function BookingPage() {
                             setReservationPage(currentReservationPage - 1)
                           }
                           disabled={currentReservationPage === 1}
-                          aria-label="Previous reservation page"
+                          aria-label="Previous room schedule page"
                           className="rounded-md border border-gray-300 p-1.5 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
                         >
                           <HiChevronLeft
@@ -2457,7 +2517,7 @@ export default function BookingPage() {
                           disabled={
                             currentReservationPage === reservationPageCount
                           }
-                          aria-label="Next reservation page"
+                          aria-label="Next room schedule page"
                           className="rounded-md border border-gray-300 p-1.5 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
                         >
                           <HiChevronRight
@@ -2471,13 +2531,75 @@ export default function BookingPage() {
                 </>
               ) : (
                 <p className="mt-4 text-sm leading-6 text-gray-600 dark:text-gray-400">
-                  No reservations for {selectedWeekday}.
+                  No room schedules for {selectedWeekday}.
                 </p>
               )}
             </div>
           </aside>
         </section>
       </div>
+      {holidayWarning && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-950/60 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setHolidayWarning(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setHolidayWarning(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="holiday-warning-title"
+            aria-describedby="holiday-warning-description"
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6 dark:bg-gray-800"
+          >
+            <div className="flex items-start gap-4">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                <HiCalendarDays className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2
+                  id="holiday-warning-title"
+                  className="text-lg font-semibold text-gray-900 dark:text-white"
+                >
+                  Holiday schedule warning
+                </h2>
+                <p
+                  id="holiday-warning-description"
+                  className="mt-2 text-sm leading-6 text-gray-700 dark:text-gray-300"
+                >
+                  {holidayWarning.holidayName} is a Philippine public holiday
+                  on {holidayWarning.dateLabel}. You can still schedule this
+                  date; confirm to proceed after the three-second wait.
+                </p>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setHolidayWarning(null)}
+                className="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 sm:w-auto dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmHolidayWarning()}
+                disabled={holidayWarningCountdown > 0}
+                className="w-full rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:bg-amber-600 dark:hover:bg-amber-500"
+              >
+                {holidayWarningCountdown > 0
+                  ? `Continue in ${holidayWarningCountdown}…`
+                  : "Continue anyway"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {isAddingReservation && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/60 p-4"
@@ -2491,31 +2613,37 @@ export default function BookingPage() {
           <section
             role="dialog"
             aria-modal="true"
-            aria-labelledby="reservation-modal-title"
-            aria-describedby="reservation-modal-description"
+            aria-labelledby="room-schedule-modal-title"
+            aria-describedby="room-schedule-modal-description"
             className="max-h-[90vh] w-full max-w-xl scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6 dark:bg-gray-800"
           >
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
                 <h2
-                  id="reservation-modal-title"
+                  id="room-schedule-modal-title"
                   className="text-lg font-semibold text-gray-900 dark:text-white"
                 >
-                  Add reservation
+                  Add room schedule
                 </h2>
                 <p
-                  id="reservation-modal-description"
+                  id="room-schedule-modal-description"
                   className="mt-1 text-sm text-gray-600 dark:text-gray-400"
                 >
-                  {selectedDateLabel} · reservations must fit between 7:00 AM
+                  {selectedDateLabel} · schedules must fit between 7:00 AM
                   and 10:00 PM.
                 </p>
+                {selectedHoliday && (
+                  <p className="mt-2 text-sm font-medium text-amber-800 dark:text-amber-300">
+                    {selectedHoliday.name} is a public holiday. A warning and
+                    three-second confirmation will appear before saving.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddingReservation(false)}
                 disabled={isSavingReservation}
-                aria-label="Close reservation dialog"
+                aria-label="Close room schedule dialog"
                 className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-700"
               >
                 <span aria-hidden="true">×</span>
@@ -2560,7 +2688,7 @@ export default function BookingPage() {
                 </legend>
                 <div
                   role="radiogroup"
-                  aria-label="Reservation assignment method"
+                  aria-label="Room schedule assignment method"
                   className="grid grid-cols-2 gap-2"
                 >
                   {(
@@ -2636,7 +2764,7 @@ export default function BookingPage() {
                         setReservationError(null);
                       }}
                       isLoading={isLoadingRooms}
-                      ariaLabel="Select reservation room"
+                      ariaLabel="Select room for schedule"
                       placeholder="Select a room"
                     />
                   </div>
@@ -2709,8 +2837,7 @@ export default function BookingPage() {
                       role="alert"
                       className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
                     >
-                      The selected room and time overlap an existing
-                      reservation.
+                      The selected room and time overlap another room schedule.
                     </p>
                   ) : reservationType === "No Classes" ? (
                     <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800 dark:bg-blue-950/30 dark:text-blue-200">
@@ -2728,7 +2855,7 @@ export default function BookingPage() {
                   ) : !reservationRoomId ? (
                     <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                       Select a room to preview conflicts and set this
-                      reservation’s destination.
+                      schedule’s destination.
                     </p>
                   ) : isLoadingTimetable ? (
                     <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-300">
@@ -2753,7 +2880,7 @@ export default function BookingPage() {
                           {conflictingScheduleEntries.length === 1
                             ? " entry overlaps"
                             : " entries overlap"}{" "}
-                          this reservation
+                          this schedule
                         </p>
                         <ul className="mt-2 space-y-1 text-xs text-rose-800 dark:text-rose-200">
                           {conflictingScheduleEntries.map((entry) => (
@@ -2857,7 +2984,6 @@ export default function BookingPage() {
                     isSavingReservation ||
                     !reservationDescription.trim() ||
                     isSelectedDateInPast ||
-                    isSelectedDateHoliday ||
                     (reservationAssignmentMode === "system-assisted" &&
                       (!isReservationTimeValid ||
                         !reservationRoomId ||
@@ -2875,7 +3001,7 @@ export default function BookingPage() {
                     ? "Saving…"
                     : reservationAssignmentMode === "manual"
                       ? "Create block"
-                      : "Save reservation"}
+                      : "Save room schedule"}
                 </button>
               </div>
             </form>
@@ -2905,8 +3031,8 @@ export default function BookingPage() {
           <section
             role="dialog"
             aria-modal="true"
-            aria-labelledby="delete-reservation-title"
-            aria-describedby="delete-reservation-description"
+            aria-labelledby="delete-room-schedule-title"
+            aria-describedby="delete-room-schedule-description"
             className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6 dark:bg-gray-800"
           >
             <div className="flex items-start gap-4">
@@ -2915,13 +3041,13 @@ export default function BookingPage() {
               </span>
               <div>
                 <h2
-                  id="delete-reservation-title"
+                  id="delete-room-schedule-title"
                   className="text-lg font-semibold text-gray-900 dark:text-white"
                 >
-                  Delete reservation?
+                  Delete room schedule?
                 </h2>
                 <p
-                  id="delete-reservation-description"
+                  id="delete-room-schedule-description"
                   className="mt-2 text-sm leading-6 [overflow-wrap:anywhere] break-words text-gray-700 dark:text-gray-300"
                 >
                   Are you sure you want to delete “
@@ -2933,7 +3059,7 @@ export default function BookingPage() {
             <DeleteConfirmationDetails
               items={[
                 {
-                  label: "Reservation",
+                  label: "Room Schedule",
                   value: reservationPendingDeletion.description,
                 },
                 { label: "Type", value: reservationPendingDeletion.type },
@@ -2986,7 +3112,7 @@ export default function BookingPage() {
                 <HiTrash className="h-4 w-4" aria-hidden="true" />
                 {deletingReservationId !== null
                   ? "Deleting…"
-                  : "Delete reservation"}
+                  : "Delete room schedule"}
               </DeleteConfirmationButton>
             </div>
           </section>

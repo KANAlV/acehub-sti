@@ -3,10 +3,6 @@ import sql from "@/lib/database";
 import { cookies } from "next/headers";
 import { LocalTimetableEntry } from "@/components/schedules/ScheduleTimetable";
 import { getSuperadminSession } from "@/lib/superadmin-auth";
-import {
-  getPhilippineHoliday,
-  type PhilippineHoliday,
-} from "@/lib/philippine-holidays/api";
 import { isValidReservationDate } from "@/utils/reservationDates";
 import {
   areValidStudentCounts,
@@ -1848,7 +1844,7 @@ export async function fetchReservations(
     console.error("Failed to fetch reservations:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to fetch reservations.",
+      error: "Failed to fetch room schedules.",
       data: [],
     };
   }
@@ -1875,7 +1871,7 @@ export async function fetchReservationsCount(
     console.error("Failed to count reservations:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to count reservations.",
+      error: "Failed to count room schedules.",
       count: 0,
     };
   }
@@ -1885,7 +1881,7 @@ export async function createReservations(inputs: ReservationInput[]) {
   if (!Array.isArray(inputs) || inputs.length === 0 || inputs.length > 50) {
     return {
       success: false,
-      error: "Provide between 1 and 50 reservations.",
+      error: "Provide between 1 and 50 room schedules.",
     };
   }
 
@@ -1904,24 +1900,7 @@ export async function createReservations(inputs: ReservationInput[]) {
       };
     }
     if (!isValidReservationDate(input.day)) {
-      return { success: false, error: "Choose a valid reservation date." };
-    }
-    let holiday: PhilippineHoliday | null;
-    try {
-      holiday = await getPhilippineHoliday(input.day);
-    } catch (error) {
-      console.error("Failed to verify Philippine holidays:", error);
-      return {
-        success: false,
-        error:
-          "The Philippine holiday calendar is unavailable. Please try again later.",
-      };
-    }
-    if (holiday) {
-      return {
-        success: false,
-        error: `Reservations cannot be made on ${holiday.name}.`,
-      };
+      return { success: false, error: "Choose a valid room schedule date." };
     }
     const hasUnassignedReschedulePlacement =
       input.type.toLowerCase() === "reschedule" &&
@@ -1940,7 +1919,7 @@ export async function createReservations(inputs: ReservationInput[]) {
     if (!hasUnassignedReschedulePlacement && !hasCompletePlacement) {
       return {
         success: false,
-        error: "Choose a valid reservation time range.",
+        error: "Choose a valid room schedule time range.",
       };
     }
   }
@@ -1977,7 +1956,7 @@ export async function createReservations(inputs: ReservationInput[]) {
             "created_at";
         `;
 
-        if (!record) throw new Error("Reservation could not be created.");
+        if (!record) throw new Error("Room schedule could not be created.");
         created.push(record);
       }
 
@@ -1989,7 +1968,7 @@ export async function createReservations(inputs: ReservationInput[]) {
     console.error("Failed to create reservations:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to create reservations.",
+      error: "Failed to create room schedules.",
     };
   }
 }
@@ -2000,7 +1979,7 @@ export async function createReservation(input: ReservationInput) {
 
   const record = result.data?.[0];
   if (!record) {
-    return { success: false, error: "Reservation could not be created." };
+    return { success: false, error: "Room schedule could not be created." };
   }
 
   return { success: true, data: record };
@@ -2011,28 +1990,8 @@ export async function updateReservation(
   input: Partial<ReservationInput>,
 ) {
   if (input.day !== undefined && !isValidReservationDate(input.day)) {
-    return { success: false, error: "Choose a valid reservation date." };
+    return { success: false, error: "Choose a valid room schedule date." };
   }
-  if (input.day !== undefined) {
-    let holiday: PhilippineHoliday | null;
-    try {
-      holiday = await getPhilippineHoliday(input.day);
-    } catch (error) {
-      console.error("Failed to verify Philippine holidays:", error);
-      return {
-        success: false,
-        error:
-          "The Philippine holiday calendar is unavailable. Please try again later.",
-      };
-    }
-    if (holiday) {
-      return {
-        success: false,
-        error: `Reservations cannot be placed on ${holiday.name}.`,
-      };
-    }
-  }
-
   try {
     const [result] = await sql<{ reservations_update: boolean }[]>`
       SELECT reservations_update(
@@ -2048,12 +2007,12 @@ export async function updateReservation(
 
     return result?.reservations_update
       ? { success: true }
-      : { success: false, error: "Reservation was not found." };
+      : { success: false, error: "Room schedule was not found." };
   } catch (error) {
     console.error("Failed to update reservation:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to update reservation.",
+      error: "Failed to update room schedule.",
     };
   }
 }
@@ -2088,12 +2047,12 @@ export async function deleteReservation(reservationId: string) {
 
     return result?.reservations_delete
       ? { success: true }
-      : { success: false, error: "Reservation was not found." };
+      : { success: false, error: "Room schedule was not found." };
   } catch (error) {
     console.error("Failed to delete reservation:", error);
     return {
       success: false,
-      error: (error as Error).message || "Failed to delete reservation.",
+      error: "Failed to delete room schedule.",
     };
   }
 }
