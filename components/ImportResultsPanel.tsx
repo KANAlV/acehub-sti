@@ -56,6 +56,9 @@ export default function ImportResultsPanel({
   const failedCount = completionMatch
     ? Number(completionMatch[2])
     : failedResultLogs.length;
+  const skippedCount = completionMatch?.[3]
+    ? Number(completionMatch[3])
+    : null;
   const visibleLogs = resultLogs.length > 0 ? resultLogs : logs.slice(-1);
 
   return (
@@ -64,7 +67,9 @@ export default function ImportResultsPanel({
       aria-live="polite"
       className="space-y-3 rounded-xl border border-slate-600 bg-slate-900 p-3"
     >
-      <div className="grid grid-cols-2 gap-2">
+      <div
+        className={`grid ${skippedCount === null ? "grid-cols-2" : "grid-cols-3"} gap-2`}
+      >
         <div className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3">
           <p className="text-xs text-emerald-300">Successful</p>
           <p className="text-xl font-bold text-emerald-200">
@@ -77,6 +82,14 @@ export default function ImportResultsPanel({
             {failedCount}
           </p>
         </div>
+        {skippedCount !== null && (
+          <div className="rounded-lg border border-amber-800 bg-amber-950/40 p-3">
+            <p className="text-xs text-amber-300">Skipped</p>
+            <p className="text-xl font-bold text-amber-200">
+              {skippedCount}
+            </p>
+          </div>
+        )}
       </div>
 
       {readyMatch && (

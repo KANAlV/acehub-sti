@@ -2485,6 +2485,21 @@ export async function importProgramsBatch(
     });
 
     if (validItems.length > 0) {
+      const existingPrograms = await sql<ExistingProgramImportRecord[]>`
+        WITH requested AS (
+          SELECT DISTINCT value->>'program_code' AS program_code
+          FROM jsonb_array_elements(
+            ${sql.json(validItems as unknown as JSONValue)}::jsonb
+          ) AS rows(value)
+        )
+        SELECT p.program_code, p.program_name, p.year_level, p.students::jsonb AS students
+        FROM public.programs AS p
+        JOIN requested AS r USING (program_code);
+      `;
+      const programStates = new Map(
+        existingPrograms.map((program) => [program.program_code, program]),
+      );
+
       const dbResults = await sql<ImportBatchDbResult[]>`
         SELECT *
         FROM public.programs_import_batch(
@@ -2492,9 +2507,36 @@ export async function importProgramsBatch(
         );
       `;
 
+      const unchangedInputIndexes = new Set<number>();
+      [...dbResults]
+        .sort((left, right) => left.input_index - right.input_index)
+        .forEach((result) => {
+          const item = items[result.input_index - 1];
+          if (!item || !result.success) return;
+
+          const currentProgram = programStates.get(item.program_code);
+          if (
+            !result.updated &&
+            currentProgram &&
+            matchesProgramImport(currentProgram, item)
+          ) {
+            unchangedInputIndexes.add(result.input_index);
+          }
+
+          programStates.set(item.program_code, {
+            program_code: item.program_code,
+            program_name: item.program_name ?? null,
+            year_level: item.year_level ?? null,
+            students: item.students ?? [],
+          });
+        });
+
       await Promise.all(
         dbResults
-          .filter((result) => result.success)
+          .filter(
+            (result) =>
+              result.success && !unchangedInputIndexes.has(result.input_index),
+          )
           .map((result) => {
             const item = items[result.input_index - 1];
             if (!item) return Promise.resolve();
@@ -2513,6 +2555,9 @@ export async function importProgramsBatch(
           success: result.success,
           ...(result.record_id ? { recordId: result.record_id } : {}),
           ...(result.updated ? { updated: true } : {}),
+          ...(unchangedInputIndexes.has(result.input_index)
+            ? { unchanged: true }
+            : {}),
           ...(result.error ? { error: result.error } : {}),
         };
       });
@@ -4127,6 +4172,38 @@ export interface ImportBatchOutcome {
   recordId?: string;
   error?: string;
   updated?: boolean;
+  unchanged?: boolean;
+}
+
+interface ExistingProgramImportRecord {
+  program_code: string;
+  program_name: string | null;
+  year_level: string | null;
+  students: unknown;
+}
+
+function normalizeProgramImportJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeProgramImportJson);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, nestedValue]) => [key, normalizeProgramImportJson(nestedValue)]),
+    );
+  }
+  return value;
+}
+
+function matchesProgramImport(
+  existing: ExistingProgramImportRecord,
+  item: ProgramImportBatchItem,
+): boolean {
+  return (
+    existing.program_name === (item.program_name ?? null) &&
+    existing.year_level === (item.year_level ?? null) &&
+    JSON.stringify(normalizeProgramImportJson(existing.students)) ===
+      JSON.stringify(normalizeProgramImportJson(item.students ?? []))
+  );
 }
 
 export interface AQRecord {
@@ -5196,12 +5273,37 @@ export async function seedDepartments(): Promise<boolean> {
 
 /** --- Unit Multipliers --- **/
 
+export type UnitMultiplierApplyMode =
+  | "Always"
+  | "If Lab has entry"
+  | "If Lec has entry"
+  | "Disabled";
+
+const unitMultiplierApplyModes = {
+  lecture: ["Always", "If Lab has entry", "Disabled"],
+  laboratory: ["Always", "If Lec has entry", "Disabled"],
+} as const;
+
+function normalizeUnitMultiplierApplyMode(
+  value: string | null,
+  fieldType: "lecture" | "laboratory",
+): UnitMultiplierApplyMode {
+  const allowedModes = unitMultiplierApplyModes[fieldType];
+  return allowedModes.some((mode) => mode === value)
+    ? (value as UnitMultiplierApplyMode)
+    : "Always";
+}
+
 export interface UnitMultiplierRecord {
   unit_multiplier_id: string;
   shs_lec: number | null;
   shs_lab: number | null;
   tertiary_lec: number | null;
   tertiary_lab: number | null;
+  shs_lec_apply: UnitMultiplierApplyMode;
+  shs_lab_apply: UnitMultiplierApplyMode;
+  tertiary_lec_apply: UnitMultiplierApplyMode;
+  tertiary_lab_apply: UnitMultiplierApplyMode;
 }
 
 interface UpdateUnitMultiplierParams {
@@ -5210,6 +5312,10 @@ interface UpdateUnitMultiplierParams {
   shsLab: number | null;
   tertiaryLec: number | null;
   tertiaryLab: number | null;
+  shsLecApply: UnitMultiplierApplyMode;
+  shsLabApply: UnitMultiplierApplyMode;
+  tertiaryLecApply: UnitMultiplierApplyMode;
+  tertiaryLabApply: UnitMultiplierApplyMode;
 }
 
 export async function fetchUnitMultipliers(): Promise<{
@@ -5225,6 +5331,10 @@ export async function fetchUnitMultipliers(): Promise<{
         shs_lab: number | string | null;
         tertiary_lec: number | string | null;
         tertiary_lab: number | string | null;
+        shs_lec_apply: string | null;
+        shs_lab_apply: string | null;
+        tertiary_lec_apply: string | null;
+        tertiary_lab_apply: string | null;
       }[]
     >`
       SELECT * FROM public.unit_multiplier_read();
@@ -5240,6 +5350,22 @@ export async function fetchUnitMultipliers(): Promise<{
           row.tertiary_lec === null ? null : Number(row.tertiary_lec),
         tertiary_lab:
           row.tertiary_lab === null ? null : Number(row.tertiary_lab),
+        shs_lec_apply: normalizeUnitMultiplierApplyMode(
+          row.shs_lec_apply,
+          "lecture",
+        ),
+        shs_lab_apply: normalizeUnitMultiplierApplyMode(
+          row.shs_lab_apply,
+          "laboratory",
+        ),
+        tertiary_lec_apply: normalizeUnitMultiplierApplyMode(
+          row.tertiary_lec_apply,
+          "lecture",
+        ),
+        tertiary_lab_apply: normalizeUnitMultiplierApplyMode(
+          row.tertiary_lab_apply,
+          "laboratory",
+        ),
       })),
     };
   } catch (error) {
@@ -5258,18 +5384,40 @@ export async function updateUnitMultiplier({
   shsLab,
   tertiaryLec,
   tertiaryLab,
+  shsLecApply,
+  shsLabApply,
+  tertiaryLecApply,
+  tertiaryLabApply,
 }: UpdateUnitMultiplierParams): Promise<{ success: boolean; error?: string }> {
+  const allowedMultipliers = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   const values = [shsLec, shsLab, tertiaryLec, tertiaryLab];
   if (
     values.some(
       (value) =>
         value !== null &&
-        (!Number.isFinite(value) || value < 0.5 || value > 2),
+        (!Number.isFinite(value) || !allowedMultipliers.includes(value)),
     )
   ) {
     return {
       success: false,
-      error: "Unit multipliers must be between 0.5 and 2.",
+      error: "Unit multipliers must be from 0.5 to 2 in increments of 0.25.",
+    };
+  }
+
+  const applyModes = [
+    [shsLecApply, unitMultiplierApplyModes.lecture],
+    [shsLabApply, unitMultiplierApplyModes.laboratory],
+    [tertiaryLecApply, unitMultiplierApplyModes.lecture],
+    [tertiaryLabApply, unitMultiplierApplyModes.laboratory],
+  ] as const;
+  if (
+    applyModes.some(([value, allowedModes]) =>
+      allowedModes.every((mode) => mode !== value),
+    )
+  ) {
+    return {
+      success: false,
+      error: "Choose a valid application mode for each unit multiplier.",
     };
   }
 
@@ -5280,7 +5428,11 @@ export async function updateUnitMultiplier({
         ${shsLec}::NUMERIC,
         ${shsLab}::NUMERIC,
         ${tertiaryLec}::NUMERIC,
-        ${tertiaryLab}::NUMERIC
+        ${tertiaryLab}::NUMERIC,
+        ${shsLecApply}::TEXT,
+        ${shsLabApply}::TEXT,
+        ${tertiaryLecApply}::TEXT,
+        ${tertiaryLabApply}::TEXT
       );
     `;
 

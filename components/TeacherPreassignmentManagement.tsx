@@ -384,7 +384,6 @@ export default function TeacherPreassignmentManagement({
 
   // --- Add Modal FCCE States ---
   const [teacherFcce, setTeacherFcce] = useState<TeacherFcceItem[]>([]);
-  const [selectedAySem, setSelectedAySem] = useState<string>("");
 
   // --- Subject AQ Clusters State ---
   const [subjectAQClusters, setSubjectAQClusters] = useState<
@@ -1223,24 +1222,20 @@ export default function TeacherPreassignmentManagement({
         .trim()
         .toLowerCase();
 
-      const matchingFcce = teacherFcce.find((f) => {
-        const courseMatch =
-          (f.course_name || "").trim().toLowerCase() === selectedCourseName;
-        if (!courseMatch) return false;
-        if (selectedAySem && f.ay_sem !== selectedAySem) return false;
-        return true;
-      });
+      const matchingFcces = teacherFcce.filter(
+        (f) => (f.course_name || "").trim().toLowerCase() === selectedCourseName,
+      );
 
-      if (!matchingFcce) {
+      if (matchingFcces.length === 0) {
         return { hasRecord: false, passed: false };
       }
 
       return {
         hasRecord: true,
-        passed: Boolean(matchingFcce.pass),
+        passed: matchingFcces.some((fcce) => Boolean(fcce.pass)),
       };
     },
-    [selectedSubjectToAssign, teacherFcce, selectedAySem],
+    [selectedSubjectToAssign, teacherFcce],
   );
 
   // Close Config Modal
@@ -1274,7 +1269,6 @@ export default function TeacherPreassignmentManagement({
     setSelectedSubjectToAssign(null);
     setSelectedSectionCode(null);
     setSubjectAQClusters([]);
-    setSelectedAySem("");
     setIsSubmittingAddPreAssignment(false);
   }
 
@@ -1471,7 +1465,6 @@ export default function TeacherPreassignmentManagement({
     setTeacherPreferredSubjects([]);
     setTeacherFcce([]);
     setSelectedTeacherPreferences(null);
-    setSelectedAySem("");
     try {
       const response = await fetchTeachersWithAqFcceAndPreferences(pscs_id);
       console.log("Fetched selected teacher qualifications:", response);
@@ -1508,12 +1501,6 @@ export default function TeacherPreassignmentManagement({
         (fcce) => fcce.archived !== true,
       );
       setTeacherFcce(activeFcce);
-      const availableAySems = Array.from(
-        new Set(activeFcce.map((fcce) => fcce.ay_sem).filter(Boolean)),
-      );
-      if (availableAySems.length > 0) {
-        setSelectedAySem(availableAySems[0] as string);
-      }
     } catch (error) {
       if (requestId === teacherQualificationLoadId.current) {
         console.error("Failed to load teacher qualifications:", error);
@@ -2361,12 +2348,21 @@ export default function TeacherPreassignmentManagement({
               ) : (
                 <Accordion collapseAll className="space-y-2 border-none">
                   {groupedUnassignedSubjects.map((group) => {
-                    const groupSubjects = Array.from(
-                      group.terms.values(),
-                    ).flat();
+                    const groupOfferings =
+                      filteredUnassignedSubjectOfferings.filter(
+                        ({ subject }) => {
+                          const isShs = parseSubjectYearTerm(
+                            subject.year_term,
+                          )?.isShs;
+                          const curriculum = isShs
+                            ? "SHS"
+                            : subject.curriculum || "Other curriculum";
+                          return curriculum === group.curriculum;
+                        },
+                      );
                     const qualificationCounts = isQualificationDataReady
-                      ? groupSubjects.reduce(
-                          (counts, subject) => {
+                      ? groupOfferings.reduce(
+                          (counts, { subject }) => {
                             const fccePassed =
                               getFCCEMatchStatus(subject).passed;
                             const maqPassed = isSubjectRequirementAQQualified(
@@ -2437,7 +2433,7 @@ export default function TeacherPreassignmentManagement({
                                     : secondRank)
                                 );
                               })
-                              .map(([term, subjects]) => {
+                              .map(([term]) => {
                                 const sectionGroupsForTerm =
                                   sectionSubjectAssignments.flatMap(
                                     (sectionAssignment) => {
@@ -2522,9 +2518,13 @@ export default function TeacherPreassignmentManagement({
                                         : [];
                                     },
                                   );
+                                const termOfferings =
+                                  sectionGroupsForTerm.flatMap(
+                                    ({ subjects }) => subjects,
+                                  );
                                 const termQualificationCounts =
                                   isQualificationDataReady
-                                    ? subjects.reduce(
+                                    ? termOfferings.reduce(
                                         (counts, subject) => {
                                           const fccePassed =
                                             getFCCEMatchStatus(subject).passed;
@@ -2554,8 +2554,10 @@ export default function TeacherPreassignmentManagement({
                                         <div className="min-w-0">
                                           <span className="block">{term}</span>
                                           <span className="mt-0.5 block text-[10px] font-normal text-gray-500 dark:text-gray-400">
-                                            {subjects.length} subject
-                                            {subjects.length === 1 ? "" : "s"}
+                                            {termOfferings.length} subject
+                                            {termOfferings.length === 1
+                                              ? ""
+                                              : "s"}
                                           </span>
                                         </div>
                                         {termQualificationCounts && (
@@ -4222,25 +4224,6 @@ export default function TeacherPreassignmentManagement({
                   </span>
                 )}
               </div>
-            </div>
-
-            {/* AY_SEM Filter Dropdown for FCCE evaluation */}
-            <div>
-              <Label htmlFor="ay-sem-select">Academic Year / Semester</Label>
-              <Select
-                id="ay-sem-select"
-                value={selectedAySem}
-                onChange={(e) => setSelectedAySem(e.target.value)}
-              >
-                <option value="">All Academic Years / Semesters</option>
-                {Array.from(
-                  new Set(teacherFcce.map((f) => f.ay_sem).filter(Boolean)),
-                ).map((ay) => (
-                  <option key={ay} value={ay as string}>
-                    {ay}
-                  </option>
-                ))}
-              </Select>
             </div>
 
             {selectedSubjectToAssign && (

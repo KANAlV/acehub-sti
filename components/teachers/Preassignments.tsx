@@ -56,6 +56,20 @@ import { HiChevronRight } from "react-icons/hi2";
 import { getCurriculumYearCoverageStatus } from "@/utils/curriculumYearCoverage";
 import { filterCurriculaByProgram } from "@/utils/curriculumProgramFilter";
 
+function hasStudents(students: unknown): boolean {
+  let studentCounts = students;
+  if (typeof studentCounts === "string") {
+    try {
+      studentCounts = JSON.parse(studentCounts);
+    } catch {
+      return false;
+    }
+  }
+
+  if (!studentCounts || typeof studentCounts !== "object") return false;
+  return Object.values(studentCounts).some((count) => Number(count) > 0);
+}
+
 export default function PreassignmentTemplatesManagement() {
   const router = useRouter();
   const currentYear = new Date().getFullYear();
@@ -189,7 +203,10 @@ export default function PreassignmentTemplatesManagement() {
       );
       if (response.success && response.data) {
         setPrograms(response.data);
-        setRecommendedConstraints(response.data.length);
+        setRecommendedConstraints(
+          response.data.filter((program) => hasStudents(program.students))
+            .length,
+        );
       }
     }
 
@@ -219,6 +236,10 @@ export default function PreassignmentTemplatesManagement() {
       isCurrentRequest = false;
     };
   }, [curriculaSearch]);
+
+  const programsWithStudents = programs.filter((program) =>
+    hasStudents(program.students),
+  );
 
   const isShsCurriculum = (curriculum: CurriculumRecord): boolean => {
     const versionUpper = curriculum.curriculum_version.trim().toUpperCase();
@@ -259,12 +280,22 @@ export default function PreassignmentTemplatesManagement() {
   const availableCurriculumSearchResults = filterCurriculaByProgram(
     curricula,
     selectedCurriculumFilter,
-  ).filter(
-    (curriculum) =>
+  ).filter((curriculum) => {
+    const curriculumVersion = curriculum.curriculum_version
+      .trim()
+      .toUpperCase();
+    const belongsToProgramWithStudents = programsWithStudents.some((program) =>
+      curriculumVersion.startsWith(
+        `${program.program_code.trim().toUpperCase()}-`,
+      ),
+    );
+    return (
+      belongsToProgramWithStudents &&
       !selectedCurricula.some(
         (selected) => selected.curriculum_id === curriculum.curriculum_id,
-      ),
-  );
+      )
+    );
+  });
 
   const getProgramCurriculumStatus = (program: ProgramRecord) => {
     const assignedCurricula = getCurriculaForProgram(program.program_code);
@@ -708,7 +739,7 @@ export default function PreassignmentTemplatesManagement() {
                   {recommendedConstraints} total curricula
                 </span>
                 <span className="block text-[11px] text-gray-500">
-                  Based on all active programs and strands.
+                  Based on programs and strands with students.
                 </span>
               </div>
 
@@ -905,7 +936,7 @@ export default function PreassignmentTemplatesManagement() {
                       <span>ALL</span>
                     </button>
 
-                    {programs.map((program) => {
+                    {programsWithStudents.map((program) => {
                       const curriculumCount = programCurriculumCount(
                         program.program_code,
                       );

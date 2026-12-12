@@ -85,7 +85,10 @@ import {
   getCpSatRecommendations,
   solveScheduleWithCpSat,
 } from "@/app/actions/cpSatSolver";
-import { buildCpSatSchedulingEntries } from "@/utils/cpSatSchedule";
+import {
+  buildCpSatSchedulingEntries,
+  type CpSatSchedulingEntry,
+} from "@/utils/cpSatSchedule";
 import { filterRoomsByComponentType } from "@/utils/roomCompatibility";
 
 /** --- INTERFACES --- **/
@@ -3125,9 +3128,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ) {
           return false;
         }
-        if (!teacherPrefersTime(teacher, day, startTime, endTime)) {
-          return false;
-        }
         return true;
       };
       const createRepairOptions = (
@@ -3290,95 +3290,122 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           total + (getTemplateTeacherOptions(entry)?.length ?? 1),
         0,
       );
-      const maxCandidatesPerDay = Math.max(
+      const maxCandidatesPerDayLimit = Math.max(
         1,
         Math.min(
-          10,
+          Math.floor(128 / days.length),
           Math.floor(
             30_000 / (Math.max(1, totalCandidateTeacherChoices) * days.length),
           ),
         ),
       );
-      const cpSatEntries = buildCpSatSchedulingEntries(requiredEntries, {
-        days,
-        dayStartMinutes: 7 * 60,
-        dayEndMinutes: 22 * 60,
-        seedEntries: preferredRoomEntries,
-        isTimeAllowed: (entry, day, startTime, endTime) => {
-          const teacherIds = getTemplateTeacherOptions(entry) ?? [
-            entry.teacherId,
-          ];
-          return teacherIds.some((teacherId) =>
-            cpSatPlacementOptions.isTimeAllowed(
-              { ...entry, teacherId },
-              day,
-              startTime,
-              endTime,
-            ),
-          );
-        },
-        isAvailabilityAllowed: (entry, day, startTime, endTime) => {
-          const teacherIds =
-            getTemplateTeacherOptions(entry) ??
-            (entry.teacherId ? [entry.teacherId] : []);
-          if (teacherIds.length === 0) return true;
-          return teacherIds.some((teacherId) => {
-            const teacher = teacherInfoMap.get(teacherId);
-            return Boolean(
-              teacher &&
-              isTeacherWithinAvailability(teacher, day, startTime, endTime),
+      const initialCandidatesPerDay = Math.min(10, maxCandidatesPerDayLimit);
+      const buildCpSatEntries = (
+        candidatesPerDay: number,
+        roomsPerTime: number,
+      ) =>
+        buildCpSatSchedulingEntries(requiredEntries, {
+          days,
+          dayStartMinutes: 7 * 60,
+          dayEndMinutes: 22 * 60,
+          seedEntries: preferredRoomEntries,
+          isTimeAllowed: (entry, day, startTime, endTime) => {
+            const teacherIds = getTemplateTeacherOptions(entry) ?? [
+              entry.teacherId,
+            ];
+            return teacherIds.some((teacherId) =>
+              cpSatPlacementOptions.isTimeAllowed(
+                { ...entry, teacherId },
+                day,
+                startTime,
+                endTime,
+              ),
             );
-          });
-        },
-        isBreakTime: cpSatPlacementOptions.isBreakTime,
-        getRooms: cpSatPlacementOptions.getRooms,
-        getPreferencePenalty: (entry) => {
-          const teacher = entry.teacherId
-            ? teacherInfoMap.get(entry.teacherId)
-            : undefined;
-          const teacherHasSetPreference =
-            Boolean(teacher) &&
-            [
-              teacher?.preferences?.preferred_rooms,
-              teacher?.preferences?.preferred_times,
-              teacher?.preferences?.preferred_year,
-              teacher?.preferences?.preferred_subjects,
-            ].some(
-              (preferences) =>
-                Array.isArray(preferences) && preferences.length > 0,
-            );
-          const subject = subjectsById.get(entry.subjectId);
-          const yearPreferredRoomIds =
-            entry.componentType === "LECTURE" && !teacherHasSetPreference
-              ? getYearRoomPreferenceIds(
-                  yearRoomPreferences,
-                  subject?.year_term,
-                )
+          },
+          getEligibleTeacherIds: (entry, day, startTime, endTime) => {
+            const teacherIds =
+              getTemplateTeacherOptions(entry) ??
+              (entry.teacherId ? [entry.teacherId] : []);
+            return teacherIds.filter((teacherId) => {
+              const teacher = teacherInfoMap.get(teacherId);
+              return Boolean(
+                teacher &&
+                cpSatPlacementOptions.isTimeAllowed(
+                  { ...entry, teacherId },
+                  day,
+                  startTime,
+                  endTime,
+                ) &&
+                isTeacherWithinAvailability(teacher, day, startTime, endTime),
+              );
+            });
+          },
+          isAvailabilityAllowed: (entry, day, startTime, endTime) => {
+            const teacherIds =
+              getTemplateTeacherOptions(entry) ??
+              (entry.teacherId ? [entry.teacherId] : []);
+            if (teacherIds.length === 0) return true;
+            return teacherIds.some((teacherId) => {
+              const teacher = teacherInfoMap.get(teacherId);
+              return Boolean(
+                teacher &&
+                isTeacherWithinAvailability(teacher, day, startTime, endTime),
+              );
+            });
+          },
+          isBreakTime: cpSatPlacementOptions.isBreakTime,
+          getRooms: cpSatPlacementOptions.getRooms,
+          getPreferencePenalty: (entry, teacherId) => {
+            const teacher = teacherId
+              ? teacherInfoMap.get(teacherId)
               : undefined;
-          const yearRoomPenalty =
-            yearPreferredRoomIds?.size && entry.roomId
-              ? Number(!yearPreferredRoomIds.has(entry.roomId))
-              : 0;
-          return (
-            (cpSatPlacementOptions.getPreferencePenalty?.(entry) ?? 0) +
-            yearRoomPenalty
-          );
-        },
-        getTeacherOptions: getTemplateTeacherOptions,
-        maxCandidatesPerDay,
-      }).map((entry) => {
-        const programCodes = shsProgramCodesBySection.get(entry.sectionCode);
-        if (!programCodes?.length) return entry;
+            const teacherHasSetPreference =
+              Boolean(teacher) &&
+              [
+                teacher?.preferences?.preferred_rooms,
+                teacher?.preferences?.preferred_times,
+                teacher?.preferences?.preferred_year,
+                teacher?.preferences?.preferred_subjects,
+              ].some(
+                (preferences) =>
+                  Array.isArray(preferences) && preferences.length > 0,
+              );
+            const subject = subjectsById.get(entry.subjectId);
+            const yearPreferredRoomIds =
+              entry.componentType === "LECTURE" && !teacherHasSetPreference
+                ? getYearRoomPreferenceIds(
+                    yearRoomPreferences,
+                    subject?.year_term,
+                  )
+                : undefined;
+            const yearRoomPenalty =
+              yearPreferredRoomIds?.size && entry.roomId
+                ? Number(!yearPreferredRoomIds.has(entry.roomId))
+                : 0;
+            return (
+              (cpSatPlacementOptions.getPreferencePenalty?.({
+                ...entry,
+                teacherId,
+              } as ScheduleEntry) ?? 0) + yearRoomPenalty
+            );
+          },
+          getTeacherOptions: getTemplateTeacherOptions,
+          maxCandidatesPerDay: candidatesPerDay,
+          maxRoomsPerTime: roomsPerTime,
+        }).map((entry) => {
+          const programCodes = shsProgramCodesBySection.get(entry.sectionCode);
+          if (!programCodes?.length) return entry;
 
-        const mergedSectionCode = getMergedShsSectionCode(entry.sectionCode);
-        return {
-          ...entry,
-          sectionConflictGroups: programCodes.map(
-            (programCode) =>
-              `${mergedSectionCode}::SHS::${programCode.trim().toUpperCase()}`,
-          ),
-        };
-      });
+          const mergedSectionCode = getMergedShsSectionCode(entry.sectionCode);
+          return {
+            ...entry,
+            sectionConflictGroups: programCodes.map(
+              (programCode) =>
+                `${mergedSectionCode}::SHS::${programCode.trim().toUpperCase()}`,
+            ),
+          };
+        });
+      let cpSatEntries = buildCpSatEntries(initialCandidatesPerDay, 2);
 
       const entriesWithoutCandidates = cpSatEntries.filter(
         (entry) => entry.candidates.length === 0,
@@ -3561,41 +3588,89 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           ];
         }),
       );
-      const fixedTeacherEntries = cpSatEntries.map((entry) => {
-        const fixedEntry = { ...entry };
-        delete fixedEntry.teacherOptions;
-        return fixedEntry;
-      });
-      const fixedTeacherIds = new Set(
-        fixedTeacherEntries.flatMap((entry) =>
-          entry.teacherId ? [entry.teacherId] : [],
-        ),
-      );
-      const fixedTeacherAvailability = Object.fromEntries(
-        Object.entries(teacherAvailability).filter(([teacherId]) =>
-          fixedTeacherIds.has(teacherId),
-        ),
-      );
-      let cpSatResult = await solveScheduleWithCpSat(
-        fixedTeacherEntries,
-        fixedTeacherAvailability,
-        roomTypeByRoomId,
-      );
-      if (
-        cpSatResult.status === "INFEASIBLE" &&
-        cpSatEntries.some((entry) => entry.teacherOptions?.length)
-      ) {
-        const reassignedTeacherResult = await solveScheduleWithCpSat(
-          cpSatEntries,
-          teacherAvailability,
+      const hasAlternativeTeachers = (entries: CpSatSchedulingEntry[]) =>
+        entries.some((entry) => (entry.teacherOptions?.length ?? 0) > 1);
+      const solveCandidateSet = async (entries: CpSatSchedulingEntry[]) => {
+        const fixedEntries = entries.map((entry) => {
+          const fixedEntry = { ...entry };
+          delete fixedEntry.teacherOptions;
+          fixedEntry.candidates = entry.candidates.map((candidate) => {
+            const teacherPenalty = entry.teacherId
+              ? candidate.teacherPenalties?.[entry.teacherId]
+              : undefined;
+            const fixedCandidate = { ...candidate };
+            if (teacherPenalty !== undefined && entry.teacherId) {
+              fixedCandidate.teacherPenalties = {
+                [entry.teacherId]: teacherPenalty,
+              };
+            } else {
+              delete fixedCandidate.teacherPenalties;
+            }
+            if (fixedCandidate.eligibleTeacherIds !== undefined) {
+              fixedCandidate.eligibleTeacherIds =
+                fixedCandidate.eligibleTeacherIds.filter(
+                  (teacherId) => teacherId === entry.teacherId,
+                );
+            }
+            return fixedCandidate;
+          });
+          return fixedEntry;
+        });
+        const entryTeacherIds = new Set(
+          fixedEntries.flatMap((entry) =>
+            entry.teacherId ? [entry.teacherId] : [],
+          ),
+        );
+        const availableForFixedTeachers = Object.fromEntries(
+          Object.entries(teacherAvailability).filter(([teacherId]) =>
+            entryTeacherIds.has(teacherId),
+          ),
+        );
+        let result = await solveScheduleWithCpSat(
+          fixedEntries,
+          availableForFixedTeachers,
           roomTypeByRoomId,
         );
-        if (
-          reassignedTeacherResult.success ||
-          reassignedTeacherResult.status === "INFEASIBLE"
-        ) {
-          cpSatResult = reassignedTeacherResult;
+
+        if (result.status === "INFEASIBLE" && hasAlternativeTeachers(entries)) {
+          const reassignedTeacherResult = await solveScheduleWithCpSat(
+            entries,
+            teacherAvailability,
+            roomTypeByRoomId,
+          );
+          if (
+            reassignedTeacherResult.success ||
+            reassignedTeacherResult.status === "INFEASIBLE"
+          ) {
+            result = reassignedTeacherResult;
+          }
         }
+
+        if (result.success && hasAlternativeTeachers(entries)) {
+          const optimizedTeacherResult = await solveScheduleWithCpSat(
+            entries,
+            teacherAvailability,
+            roomTypeByRoomId,
+            { optimizeTeacherAssignments: true },
+          );
+          if (
+            optimizedTeacherResult.success &&
+            optimizedTeacherResult.objective !== undefined &&
+            result.objective !== undefined &&
+            optimizedTeacherResult.objective < result.objective
+          ) {
+            result = optimizedTeacherResult;
+          }
+        }
+        return result;
+      };
+
+      let candidateExpansionAttempted = false;
+      let cpSatResult = await solveCandidateSet(cpSatEntries);
+      if (cpSatResult.status === "INFEASIBLE") {
+        candidateExpansionAttempted = true;
+        cpSatEntries = buildCpSatEntries(maxCandidatesPerDayLimit, 4);
+        cpSatResult = await solveCandidateSet(cpSatEntries);
       }
       if (!cpSatResult.success || !cpSatResult.assignments) {
         const recommendations =
@@ -3681,6 +3756,11 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         );
         const error = [
           baseError,
+          ...(candidateExpansionAttempted
+            ? [
+                "The solver retried with expanded time and room candidate limits; teacher availability and section, teacher, and room non-overlap rules remained hard constraints. An infeasible result only rules out the candidates submitted, so widening allowed times or adding compatible rooms may reveal another schedule.",
+              ]
+            : []),
           ...(recommendationLines.length > 0
             ? [
                 `Recommendations:\n${recommendationLines.map((line) => `- ${line}`).join("\n")}`,

@@ -904,8 +904,18 @@ export default function CurriculumSubjectsPage() {
                 const rawProg = String(row.getCell(progCol).value || "").trim();
                 const rawCode = String(row.getCell(codeCol).value || "").trim();
                 const rawName = String(row.getCell(nameCol).value || "").trim();
-                const rawLec = Number(row.getCell(lecCol).value || 3);
-                const rawLab = Number(row.getCell(labCol).value || 0);
+                const lectureValue = row.getCell(lecCol).value;
+                const labValue = row.getCell(labCol).value;
+                const hasLectureValue =
+                    lectureValue !== null &&
+                    lectureValue !== undefined &&
+                    !(typeof lectureValue === "string" && !lectureValue.trim());
+                const hasLabValue =
+                    labValue !== null &&
+                    labValue !== undefined &&
+                    !(typeof labValue === "string" && !labValue.trim());
+                const rawLec = Number(lectureValue);
+                const rawLab = Number(labValue);
                 const rawLabType = String(row.getCell(labTypeCol).value || "").trim();
 
                 if (rawCurr.toLowerCase() !== curriculumVersion.toLowerCase()) {
@@ -966,16 +976,24 @@ export default function CurriculumSubjectsPage() {
                     return;
                 }
 
-                // Validate Lecture Units: must be non-negative
-                const lecUnitsNum = isNaN(rawLec) ? 3 : rawLec;
+                const lecUnitsNum = hasLectureValue ? rawLec : 0;
+                if (!Number.isFinite(lecUnitsNum)) {
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Lecture units must be a valid number.`);
+                    failCount++;
+                    return;
+                }
                 if (lecUnitsNum < 0) {
                     appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Lecture units cannot be negative.`);
                     failCount++;
                     return;
                 }
 
-                // Validate Lab Units: must be non-negative
-                const labUnitsNum = isNaN(rawLab) ? 0 : rawLab;
+                const labUnitsNum = hasLabValue ? rawLab : 0;
+                if (!Number.isFinite(labUnitsNum)) {
+                    appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units must be a valid number.`);
+                    failCount++;
+                    return;
+                }
                 if (labUnitsNum < 0) {
                     appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. Laboratory units cannot be negative.`);
                     failCount++;
