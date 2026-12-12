@@ -9,6 +9,8 @@ export interface CpSatPlacementCandidate {
   roomId: string | null;
   roomName: string;
   penalty: number;
+  teacherPenalties?: Record<string, number>;
+  eligibleTeacherIds?: string[];
 }
 
 export interface CpSatSchedulingEntry {
@@ -54,13 +56,19 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
   ) => boolean;
   isBreakTime: (day: string, startTime: string, endTime: string) => boolean;
   getRooms: (entry: T) => readonly CpSatRoomOption[];
-  getPreferencePenalty: (entry: T) => number;
+  getPreferencePenalty: (entry: T, teacherId: string | null) => number;
   getTeacherOptions?: (entry: T) => readonly string[] | undefined;
+  getEligibleTeacherIds?: (
+    entry: T,
+    day: string,
+    startTime: string,
+    endTime: string,
+  ) => readonly string[] | undefined;
   maxCandidatesPerDay?: number;
+  maxRoomsPerTime?: number;
 }
 
 const OPTIONAL_BREAK_PENALTY = 100_000;
-const RESTRICTED_TIME_PENALTY = 500_000;
 
 function getMinutes(value: string): number | null {
   const match = value.match(/^(\d{1,2}):(\d{2})$/);
@@ -90,6 +98,7 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
     1,
     Math.floor(options.maxCandidatesPerDay ?? 16),
   );
+  const maxRoomsPerTime = Math.max(1, Math.floor(options.maxRoomsPerTime ?? 2));
 
   return requiredEntries.map((entry) => {
     const seed = seedsByComponent.get(getComponentKey(entry)) ?? entry;
@@ -101,12 +110,15 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
     const durationMinutes = Math.ceil((meetingUnits * 60) / 30) * 30;
     const roomOptions = options.getRooms(entry);
     const dayGroups: CpSatPlacementCandidate[][] = [];
+    const teacherOptions = Array.from(
+      new Set(options.getTeacherOptions?.(entry) ?? []),
+    );
+    const candidateTeacherIds = Array.from(
+      new Set([entry.teacherId, ...teacherOptions].filter(Boolean)),
+    ) as string[];
 
     for (const [dayIndex, day] of options.days.entries()) {
-      const timeGroups: {
-        placements: CpSatPlacementCandidate[];
-        timeAllowed: boolean;
-      }[] = [];
+      const timeGroups: CpSatPlacementCandidate[][] = [];
       for (
         let startMinute = options.dayStartMinutes;
         startMinute + durationMinutes <= options.dayEndMinutes;
@@ -114,6 +126,19 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
       ) {
         const startTime = formatTime(startMinute);
         const endTime = formatTime(startMinute + durationMinutes);
+        const eligibleTeacherIds = options.getEligibleTeacherIds?.(
+          entry,
+          day,
+          startTime,
+          endTime,
+        );
+        if (
+          candidateTeacherIds.length > 0 &&
+          eligibleTeacherIds !== undefined &&
+          eligibleTeacherIds.length === 0
+        ) {
+          continue;
+        }
         const availabilityAllowed =
           options.isAvailabilityAllowed?.(entry, day, startTime, endTime) ??
           true;
@@ -124,6 +149,7 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
           startTime,
           endTime,
         );
+        if (!timeAllowed) continue;
         const breakPenalty = options.isBreakTime(day, startTime, endTime)
           ? OPTIONAL_BREAK_PENALTY
           : 0;
@@ -137,10 +163,21 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
               endTime,
               roomId: room.roomId,
             } as T;
-            const configuredPenalty = options.getPreferencePenalty(placement);
-            const preferencePenalty = Number.isFinite(configuredPenalty)
-              ? Math.max(0, configuredPenalty)
-              : 0;
+            const teacherPenalties = Object.fromEntries(
+              candidateTeacherIds.map((teacherId) => {
+                const configuredPenalty = options.getPreferencePenalty(
+                  { ...placement, teacherId } as T,
+                  teacherId,
+                );
+                const preferencePenalty = Number.isFinite(configuredPenalty)
+                  ? Math.max(0, configuredPenalty)
+                  : 0;
+                return [
+                  teacherId,
+                  Math.min(1_000_000, Math.round(preferencePenalty * 2000)),
+                ];
+              }),
+            );
             return {
               day,
               startMinute,
@@ -150,77 +187,83 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
                 (day === seed.day ? 0 : 1440 + dayIndex * 5) +
                 Math.abs(startMinute - seedStart) +
                 (room.roomId === seed.roomId ? 0 : 5) +
-                Math.round(preferencePenalty * 2000) +
-                breakPenalty +
-                (timeAllowed ? 0 : RESTRICTED_TIME_PENALTY),
+                breakPenalty,
+              ...(Object.keys(teacherPenalties).length > 0
+                ? { teacherPenalties }
+                : {}),
+              ...(eligibleTeacherIds !== undefined &&
+              candidateTeacherIds.length > 0
+                ? { eligibleTeacherIds: [...eligibleTeacherIds] }
+                : {}),
             };
           })
-          .sort((first, second) => first.penalty - second.penalty)
-          .slice(0, 2);
+          .sort((first, second) => {
+            const firstPenalty = Math.min(
+              ...(first.eligibleTeacherIds?.map(
+                (teacherId) => first.teacherPenalties?.[teacherId] ?? 0,
+              ) ?? Object.values(first.teacherPenalties ?? { default: 0 })),
+            );
+            const secondPenalty = Math.min(
+              ...(second.eligibleTeacherIds?.map(
+                (teacherId) => second.teacherPenalties?.[teacherId] ?? 0,
+              ) ?? Object.values(second.teacherPenalties ?? { default: 0 })),
+            );
+            return (
+              first.penalty + firstPenalty - (second.penalty + secondPenalty)
+            );
+          })
+          .slice(0, maxRoomsPerTime);
 
         if (placements.length > 0) {
-          timeGroups.push({ placements, timeAllowed });
+          timeGroups.push(placements);
         }
       }
 
-      timeGroups.sort(
-        (first, second) =>
-          first.placements[0].penalty - second.placements[0].penalty,
-      );
-      const selectCandidates = (
-        groups: typeof timeGroups,
-        candidateLimit: number,
-      ) => {
-        const selected: CpSatPlacementCandidate[] = [];
-        for (let roomOption = 0; roomOption < 2; roomOption++) {
-          for (const { placements } of groups) {
-            const candidate = placements[roomOption];
-            if (!candidate) continue;
-            selected.push(candidate);
-            if (selected.length >= candidateLimit) break;
-          }
-          if (selected.length >= candidateLimit) break;
+      timeGroups.sort((first, second) => {
+        const getScore = (placements: CpSatPlacementCandidate[]) =>
+          placements[0].penalty +
+          Math.min(
+            ...(placements[0].eligibleTeacherIds?.map(
+              (teacherId) => placements[0].teacherPenalties?.[teacherId] ?? 0,
+            ) ??
+              Object.values(placements[0].teacherPenalties ?? { default: 0 })),
+          );
+        return getScore(first) - getScore(second);
+      });
+      const dayCandidates: CpSatPlacementCandidate[] = [];
+      for (let roomOption = 0; roomOption < maxRoomsPerTime; roomOption++) {
+        for (const placements of timeGroups) {
+          const candidate = placements[roomOption];
+          if (!candidate) continue;
+          dayCandidates.push(candidate);
+          if (dayCandidates.length >= maxCandidatesPerDay) break;
         }
-        return selected;
-      };
-      const allowedTimeGroups = timeGroups.filter((group) => group.timeAllowed);
-      const restrictedTimeGroups = timeGroups.filter(
-        (group) => !group.timeAllowed,
-      );
-      const dayCandidates = selectCandidates(
-        allowedTimeGroups.length > 0 ? allowedTimeGroups : restrictedTimeGroups,
-        maxCandidatesPerDay,
-      );
-      if (
-        allowedTimeGroups.length > 0 &&
-        restrictedTimeGroups.length > 0 &&
-        dayCandidates.length < maxCandidatesPerDay
-      ) {
-        dayCandidates.push(...selectCandidates(restrictedTimeGroups, 1));
+        if (dayCandidates.length >= maxCandidatesPerDay) break;
       }
+
       const isBreakCandidate = (candidate: CpSatPlacementCandidate) =>
         options.isBreakTime(
           day,
           formatTime(candidate.startMinute),
           formatTime(candidate.startMinute + durationMinutes),
         );
-      if (!dayCandidates.some(isBreakCandidate)) {
+      if (
+        !dayCandidates.some(isBreakCandidate) &&
+        dayCandidates.length < maxCandidatesPerDay
+      ) {
         const bestBreakCandidate = timeGroups
-          .flatMap(({ placements }) => placements)
-          .find(isBreakCandidate);
-        if (bestBreakCandidate && dayCandidates.length < maxCandidatesPerDay) {
-          dayCandidates.push(bestBreakCandidate);
-        }
+          .flat()
+          .find(
+            (candidate) =>
+              isBreakCandidate(candidate) && !dayCandidates.includes(candidate),
+          );
+        if (bestBreakCandidate) dayCandidates.push(bestBreakCandidate);
       }
       dayGroups.push(dayCandidates);
     }
 
-    const id = getComponentKey(entry);
-    const teacherOptions = Array.from(
-      new Set(options.getTeacherOptions?.(entry) ?? []),
-    );
     return {
-      id,
+      id: getComponentKey(entry),
       sectionCode: entry.sectionCode,
       subjectId: entry.subjectId,
       teacherId: entry.teacherId,

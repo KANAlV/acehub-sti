@@ -377,6 +377,7 @@ export default function SHSProgramsManagement() {
 
       let successCount = 0;
       let failCount = 0;
+      let skippedCount = 0;
       const appendImportLog = (message: string) =>
         setImportLogs((prev) => [...prev, message]);
 
@@ -472,10 +473,17 @@ export default function SHSProgramsManagement() {
         rowsToProcess.forEach((item, index) => {
           const result = resultsByIndex.get(index + 1);
           if (result?.success) {
-            successCount++;
-            appendImportLog(
-              `Row ${item.rowNum} (${item.code}): ${result.updated ? "Updated existing program." : "Imported successfully."}`,
-            );
+            if (result.unchanged) {
+              skippedCount++;
+              appendImportLog(
+                `Row ${item.rowNum} (${item.code}): No changes needed; skipped.`,
+              );
+            } else {
+              successCount++;
+              appendImportLog(
+                `Row ${item.rowNum} (${item.code}): ${result.updated ? "Updated existing program." : "Imported successfully."}`,
+              );
+            }
           } else {
             appendImportLog(
               `Row ${item.rowNum} (${item.code}): ${result?.error || "No result returned for this row."}`,
@@ -485,7 +493,9 @@ export default function SHSProgramsManagement() {
         });
       }
 
-      appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
+      appendImportLog(
+        `Import Completed: ${successCount} successful, ${failCount} failed${skippedCount > 0 ? `, ${skippedCount} skipped` : ""}.`,
+      );
 
       if (successCount > 0) {
         triggerToast("success", `Imported ${successCount} SHS program records successfully.`);

@@ -15,6 +15,7 @@ export interface CpSatSolveResult {
   success: boolean;
   status?: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE";
   assignments?: CpSatScheduleAssignment[];
+  objective?: number;
   entryDiagnostics?: CpSatEntryDiagnostics;
   diagnosisContext?: CpSatDiagnosisContext;
   error?: string;
@@ -79,6 +80,7 @@ export interface CpSatDiagnosisContext {
       day: string;
       startMinute: number;
       roomId: string | null;
+      eligibleTeacherIds?: string[];
     }[];
   }[];
   teacherAvailability: CpSatTeacherAvailability;
@@ -112,6 +114,8 @@ function isValidCandidate(
 ): candidate is CpSatPlacementCandidate {
   if (!candidate || typeof candidate !== "object") return false;
   const placement = candidate as Partial<CpSatPlacementCandidate>;
+  const teacherPenalties = placement.teacherPenalties;
+  const eligibleTeacherIds = placement.eligibleTeacherIds;
   return (
     typeof placement.day === "string" &&
     VALID_DAYS.has(placement.day) &&
@@ -127,7 +131,25 @@ function isValidCandidate(
     placement.roomName.length <= 256 &&
     Number.isInteger(placement.penalty) &&
     placement.penalty! >= 0 &&
-    placement.penalty! <= 1_000_000
+    placement.penalty! <= 1_000_000 &&
+    (teacherPenalties === undefined ||
+      (teacherPenalties !== null &&
+        typeof teacherPenalties === "object" &&
+        !Array.isArray(teacherPenalties) &&
+        Object.values(teacherPenalties).every(
+          (penalty) =>
+            Number.isInteger(penalty) && penalty >= 0 && penalty <= 1_000_000,
+        ))) &&
+    (eligibleTeacherIds === undefined ||
+      (Array.isArray(eligibleTeacherIds) &&
+        eligibleTeacherIds.length <= 128 &&
+        new Set(eligibleTeacherIds).size === eligibleTeacherIds.length &&
+        eligibleTeacherIds.every(
+          (teacherId) =>
+            typeof teacherId === "string" &&
+            teacherId.length > 0 &&
+            teacherId.length <= 128,
+        )))
   );
 }
 
@@ -264,7 +286,21 @@ function parseDiagnosisContext(
           (candidate.roomId === null ||
             (typeof candidate.roomId === "string" &&
               candidate.roomId.length > 0 &&
-              candidate.roomId.length <= 128)),
+              candidate.roomId.length <= 128)) &&
+          (candidate.eligibleTeacherIds === undefined ||
+            (Array.isArray(candidate.eligibleTeacherIds) &&
+              candidate.eligibleTeacherIds.length <= 128 &&
+              new Set(candidate.eligibleTeacherIds).size ===
+                candidate.eligibleTeacherIds.length &&
+              candidate.eligibleTeacherIds.every(
+                (teacherId) =>
+                  typeof teacherId === "string" &&
+                  teacherId.length > 0 &&
+                  teacherId.length <= 128 &&
+                  [entry.teacherId, ...(entry.teacherOptions ?? [])].includes(
+                    teacherId,
+                  ),
+              ))),
       )
     ) {
       return undefined;
@@ -391,6 +427,7 @@ export async function solveScheduleWithCpSat(
   entries: CpSatSchedulingEntry[],
   teacherAvailability: CpSatTeacherAvailability = {},
   roomTypeByRoomId: Record<string, CpSatRoomTypeInfo> = {},
+  options: { optimizeTeacherAssignments?: boolean } = {},
 ): Promise<CpSatSolveResult> {
   if (
     !Array.isArray(entries) ||
@@ -407,6 +444,9 @@ export async function solveScheduleWithCpSat(
   const teacherIds = new Set<string>();
   let totalCandidates = 0;
   for (const entry of entries) {
+    const candidateTeacherIds = new Set(
+      entry?.teacherOptions ?? (entry?.teacherId ? [entry.teacherId] : []),
+    );
     if (
       !entry ||
       typeof entry.id !== "string" ||
@@ -446,7 +486,17 @@ export async function solveScheduleWithCpSat(
       !entry.candidates.every(
         (candidate) =>
           isValidCandidate(candidate) &&
-          candidate.startMinute + entry.durationMinutes <= 22 * 60,
+          candidate.startMinute + entry.durationMinutes <= 22 * 60 &&
+          (candidate.eligibleTeacherIds === undefined ||
+            candidate.eligibleTeacherIds.every((teacherId) =>
+              candidateTeacherIds.has(teacherId),
+            )) &&
+          (candidate.teacherPenalties === undefined ||
+            (Object.keys(candidate.teacherPenalties).length ===
+              candidateTeacherIds.size &&
+              Object.keys(candidate.teacherPenalties).every((teacherId) =>
+                candidateTeacherIds.has(teacherId),
+              ))),
       )
     ) {
       return {
@@ -561,6 +611,9 @@ export async function solveScheduleWithCpSat(
     entries,
     teacherAvailability,
     roomTypeByRoomId,
+    ...(options.optimizeTeacherAssignments
+      ? { optimizeTeacherAssignments: true }
+      : {}),
   });
   if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
     return {
@@ -584,6 +637,7 @@ export async function solveScheduleWithCpSat(
       version?: unknown;
       status?: unknown;
       assignments?: unknown;
+      objective?: unknown;
       entryDiagnostics?: unknown;
       diagnosisContext?: unknown;
     } | null;
@@ -687,6 +741,9 @@ export async function solveScheduleWithCpSat(
       success: true,
       status: body.status,
       assignments,
+      ...(typeof body.objective === "number" && Number.isFinite(body.objective)
+        ? { objective: body.objective }
+        : {}),
     };
   } catch (error) {
     console.warn("CP-SAT service request failed.", error);

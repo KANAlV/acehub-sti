@@ -1168,7 +1168,7 @@ export default function HelpPage() {
                     description: "Add a subject only after checking that its requirements fit the teacher and period.",
                     details: [
                         "From the unassigned subjects list, select the subject you want to assign. The 'Assign Subject' form shows the selected teacher and subject details.",
-                        "Review the Academic Year / Semester, the teacher's approved AQs, preferred subjects, and the subject's required AQs and FCCE result.",
+                        "Review the teacher's approved AQs, preferred subjects, and FCCE result for the subject; the FCCE result reflects any active record for that course across academic terms.",
                         "Review projected preparation and load before saving. A warning may ask you to confirm when requirements or standard limits are not met; do not continue unless the assignment is approved.",
                         "If the teacher would exceed the allowed maximum overload, choose another teacher or subject instead.",
                     ],

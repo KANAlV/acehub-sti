@@ -3,8 +3,10 @@
 import {
     Button,
     Card,
+    HelperText,
     Label,
     Progress,
+    Select,
     TextInput,
     Toast,
     ToastToggle,
@@ -17,6 +19,7 @@ import {
     updateOverloadMax,
     updateUnitMultiplier,
     updatePrepLimits,
+    type UnitMultiplierApplyMode,
     type UnitMultiplierRecord,
 } from "@/app/actions/system";
 import { HiCheck, HiInbox } from "react-icons/hi2";
@@ -30,13 +33,56 @@ type UnitMultiplierDraft = {
     shs_lab: string;
     tertiary_lec: string;
     tertiary_lab: string;
+    shs_lec_apply: UnitMultiplierApplyMode;
+    shs_lab_apply: UnitMultiplierApplyMode;
+    tertiary_lec_apply: UnitMultiplierApplyMode;
+    tertiary_lab_apply: UnitMultiplierApplyMode;
 };
 
+const unitMultiplierValues = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function getUnitMultiplierHelperText(value: string) {
+    const multiplier = Number(value);
+    if (!value || !Number.isFinite(multiplier)) {
+        return "Choose a multiplier to see its teaching-time equivalent.";
+    }
+
+    const totalMinutes = multiplier * 60;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const timeParts = [];
+
+    if (hours > 0) timeParts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+    if (minutes > 0) timeParts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+
+    return `1 unit = ${timeParts.join(" ")}`;
+}
+
 const unitMultiplierFields = [
-    { key: "shs_lec", label: "SHS Lecture" },
-    { key: "shs_lab", label: "SHS Laboratory" },
-    { key: "tertiary_lec", label: "Tertiary Lecture" },
-    { key: "tertiary_lab", label: "Tertiary Laboratory" },
+    {
+        key: "shs_lec",
+        applyKey: "shs_lec_apply",
+        label: "SHS Lecture",
+        conditionalApply: "If Lab has entry",
+    },
+    {
+        key: "shs_lab",
+        applyKey: "shs_lab_apply",
+        label: "SHS Laboratory",
+        conditionalApply: "If Lec has entry",
+    },
+    {
+        key: "tertiary_lec",
+        applyKey: "tertiary_lec_apply",
+        label: "Tertiary Lecture",
+        conditionalApply: "If Lab has entry",
+    },
+    {
+        key: "tertiary_lab",
+        applyKey: "tertiary_lab_apply",
+        label: "Tertiary Laboratory",
+        conditionalApply: "If Lec has entry",
+    },
 ] as const;
 
 function toUnitMultiplierDraft(record: UnitMultiplierRecord): UnitMultiplierDraft {
@@ -46,6 +92,10 @@ function toUnitMultiplierDraft(record: UnitMultiplierRecord): UnitMultiplierDraf
         shs_lab: record.shs_lab === null ? "" : String(record.shs_lab),
         tertiary_lec: record.tertiary_lec === null ? "" : String(record.tertiary_lec),
         tertiary_lab: record.tertiary_lab === null ? "" : String(record.tertiary_lab),
+        shs_lec_apply: record.shs_lec_apply,
+        shs_lab_apply: record.shs_lab_apply,
+        tertiary_lec_apply: record.tertiary_lec_apply,
+        tertiary_lab_apply: record.tertiary_lab_apply,
     };
 }
 
@@ -232,7 +282,10 @@ export default function FacultyLoad() {
         );
 
         return initial
-            ? unitMultiplierFields.some(({ key }) => draft[key] !== initial[key])
+            ? unitMultiplierFields.some(
+                  ({ key, applyKey }) =>
+                      draft[key] !== initial[key] || draft[applyKey] !== initial[applyKey],
+              )
             : false;
     }
 
@@ -242,7 +295,7 @@ export default function FacultyLoad() {
             const number = Number(value);
             return (
                 value === "" ||
-                (Number.isFinite(number) && number >= 0.5 && number <= 2)
+                (Number.isFinite(number) && unitMultiplierValues.includes(number))
             );
         });
     }
@@ -272,6 +325,10 @@ export default function FacultyLoad() {
             shsLab: toNullableNumber(draft.shs_lab),
             tertiaryLec: toNullableNumber(draft.tertiary_lec),
             tertiaryLab: toNullableNumber(draft.tertiary_lab),
+            shsLecApply: draft.shs_lec_apply,
+            shsLabApply: draft.shs_lab_apply,
+            tertiaryLecApply: draft.tertiary_lec_apply,
+            tertiaryLabApply: draft.tertiary_lab_apply,
         });
 
         if (response.success) {
@@ -297,12 +354,16 @@ export default function FacultyLoad() {
         const response = await resetUnitMultiplierDefaults();
 
         if (response.success) {
-            const resetDrafts = unitMultipliers.map((draft) => ({
+            const resetDrafts = unitMultipliers.map((draft): UnitMultiplierDraft => ({
                 ...draft,
                 shs_lec: "1",
                 shs_lab: "1",
                 tertiary_lec: "1",
                 tertiary_lab: "1",
+                shs_lec_apply: "Always",
+                shs_lab_apply: "Always",
+                tertiary_lec_apply: "Always",
+                tertiary_lab_apply: "Always",
             }));
             setUnitMultipliers(resetDrafts);
             setInitialUnitMultipliers(resetDrafts);
@@ -697,7 +758,7 @@ export default function FacultyLoad() {
                             Unit Multipliers
                         </h3>
                         <p className="text-sm text-gray-500 dark:text-gray-400">
-                            Configure lecture and laboratory unit multipliers for SHS and tertiary subjects.
+                            Set how each SHS or tertiary lecture/lab unit converts to teaching time, and when its multiplier applies.
                         </p>
                     </div>
                     <Button
@@ -738,49 +799,96 @@ export default function FacultyLoad() {
                                         Multiplier Set {index + 1}
                                     </h4>
                                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                                        {unitMultiplierFields.map(({ key, label }) => {
-                                            const value = draft[key].trim();
-                                            const number = Number(value);
-                                            const isInvalid =
-                                                value !== "" &&
-                                                (!Number.isFinite(number) ||
-                                                    number < 0.5 ||
-                                                    number > 2);
+                                        {unitMultiplierFields.map(
+                                            ({ key, applyKey, label, conditionalApply }) => {
+                                                const value = draft[key].trim();
+                                                const number = Number(value);
+                                                const isInvalid =
+                                                    value !== "" &&
+                                                    (!Number.isFinite(number) ||
+                                                        !unitMultiplierValues.includes(number));
 
-                                            return (
-                                                <div key={key}>
-                                                    <div className="mb-2 block">
-                                                        <Label htmlFor={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}>
-                                                            {label}
-                                                        </Label>
+                                                return (
+                                                    <div key={key}>
+                                                        <div className="mb-2 block">
+                                                            <Label
+                                                                htmlFor={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}
+                                                            >
+                                                                {label}
+                                                            </Label>
+                                                        </div>
+                                                        <Select
+                                                            id={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}
+                                                            value={draft[key]}
+                                                            onChange={(e) =>
+                                                                handleUnitMultiplierChange(
+                                                                    draft.unit_multiplier_id,
+                                                                    key,
+                                                                    e.target.value,
+                                                                )
+                                                            }
+                                                            color={isInvalid ? "failure" : "gray"}
+                                                            disabled={
+                                                                draft[applyKey] === "Disabled" ||
+                                                                savingUnitMultiplierId !== null ||
+                                                                isResettingUnitMultipliers
+                                                            }
+                                                        >
+                                                            <option value="">Not set</option>
+                                                            {value !== "" && isInvalid && (
+                                                                <option value={draft[key]} disabled>
+                                                                    {draft[key]} (not an available increment)
+                                                                </option>
+                                                            )}
+                                                            {unitMultiplierValues.map((multiplier) => (
+                                                                <option key={multiplier} value={String(multiplier)}>
+                                                                    {multiplier}
+                                                                </option>
+                                                            ))}
+                                                        </Select>
+                                                        <HelperText className="mt-1">
+                                                            {getUnitMultiplierHelperText(draft[key])}
+                                                        </HelperText>
+                                                        <div className="mt-2">
+                                                            <Label
+                                                                htmlFor={`unit_multiplier_${draft.unit_multiplier_id}_${applyKey}`}
+                                                            >
+                                                                Apply multiplier
+                                                            </Label>
+                                                            <Select
+                                                                id={`unit_multiplier_${draft.unit_multiplier_id}_${applyKey}`}
+                                                                value={draft[applyKey]}
+                                                                onChange={(e) =>
+                                                                    handleUnitMultiplierChange(
+                                                                        draft.unit_multiplier_id,
+                                                                        applyKey,
+                                                                        e.target.value as UnitMultiplierApplyMode,
+                                                                    )
+                                                                }
+                                                                disabled={
+                                                                    savingUnitMultiplierId !== null ||
+                                                                    isResettingUnitMultipliers
+                                                                }
+                                                            >
+                                                                <option value="Always">
+                                                                    Always
+                                                                </option>
+                                                                <option value={conditionalApply}>
+                                                                    {conditionalApply}
+                                                                </option>
+                                                                <option value="Disabled">
+                                                                    Disabled
+                                                                </option>
+                                                            </Select>
+                                                        </div>
                                                     </div>
-                                                    <TextInput
-                                                        id={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}
-                                                        type="number"
-                                                        min={0.5}
-                                                        max={2}
-                                                        step={0.1}
-                                                        value={draft[key]}
-                                                        onChange={(e) =>
-                                                            handleUnitMultiplierChange(
-                                                                draft.unit_multiplier_id,
-                                                                key,
-                                                                e.target.value,
-                                                            )
-                                                        }
-                                                        color={isInvalid ? "failure" : "gray"}
-                                                        disabled={
-                                                            savingUnitMultiplierId !== null ||
-                                                            isResettingUnitMultipliers
-                                                        }
-                                                    />
-                                                </div>
-                                            );
-                                        })}
+                                                );
+                                            },
+                                        )}
                                     </div>
                                     {!isValid && (
                                         <p className="mt-3 text-sm font-medium text-red-600">
-                                            Enter a number from 0.5 to 2, or leave it blank.
+                                            Choose 0.5 to 2 in 0.25 increments, or leave it unset.
                                         </p>
                                     )}
                                     <div className="mt-4">
