@@ -3,6 +3,10 @@ import sql from "@/lib/database";
 import { cookies } from "next/headers";
 import { LocalTimetableEntry } from "@/components/schedules/ScheduleTimetable";
 import { getSuperadminSession } from "@/lib/superadmin-auth";
+import {
+  getPhilippineHoliday,
+  type PhilippineHoliday,
+} from "@/lib/philippine-holidays/api";
 import { isValidReservationDate } from "@/utils/reservationDates";
 import {
   areValidStudentCounts,
@@ -1902,6 +1906,23 @@ export async function createReservations(inputs: ReservationInput[]) {
     if (!isValidReservationDate(input.day)) {
       return { success: false, error: "Choose a valid reservation date." };
     }
+    let holiday: PhilippineHoliday | null;
+    try {
+      holiday = await getPhilippineHoliday(input.day);
+    } catch (error) {
+      console.error("Failed to verify Philippine holidays:", error);
+      return {
+        success: false,
+        error:
+          "The Philippine holiday calendar is unavailable. Please try again later.",
+      };
+    }
+    if (holiday) {
+      return {
+        success: false,
+        error: `Reservations cannot be made on ${holiday.name}.`,
+      };
+    }
     const hasUnassignedReschedulePlacement =
       input.type.toLowerCase() === "reschedule" &&
       input.room_id === null &&
@@ -1991,6 +2012,25 @@ export async function updateReservation(
 ) {
   if (input.day !== undefined && !isValidReservationDate(input.day)) {
     return { success: false, error: "Choose a valid reservation date." };
+  }
+  if (input.day !== undefined) {
+    let holiday: PhilippineHoliday | null;
+    try {
+      holiday = await getPhilippineHoliday(input.day);
+    } catch (error) {
+      console.error("Failed to verify Philippine holidays:", error);
+      return {
+        success: false,
+        error:
+          "The Philippine holiday calendar is unavailable. Please try again later.",
+      };
+    }
+    if (holiday) {
+      return {
+        success: false,
+        error: `Reservations cannot be placed on ${holiday.name}.`,
+      };
+    }
   }
 
   try {
@@ -5263,8 +5303,7 @@ export async function updateUnitMultiplier({
   if (
     values.some(
       (value) =>
-        value !== null &&
-        (!Number.isFinite(value) || value < 0.5 || value > 2),
+        value !== null && (!Number.isFinite(value) || value < 0.5 || value > 2),
     )
   ) {
     return {

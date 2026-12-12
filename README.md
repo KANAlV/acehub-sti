@@ -137,6 +137,10 @@ npm install @azure/msal-react @azure/msal-browser
 
 ---
 
+## Philippine Holiday Calendar
+
+Philippine public holidays are retrieved from the [Nager Holidays API](https://nagerholidays.com/api/v4/Holidays/PH). No API key is required.
+
 ## Superadmin Login Configuration
 
 Local superadmin sign-in requires these server-only environment variables:

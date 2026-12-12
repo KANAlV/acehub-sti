@@ -52,6 +52,7 @@ import {
   isScheduleEntryRescheduledOnDate,
   reservationDateMatches,
 } from "@/utils/reservationDates";
+import { usePhilippineHolidays } from "@/lib/philippine-holidays/usePhilippineHolidays";
 import { filterCourseNameWithoutTrim } from "@/utils/validation";
 import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
 import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
@@ -1052,6 +1053,15 @@ export default function BookingPage() {
     () => getCalendarDays(visibleMonth),
     [visibleMonth],
   );
+  const holidayYears = useMemo(
+    () => calendarDays.map((date) => date.getFullYear()),
+    [calendarDays],
+  );
+  const {
+    getHoliday,
+    isLoading: isLoadingHolidays,
+    hasError: holidayLookupError,
+  } = usePhilippineHolidays(holidayYears);
   const monthLabel = visibleMonth.toLocaleDateString(undefined, {
     month: "long",
     year: "numeric",
@@ -1062,6 +1072,8 @@ export default function BookingPage() {
     day: "numeric",
     year: "numeric",
   });
+  const selectedHoliday = getHoliday(selectedDate);
+  const isSelectedDateHoliday = Boolean(selectedHoliday);
   const today = new Date();
   const isSelectedDateInPast =
     new Date(
@@ -1483,7 +1495,13 @@ export default function BookingPage() {
   }
 
   function openReservationModal() {
-    if (isSelectedDateInPast) return;
+    if (isLoadingHolidays || holidayLookupError) {
+      setReservationError(
+        "The Philippine holiday calendar is unavailable. Please try again later.",
+      );
+      return;
+    }
+    if (isSelectedDateInPast || selectedHoliday) return;
 
     setReservationDescription("");
     setReservationAssignmentMode("manual");
@@ -1500,6 +1518,18 @@ export default function BookingPage() {
 
   async function handleAddReservation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isLoadingHolidays || holidayLookupError) {
+      setReservationError(
+        "The Philippine holiday calendar is unavailable. Please try again later.",
+      );
+      return;
+    }
+    if (selectedHoliday) {
+      setReservationError(
+        `Reservations cannot be made on ${selectedHoliday.name}.`,
+      );
+      return;
+    }
     if (isSelectedDateInPast) {
       setReservationError("Reservations cannot be added for past dates.");
       return;
@@ -1639,6 +1669,12 @@ export default function BookingPage() {
       (entry) => entry.reservation_id === reservationId,
     );
     if (!reservation || !selectedRoomId || isSavingReservation) return;
+    if (isLoadingHolidays || holidayLookupError) {
+      setReservationError(
+        "The Philippine holiday calendar is unavailable. Please try again later.",
+      );
+      return;
+    }
 
     const sourceScheduleEntry = getRescheduledScheduleEntry(
       reservation,
@@ -1662,6 +1698,11 @@ export default function BookingPage() {
       date.getMonth(),
       date.getDate(),
     );
+    const holiday = getHoliday(targetDate);
+    if (holiday) {
+      setReservationError(`Reservations cannot be placed on ${holiday.name}.`);
+      return;
+    }
     const todayDate = new Date();
     todayDate.setHours(0, 0, 0, 0);
     if (targetDate < todayDate) {
@@ -2014,6 +2055,15 @@ export default function BookingPage() {
             </div>
 
             <div className="max-h-[calc(100vh-12rem)] scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto border-t border-l border-gray-200 dark:border-gray-700">
+              {holidayLookupError && (
+                <p
+                  role="alert"
+                  className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  Holiday information is unavailable. Reservations are disabled
+                  until it can be verified.
+                </p>
+              )}
               <div className="grid grid-cols-7">
                 {WEEKDAYS.map((weekday) => (
                   <div
@@ -2025,6 +2075,7 @@ export default function BookingPage() {
                 ))}
                 {calendarDays.map((date, index) => {
                   const isSunday = date.getDay() === 0;
+                  const holiday = getHoliday(date);
                   const isSelected = isSameDay(date, selectedDate);
                   const isToday = isSameDay(date, new Date());
                   const isCurrentMonth =
@@ -2051,12 +2102,11 @@ export default function BookingPage() {
                             day: "numeric",
                             year: "numeric",
                           }) +
-                          (isSunday
-                            ? ", unavailable"
-                            : hasReservation
-                              ? ", has reservation"
-                              : "")
+                          (isSunday ? ", unavailable" : "") +
+                          (holiday ? `, ${holiday.name} holiday` : "") +
+                          (hasReservation ? ", has reservation" : "")
                         }
+                        title={holiday?.name}
                         aria-disabled={isSunday}
                         aria-pressed={isSelected}
                         aria-expanded={isExpanded}
@@ -2071,9 +2121,13 @@ export default function BookingPage() {
                               ? hasReservation
                                 ? "bg-fuchsia-100 dark:bg-fuchsia-900/40"
                                 : "bg-blue-50 dark:bg-blue-900/30"
-                              : hasReservation
-                                ? "bg-fuchsia-50 hover:bg-fuchsia-100 dark:bg-fuchsia-950/40 dark:hover:bg-fuchsia-900/50"
-                                : "bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700/70"
+                              : holiday
+                                ? hasReservation
+                                  ? "bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/70"
+                                  : "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-900/40"
+                                : hasReservation
+                                  ? "bg-fuchsia-50 hover:bg-fuchsia-100 dark:bg-fuchsia-950/40 dark:hover:bg-fuchsia-900/50"
+                                  : "bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700/70"
                         }`}
                       >
                         <span
@@ -2091,6 +2145,11 @@ export default function BookingPage() {
                         >
                           {date.getDate()}
                         </span>
+                        {holiday && (
+                          <span className="mt-1 line-clamp-2 text-center text-[10px] leading-tight font-medium text-amber-800 dark:text-amber-200">
+                            {holiday.name}
+                          </span>
+                        )}
                         {hasReservation && !isSunday && (
                           <span
                             aria-hidden="true"
@@ -2159,13 +2218,20 @@ export default function BookingPage() {
                   onClick={openReservationModal}
                   disabled={
                     isLoadingRooms ||
+                    isLoadingHolidays ||
+                    holidayLookupError ||
                     isSelectedDateInPast ||
+                    isSelectedDateHoliday ||
                     isSavingReservation
                   }
                   title={
-                    isSelectedDateInPast
-                      ? "Reservations cannot be added for past dates."
-                      : undefined
+                    selectedHoliday
+                      ? `Reservations cannot be made on ${selectedHoliday.name}.`
+                      : isLoadingHolidays || holidayLookupError
+                        ? "The Philippine holiday calendar must be available to add reservations."
+                        : isSelectedDateInPast
+                          ? "Reservations cannot be added for past dates."
+                          : undefined
                   }
                   className="shrink-0 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
@@ -2176,6 +2242,17 @@ export default function BookingPage() {
                 Reservations for {selectedDateLabel}, including unassigned
                 reservations for the week.
               </p>
+              {isLoadingHolidays && (
+                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  Loading Philippine holiday information…
+                </p>
+              )}
+              {selectedHoliday && (
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  {selectedHoliday.name}: reservations cannot be made on this
+                  holiday.
+                </p>
+              )}
               {reservationError && !isAddingReservation && (
                 <p
                   role="alert"
@@ -2780,6 +2857,7 @@ export default function BookingPage() {
                     isSavingReservation ||
                     !reservationDescription.trim() ||
                     isSelectedDateInPast ||
+                    isSelectedDateHoliday ||
                     (reservationAssignmentMode === "system-assisted" &&
                       (!isReservationTimeValid ||
                         !reservationRoomId ||
@@ -2844,7 +2922,7 @@ export default function BookingPage() {
                 </h2>
                 <p
                   id="delete-reservation-description"
-                  className="mt-2 break-words text-sm leading-6 text-gray-700 dark:text-gray-300 [overflow-wrap:anywhere]"
+                  className="mt-2 text-sm leading-6 [overflow-wrap:anywhere] break-words text-gray-700 dark:text-gray-300"
                 >
                   Are you sure you want to delete “
                   {reservationPendingDeletion.description}”? This action cannot
@@ -2854,7 +2932,10 @@ export default function BookingPage() {
             </div>
             <DeleteConfirmationDetails
               items={[
-                { label: "Reservation", value: reservationPendingDeletion.description },
+                {
+                  label: "Reservation",
+                  value: reservationPendingDeletion.description,
+                },
                 { label: "Type", value: reservationPendingDeletion.type },
                 {
                   label: "Date / day",
