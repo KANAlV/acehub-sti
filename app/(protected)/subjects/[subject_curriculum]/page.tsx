@@ -134,6 +134,10 @@ export default function CurriculumSubjectsPage() {
     const [isLoadingPrograms, setIsLoadingPrograms] = useState<boolean>(false);
     const [roomTypeList, setRoomTypeList] = useState<RoomType[]>([]);
     const [isLoadingRoomTypes, setIsLoadingRoomTypes] = useState<boolean>(false);
+    const laboratoryRoomTypeList = useMemo(
+        () => roomTypeList.filter((type) => !type.value.toLowerCase().includes("lecture")),
+        [roomTypeList],
+    );
 
     const [searchTerm, setSearchTerm] = useState<string>("");
     const [debouncedSearch, setDebouncedSearch] = useState<string>("");
@@ -670,11 +674,11 @@ export default function CurriculumSubjectsPage() {
             course_name: "Practical Research 1",
             lecture: 2,
             laboratory: 1,
-            laboratory_type: roomTypeList[0]?.value || "Computer Laboratory",
+            laboratory_type: laboratoryRoomTypeList[0]?.value || "Computer Laboratory",
         });
 
         // Add dropdowns for Room Types & Year/Semester
-        const typeValues = roomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
+        const typeValues = laboratoryRoomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
         worksheet.dataValidations.add("H2:H1000", {
             type: "list",
             allowBlank: true,
@@ -712,7 +716,7 @@ export default function CurriculumSubjectsPage() {
         const buffer = await workbook.xlsx.writeBuffer();
         downloadWorkbook(buffer, `${curriculumVersion}_Subjects_Template.xlsx`);
         triggerToast("Blank Excel template downloaded successfully with combined Year/Semester dropdown!", "success");
-    }, [curriculumVersion, roomTypeList, allProgramsFilterList, triggerToast]);
+    }, [curriculumVersion, laboratoryRoomTypeList, allProgramsFilterList, triggerToast]);
 
     const handleExportExcel = useCallback(async () => {
         try {
@@ -755,7 +759,7 @@ export default function CurriculumSubjectsPage() {
                 });
             });
 
-            const typeValues = roomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
+            const typeValues = laboratoryRoomTypeList.map((rt) => rt.value.replace(/"/g, '""')).join(",");
             worksheet.dataValidations.add("H2:H1000", {
                 type: "list",
                 allowBlank: true,
@@ -781,7 +785,7 @@ export default function CurriculumSubjectsPage() {
             console.error(err);
             triggerToast("Failed to export subjects to Excel", "error");
         }
-    }, [debouncedSearch, selectedProgramFilter, curriculumVersion, sortBy, sortDir, subjects, roomTypeList, allProgramsFilterList, triggerToast]);
+    }, [debouncedSearch, selectedProgramFilter, curriculumVersion, sortBy, sortDir, subjects, roomTypeList, laboratoryRoomTypeList, allProgramsFilterList, triggerToast]);
 
     const validateAndSelectFile = useCallback((file: File | null) => {
         setFormatError("");
@@ -879,7 +883,7 @@ export default function CurriculumSubjectsPage() {
             const labTypeCol = headerIndexMap["laboratory type"] || 8;
 
             const roomTypeNameToIdMap = new Map<string, string>();
-            roomTypeList.forEach((rt) => {
+            laboratoryRoomTypeList.forEach((rt) => {
                 roomTypeNameToIdMap.set(rt.value.toLowerCase().trim(), rt.room_type_id);
                 roomTypeNameToIdMap.set(rt.room_type_id.toLowerCase().trim(), rt.room_type_id);
             });
@@ -1053,7 +1057,7 @@ export default function CurriculumSubjectsPage() {
         } finally {
             setIsImporting(false);
         }
-    }, [importFile, curriculumVersion, actor, roomTypeList, allProgramsFilterList, loadData, triggerToast]);
+    }, [importFile, curriculumVersion, actor, laboratoryRoomTypeList, allProgramsFilterList, loadData, triggerToast]);
 
     const isFormInvalid = useMemo(() =>
             !formData.program_code?.trim() ||
@@ -1647,7 +1651,7 @@ export default function CurriculumSubjectsPage() {
                                 <option value="" hidden={true}>
                                     {(formData.lab_units ?? 0) === 0 ? "No lab units (Disabled)" : "Select Laboratory Type..."}
                                 </option>
-                                {roomTypeList.map((type) => (
+                                {laboratoryRoomTypeList.map((type) => (
                                     <option key={type.room_type_id} value={type.room_type_id}>
                                         {type.value}
                                     </option>
@@ -1802,7 +1806,7 @@ export default function CurriculumSubjectsPage() {
                                 <option value="" hidden={true}>
                                     {(formData.lab_units ?? 0) === 0 ? "No lab units (Disabled)" : "Select Laboratory Type..."}
                                 </option>
-                                {roomTypeList.map((type) => (
+                                {laboratoryRoomTypeList.map((type) => (
                                     <option key={type.room_type_id} value={type.room_type_id}>
                                         {type.value}
                                     </option>
