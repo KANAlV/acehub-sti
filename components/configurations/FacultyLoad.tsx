@@ -11,14 +11,43 @@ import {
 } from "flowbite-react";
 import {
     fetchFacultyLoadConfig,
+    fetchUnitMultipliers,
+    resetUnitMultiplierDefaults,
     updateFacultyLoad,
     updateOverloadMax,
+    updateUnitMultiplier,
     updatePrepLimits,
+    type UnitMultiplierRecord,
 } from "@/app/actions/system";
 import { HiCheck, HiInbox } from "react-icons/hi2";
 import { useEffect, useState } from "react";
 import { HiExclamation, HiX } from "react-icons/hi";
 import { useMsal } from "@azure/msal-react";
+
+type UnitMultiplierDraft = {
+    unit_multiplier_id: string;
+    shs_lec: string;
+    shs_lab: string;
+    tertiary_lec: string;
+    tertiary_lab: string;
+};
+
+const unitMultiplierFields = [
+    { key: "shs_lec", label: "SHS Lecture" },
+    { key: "shs_lab", label: "SHS Laboratory" },
+    { key: "tertiary_lec", label: "Tertiary Lecture" },
+    { key: "tertiary_lab", label: "Tertiary Laboratory" },
+] as const;
+
+function toUnitMultiplierDraft(record: UnitMultiplierRecord): UnitMultiplierDraft {
+    return {
+        unit_multiplier_id: record.unit_multiplier_id,
+        shs_lec: record.shs_lec === null ? "" : String(record.shs_lec),
+        shs_lab: record.shs_lab === null ? "" : String(record.shs_lab),
+        tertiary_lec: record.tertiary_lec === null ? "" : String(record.tertiary_lec),
+        tertiary_lab: record.tertiary_lab === null ? "" : String(record.tertiary_lab),
+    };
+}
 
 export default function FacultyLoad() {
     const { instance, accounts } = useMsal();
@@ -41,6 +70,13 @@ export default function FacultyLoad() {
     // --- Overloading Form States --- //
     const [maxOverloadUnits, setMaxOverloadUnits] = useState<number>(0);
     const [overloadError, setOverloadError] = useState("");
+
+    // --- Unit Multiplier Form States --- //
+    const [unitMultipliers, setUnitMultipliers] = useState<UnitMultiplierDraft[]>([]);
+    const [initialUnitMultipliers, setInitialUnitMultipliers] = useState<UnitMultiplierDraft[]>([]);
+    const [unitMultiplierLoading, setUnitMultiplierLoading] = useState(true);
+    const [savingUnitMultiplierId, setSavingUnitMultiplierId] = useState<string | null>(null);
+    const [isResettingUnitMultipliers, setIsResettingUnitMultipliers] = useState(false);
 
     // --- Initial Baseline States (For Unchanged Detection) --- //
     const [initialLoad, setInitialLoad] = useState({ ft: 0, ptfl: 0, pt: 0 });
@@ -173,6 +209,115 @@ export default function FacultyLoad() {
         }
     }
 
+    async function getUnitMultipliers() {
+        setUnitMultiplierLoading(true);
+        const response = await fetchUnitMultipliers();
+
+        if (response.success) {
+            const drafts = response.data.map(toUnitMultiplierDraft);
+            setUnitMultipliers(drafts);
+            setInitialUnitMultipliers(drafts);
+        } else {
+            setToastMessage(response.error ?? "Failed to fetch unit multipliers.");
+            setToastType("error");
+            setShowToast(true);
+        }
+
+        setUnitMultiplierLoading(false);
+    }
+
+    function hasUnitMultiplierChanged(draft: UnitMultiplierDraft) {
+        const initial = initialUnitMultipliers.find(
+            (item) => item.unit_multiplier_id === draft.unit_multiplier_id,
+        );
+
+        return initial
+            ? unitMultiplierFields.some(({ key }) => draft[key] !== initial[key])
+            : false;
+    }
+
+    function isValidUnitMultiplierDraft(draft: UnitMultiplierDraft) {
+        return unitMultiplierFields.every(({ key }) => {
+            const value = draft[key].trim();
+            const number = Number(value);
+            return (
+                value === "" ||
+                (Number.isFinite(number) && number >= 0.5 && number <= 2)
+            );
+        });
+    }
+
+    function handleUnitMultiplierChange(
+        id: string,
+        field: keyof Omit<UnitMultiplierDraft, "unit_multiplier_id">,
+        value: string,
+    ) {
+        setUnitMultipliers((current) =>
+            current.map((draft) =>
+                draft.unit_multiplier_id === id ? { ...draft, [field]: value } : draft,
+            ),
+        );
+    }
+
+    async function handleSaveUnitMultiplier(draft: UnitMultiplierDraft) {
+        if (!isValidUnitMultiplierDraft(draft) || !hasUnitMultiplierChanged(draft)) return;
+
+        const toNullableNumber = (value: string) =>
+            value.trim() === "" ? null : Number(value);
+
+        setSavingUnitMultiplierId(draft.unit_multiplier_id);
+        const response = await updateUnitMultiplier({
+            unitMultiplierId: draft.unit_multiplier_id,
+            shsLec: toNullableNumber(draft.shs_lec),
+            shsLab: toNullableNumber(draft.shs_lab),
+            tertiaryLec: toNullableNumber(draft.tertiary_lec),
+            tertiaryLab: toNullableNumber(draft.tertiary_lab),
+        });
+
+        if (response.success) {
+            setInitialUnitMultipliers((current) =>
+                current.map((item) =>
+                    item.unit_multiplier_id === draft.unit_multiplier_id ? draft : item,
+                ),
+            );
+            setToastMessage("Unit multipliers saved successfully.");
+            setToastType("success");
+            toastTimer();
+        } else {
+            setToastMessage(response.error ?? "Failed to save unit multipliers.");
+            setToastType("error");
+            setShowToast(true);
+        }
+
+        setSavingUnitMultiplierId(null);
+    }
+
+    async function handleResetUnitMultipliers() {
+        setIsResettingUnitMultipliers(true);
+        const response = await resetUnitMultiplierDefaults();
+
+        if (response.success) {
+            const resetDrafts = unitMultipliers.map((draft) => ({
+                ...draft,
+                shs_lec: "1",
+                shs_lab: "1",
+                tertiary_lec: "1",
+                tertiary_lab: "1",
+            }));
+            setUnitMultipliers(resetDrafts);
+            setInitialUnitMultipliers(resetDrafts);
+            setToastMessage("Unit multipliers reset to defaults.");
+            setToastType("success");
+            toastTimer();
+        } else {
+            setToastMessage(response.error ?? "Failed to reset unit multipliers.");
+            setToastType("error");
+            setShowToast(true);
+        }
+
+        setIsResettingUnitMultipliers(false);
+    }
+
     async function handleSaveLoadConfig() {
         if (loadError || isLoadUnchanged) return;
 
@@ -286,6 +431,7 @@ export default function FacultyLoad() {
 
     useEffect(() => {
         getFacultyLoadConfig();
+        getUnitMultipliers();
     }, []);
 
     return (
@@ -319,230 +465,345 @@ export default function FacultyLoad() {
                 </div>
             )}
 
-            <div className="flex flex-row flex-wrap gap-6 items-start">
-                {/* --- Teaching Load Parameters Card --- */}
-                <Card
-                    className={`${isLoading ? "pointer-events-none opacity-50" : ""} w-72`}
-                >
-                    <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                        Teaching Load Parameters
-                    </h3>
-                    <form
-                        className="flex flex-col gap-4"
-                        onSubmit={(e) => e.preventDefault()}
+            <Card
+                className={`${isLoading ? "pointer-events-none opacity-50" : ""} mb-6 w-full`}
+            >
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+                    {/* --- Teaching Load Parameters --- */}
+                    <div className="min-w-0">
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            Teaching Load Parameters
+                        </h3>
+                        <form
+                            className="flex flex-col gap-4"
+                            onSubmit={(e) => e.preventDefault()}
+                        >
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="ft_max_load">
+                                        Full-Time (FT) Max Load (Max: 30)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="ft_max_load"
+                                    type="number"
+                                    min={1}
+                                    max={30}
+                                    value={ftMaxLoad === 0 ? "" : ftMaxLoad}
+                                    onChange={(e) => handleLoadChange(e.target.value, setFtMaxLoad)}
+                                    onKeyDown={handleKeyDown}
+                                    color={loadError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="ptfl_max_load">
+                                        Part-Time Full Load (PTFL) (Max: 30)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="ptfl_max_load"
+                                    type="number"
+                                    min={1}
+                                    max={30}
+                                    value={ptflMaxLoad === 0 ? "" : ptflMaxLoad}
+                                    onChange={(e) => handleLoadChange(e.target.value, setPtflMaxLoad)}
+                                    onKeyDown={handleKeyDown}
+                                    color={loadError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="pt_max_load">Part-Time (PT) (Max: 30)</Label>
+                                </div>
+                                <TextInput
+                                    id="pt_max_load"
+                                    type="number"
+                                    min={1}
+                                    max={30}
+                                    value={ptMaxLoad === 0 ? "" : ptMaxLoad}
+                                    onChange={(e) => handleLoadChange(e.target.value, setPtMaxLoad)}
+                                    onKeyDown={handleKeyDown}
+                                    color={loadError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            {loadError && (
+                                <p className="text-sm font-medium text-red-600">{loadError}</p>
+                            )}
+
+                            <div>
+                                <Button
+                                    onClick={handleSaveLoadConfig}
+                                    disabled={Boolean(loadError) || isLoading || isLoadUnchanged}
+                                    className="w-full"
+                                >
+                                    <HiInbox className="mr-2 h-5 w-5" />
+                                    Save Load Configuration
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+
+                    {/* --- Prep Limits --- */}
+                    <div className="min-w-0">
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            Prep Limits (Number of Subjects)
+                        </h3>
+                        <form
+                            className="flex flex-col gap-4"
+                            onSubmit={(e) => e.preventDefault()}
+                        >
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="ft_max_subjects">
+                                        Full-Time (FT) Max Subjects (Max: 10)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="ft_max_subjects"
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={ftMaxSubjects === 0 ? "" : ftMaxSubjects}
+                                    onChange={(e) => handlePrepChange(e.target.value, setFtMaxSubjects)}
+                                    onKeyDown={handleKeyDown}
+                                    color={prepError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="ptfl_max_subjects">
+                                        Part-Time Full Load (PTFL) Max Subjects (Max: 10)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="ptfl_max_subjects"
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={ptflMaxSubjects === 0 ? "" : ptflMaxSubjects}
+                                    onChange={(e) => handlePrepChange(e.target.value, setPtflMaxSubjects)}
+                                    onKeyDown={handleKeyDown}
+                                    color={prepError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="pt_max_subjects">
+                                        Part-Time (PT) Max Subjects (Max: 10)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="pt_max_subjects"
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={ptMaxSubjects === 0 ? "" : ptMaxSubjects}
+                                    onChange={(e) => handlePrepChange(e.target.value, setPtMaxSubjects)}
+                                    onKeyDown={handleKeyDown}
+                                    color={prepError ? "failure" : "gray"}
+                                    required
+                                />
+                            </div>
+
+                            {prepError && (
+                                <p className="text-sm font-medium text-red-600">{prepError}</p>
+                            )}
+
+                            <div>
+                                <Button
+                                    onClick={handleSavePrepConfig}
+                                    disabled={Boolean(prepError) || isLoading || isPrepUnchanged}
+                                    className="w-full"
+                                >
+                                    <HiInbox className="mr-2 h-5 w-5" />
+                                    Save Prep Configuration
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+
+                    {/* --- Overloading Parameters --- */}
+                    <div className="min-w-0">
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            Overloading Parameters
+                        </h3>
+                        <form
+                            className="flex flex-col gap-4"
+                            onSubmit={(e) => e.preventDefault()}
+                        >
+                            <div>
+                                <div className="mb-2 block">
+                                    <Label htmlFor="max_overload_units">
+                                        Maximum Units Above Load Limit (Max: 10)
+                                    </Label>
+                                </div>
+                                <TextInput
+                                    id="max_overload_units"
+                                    type="number"
+                                    min={0}
+                                    max={10}
+                                    value={maxOverloadUnits === 0 ? "" : maxOverloadUnits}
+                                    onChange={(e) => handleOverloadChange(e.target.value)}
+                                    onKeyDown={handleKeyDown}
+                                    color={overloadError ? "failure" : "gray"}
+                                    required
+                                />
+                                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                    Maximum additional units a teacher can take beyond their
+                                    standard load limit
+                                </p>
+                            </div>
+
+                            {overloadError && (
+                                <p className="text-sm font-medium text-red-600">
+                                    {overloadError}
+                                </p>
+                            )}
+
+                            <div>
+                                <Button
+                                    onClick={handleSaveOverloadConfig}
+                                    disabled={
+                                        Boolean(overloadError) || isLoading || isOverloadUnchanged
+                                    }
+                                    className="w-fit"
+                                >
+                                    <HiInbox className="mr-2 h-5 w-5" />
+                                    Save Overload Configuration
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </Card>
+
+            <Card
+                className={`${unitMultiplierLoading ? "pointer-events-none opacity-50" : ""} w-full`}
+            >
+                <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            Unit Multipliers
+                        </h3>
+                        <p className="text-sm text-gray-500 dark:text-gray-400">
+                            Configure lecture and laboratory unit multipliers for SHS and tertiary subjects.
+                        </p>
+                    </div>
+                    <Button
+                        color="light"
+                        onClick={handleResetUnitMultipliers}
+                        disabled={
+                            unitMultiplierLoading ||
+                            unitMultipliers.length === 0 ||
+                            savingUnitMultiplierId !== null ||
+                            isResettingUnitMultipliers
+                        }
                     >
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="ft_max_load">
-                                    Full-Time (FT) Max Load (Max: 30)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="ft_max_load"
-                                type="number"
-                                min={1}
-                                max={30}
-                                value={ftMaxLoad === 0 ? "" : ftMaxLoad}
-                                onChange={(e) => handleLoadChange(e.target.value, setFtMaxLoad)}
-                                onKeyDown={handleKeyDown}
-                                color={loadError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
+                        {isResettingUnitMultipliers ? "Resetting..." : "Reset to Defaults"}
+                    </Button>
+                </div>
 
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="ptfl_max_load">
-                                    Part-Time Full Load (PTFL) (Max: 30)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="ptfl_max_load"
-                                type="number"
-                                min={1}
-                                max={30}
-                                value={ptflMaxLoad === 0 ? "" : ptflMaxLoad}
-                                onChange={(e) => handleLoadChange(e.target.value, setPtflMaxLoad)}
-                                onKeyDown={handleKeyDown}
-                                color={loadError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
+                {unitMultiplierLoading ? (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                        Loading unit multipliers...
+                    </p>
+                ) : unitMultipliers.length === 0 ? (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                        No unit multiplier records found.
+                    </p>
+                ) : (
+                    <div className="flex flex-col gap-6">
+                        {unitMultipliers.map((draft, index) => {
+                            const isValid = isValidUnitMultiplierDraft(draft);
+                            const hasChanged = hasUnitMultiplierChanged(draft);
+                            const isSaving = savingUnitMultiplierId === draft.unit_multiplier_id;
 
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="pt_max_load">Part-Time (PT) (Max: 30)</Label>
-                            </div>
-                            <TextInput
-                                id="pt_max_load"
-                                type="number"
-                                min={1}
-                                max={30}
-                                value={ptMaxLoad === 0 ? "" : ptMaxLoad}
-                                onChange={(e) => handleLoadChange(e.target.value, setPtMaxLoad)}
-                                onKeyDown={handleKeyDown}
-                                color={loadError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
+                            return (
+                                <div
+                                    key={draft.unit_multiplier_id}
+                                    className="rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+                                >
+                                    <h4 className="mb-4 font-semibold text-gray-900 dark:text-white">
+                                        Multiplier Set {index + 1}
+                                    </h4>
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                                        {unitMultiplierFields.map(({ key, label }) => {
+                                            const value = draft[key].trim();
+                                            const number = Number(value);
+                                            const isInvalid =
+                                                value !== "" &&
+                                                (!Number.isFinite(number) ||
+                                                    number < 0.5 ||
+                                                    number > 2);
 
-                        {loadError && (
-                            <p className="text-sm font-medium text-red-600">{loadError}</p>
-                        )}
-
-                        <div>
-                            <Button
-                                onClick={handleSaveLoadConfig}
-                                disabled={Boolean(loadError) || isLoading || isLoadUnchanged}
-                                className="w-full"
-                            >
-                                <HiInbox className="mr-2 h-5 w-5" />
-                                Save Load Configuration
-                            </Button>
-                        </div>
-                    </form>
-                </Card>
-
-                {/* --- Prep Limits Card --- */}
-                <Card
-                    className={`${isLoading ? "pointer-events-none opacity-50" : ""} w-72`}
-                >
-                    <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                        Prep Limits (Number of Subjects)
-                    </h3>
-                    <form
-                        className="flex flex-col gap-4"
-                        onSubmit={(e) => e.preventDefault()}
-                    >
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="ft_max_subjects">
-                                    Full-Time (FT) Max Subjects (Max: 10)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="ft_max_subjects"
-                                type="number"
-                                min={1}
-                                max={10}
-                                value={ftMaxSubjects === 0 ? "" : ftMaxSubjects}
-                                onChange={(e) => handlePrepChange(e.target.value, setFtMaxSubjects)}
-                                onKeyDown={handleKeyDown}
-                                color={prepError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
-
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="ptfl_max_subjects">
-                                    Part-Time Full Load (PTFL) Max Subjects (Max: 10)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="ptfl_max_subjects"
-                                type="number"
-                                min={1}
-                                max={10}
-                                value={ptflMaxSubjects === 0 ? "" : ptflMaxSubjects}
-                                onChange={(e) => handlePrepChange(e.target.value, setPtflMaxSubjects)}
-                                onKeyDown={handleKeyDown}
-                                color={prepError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
-
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="pt_max_subjects">
-                                    Part-Time (PT) Max Subjects (Max: 10)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="pt_max_subjects"
-                                type="number"
-                                min={1}
-                                max={10}
-                                value={ptMaxSubjects === 0 ? "" : ptMaxSubjects}
-                                onChange={(e) => handlePrepChange(e.target.value, setPtMaxSubjects)}
-                                onKeyDown={handleKeyDown}
-                                color={prepError ? "failure" : "gray"}
-                                required
-                            />
-                        </div>
-
-                        {prepError && (
-                            <p className="text-sm font-medium text-red-600">{prepError}</p>
-                        )}
-
-                        <div>
-                            <Button
-                                onClick={handleSavePrepConfig}
-                                disabled={Boolean(prepError) || isLoading || isPrepUnchanged}
-                                className="w-full"
-                            >
-                                <HiInbox className="mr-2 h-5 w-5" />
-                                Save Prep Configuration
-                            </Button>
-                        </div>
-                    </form>
-                </Card>
-
-                {/* --- Overloading Parameters Card --- */}
-                <Card
-                    className={`${isLoading ? "pointer-events-none opacity-50" : ""} w-72`}
-                >
-                    <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                        Overloading Parameters
-                    </h3>
-                    <form
-                        className="flex flex-col gap-4"
-                        onSubmit={(e) => e.preventDefault()}
-                    >
-                        <div>
-                            <div className="mb-2 block">
-                                <Label htmlFor="max_overload_units">
-                                    Maximum Units Above Load Limit (Max: 10)
-                                </Label>
-                            </div>
-                            <TextInput
-                                id="max_overload_units"
-                                type="number"
-                                min={0}
-                                max={10}
-                                value={maxOverloadUnits === 0 ? "" : maxOverloadUnits}
-                                onChange={(e) => handleOverloadChange(e.target.value)}
-                                onKeyDown={handleKeyDown}
-                                color={overloadError ? "failure" : "gray"}
-                                required
-                            />
-                            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                                Maximum additional units a teacher can take beyond their
-                                standard load limit
-                            </p>
-                        </div>
-
-                        {overloadError && (
-                            <p className="text-sm font-medium text-red-600">
-                                {overloadError}
-                            </p>
-                        )}
-
-                        <div>
-                            <Button
-                                onClick={handleSaveOverloadConfig}
-                                disabled={
-                                    Boolean(overloadError) || isLoading || isOverloadUnchanged
-                                }
-                                className="w-fit"
-                            >
-                                <HiInbox className="mr-2 h-5 w-5" />
-                                Save Overload Configuration
-                            </Button>
-                        </div>
-                    </form>
-                </Card>
-            </div>
+                                            return (
+                                                <div key={key}>
+                                                    <div className="mb-2 block">
+                                                        <Label htmlFor={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}>
+                                                            {label}
+                                                        </Label>
+                                                    </div>
+                                                    <TextInput
+                                                        id={`unit_multiplier_${draft.unit_multiplier_id}_${key}`}
+                                                        type="number"
+                                                        min={0.5}
+                                                        max={2}
+                                                        step={0.1}
+                                                        value={draft[key]}
+                                                        onChange={(e) =>
+                                                            handleUnitMultiplierChange(
+                                                                draft.unit_multiplier_id,
+                                                                key,
+                                                                e.target.value,
+                                                            )
+                                                        }
+                                                        color={isInvalid ? "failure" : "gray"}
+                                                        disabled={
+                                                            savingUnitMultiplierId !== null ||
+                                                            isResettingUnitMultipliers
+                                                        }
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    {!isValid && (
+                                        <p className="mt-3 text-sm font-medium text-red-600">
+                                            Enter a number from 0.5 to 2, or leave it blank.
+                                        </p>
+                                    )}
+                                    <div className="mt-4">
+                                        <Button
+                                            onClick={() => handleSaveUnitMultiplier(draft)}
+                                            disabled={
+                                                !isValid ||
+                                                !hasChanged ||
+                                                unitMultiplierLoading ||
+                                                savingUnitMultiplierId !== null ||
+                                                isResettingUnitMultipliers
+                                            }
+                                        >
+                                            <HiInbox className="mr-2 h-5 w-5" />
+                                            {isSaving ? "Saving..." : "Save Multipliers"}
+                                        </Button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </Card>
         </>
     );
 }

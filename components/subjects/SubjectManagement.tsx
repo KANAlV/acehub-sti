@@ -1266,19 +1266,16 @@ export default function SubjectsManagement() {
         });
       }
 
-      for (let start = 0; start < subjectsToCreate.length; start += 10) {
-        const batch = subjectsToCreate.slice(start, start + 10);
-        const batchResult = await createSubjectsBatch(actor, batch);
+      const batch = subjectsToCreate;
+      const batchResult = await createSubjectsBatch(actor, batch);
 
-        if (!batchResult.success) {
-          const errorMsg = batchResult.error || "Subject batch creation failed.";
-          batch.forEach((item) => {
-            appendImportLog(`Row ${item.rowNum} (${item.course_code}): Failed to create subject: ${errorMsg}`);
-            failCount++;
-          });
-          continue;
-        }
-
+      if (!batchResult.success) {
+        const errorMsg = batchResult.error || "Subject batch creation failed.";
+        batch.forEach((item) => {
+          appendImportLog(`Row ${item.rowNum} (${item.course_code}): Failed to create subject: ${errorMsg}`);
+          failCount++;
+        });
+      } else {
         const resultsByIndex = new Map(
           batchResult.results.map((result) => [result.inputIndex, result]),
         );

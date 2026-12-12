@@ -45,6 +45,7 @@ import {
   filterNumeric,
   isValidProgramCode,
   isValidProgramName,
+  normalizeProgramName,
   parseWholeStudentCount,
   PROGRAM_NAME_MAX_LENGTH,
 } from "@/utils/validation";
@@ -52,9 +53,11 @@ import {
   fetchPrograms,
   fetchProgramsCount,
   createProgram,
+  importProgramsBatch,
   updateProgram,
   deleteProgram,
   ProgramRecord,
+  ProgramImportBatchItem,
   ProgramInput,
 } from "@/app/actions/system";
 
@@ -424,7 +427,7 @@ export default function TertiaryProgramsManagement() {
       worksheet.eachRow((row, rowNumber) => {
         if (rowNumber === 1) return;
         const rawCode = String(row.getCell(codeCol).value || "").trim();
-        const rawName = String(row.getCell(nameCol).value || "").trim();
+        const rawName = normalizeProgramName(String(row.getCell(nameCol).value || "")).trim();
         const rawY1 = parseWholeStudentCount(row.getCell(y1Col).value);
         const rawY2 = parseWholeStudentCount(row.getCell(y2Col).value);
         const rawY3 = parseWholeStudentCount(row.getCell(y3Col).value);
@@ -473,51 +476,45 @@ export default function TertiaryProgramsManagement() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (const item of rowsToProcess) {
-        const payload: ProgramInput = {
-          program_code: item.code,
-          program_name: item.name || undefined,
-          year_level: YEAR_LEVEL,
-          students: {
-            "1": item.y1,
-            "2": item.y2,
-            "3": item.y3,
-            "4": item.y4,
-          },
-        };
+      const batch: ProgramImportBatchItem[] = rowsToProcess.map((item) => ({
+        rowNum: item.rowNum,
+        program_code: item.code,
+        program_name: item.name || undefined,
+        year_level: YEAR_LEVEL,
+        students: {
+          "1": item.y1,
+          "2": item.y2,
+          "3": item.y3,
+          "4": item.y4,
+        },
+      }));
+      const res = await importProgramsBatch(activeUser, batch);
 
-        // Validate that the imported record matches the expected year level
-        if (payload.year_level !== YEAR_LEVEL) {
-          appendImportLog(`Row ${item.rowNum} (${item.code}): Skipped. Year level mismatch — expected "${YEAR_LEVEL}".`);
+      if (!res.success) {
+        for (const item of rowsToProcess) {
+          appendImportLog(
+            `Row ${item.rowNum} (${item.code}): ${res.error || "Import failed."}`,
+          );
           failCount++;
-          continue;
         }
-
-        const createRes = await createProgram(activeUser, payload);
-        if (createRes.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.code}): Imported successfully.`);
-        } else {
-          // If creation fails, try updating the existing program instead
-          const updatePayload = {
-            program_name: item.name || undefined,
-            year_level: YEAR_LEVEL,
-            students: {
-              "1": item.y1,
-              "2": item.y2,
-              "3": item.y3,
-              "4": item.y4,
-            },
-          };
-          const updateRes = await updateProgram(activeUser, item.code, updatePayload);
-          if (updateRes.success) {
+      } else {
+        const resultsByIndex = new Map(
+          res.results.map((result) => [result.inputIndex, result]),
+        );
+        rowsToProcess.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
             successCount++;
-            appendImportLog(`Row ${item.rowNum} (${item.code}): Updated existing program.`);
+            appendImportLog(
+              `Row ${item.rowNum} (${item.code}): ${result.updated ? "Updated existing program." : "Imported successfully."}`,
+            );
           } else {
-            appendImportLog(`Row ${item.rowNum} (${item.code}): ${createRes.error || "Creation failed."}`);
+            appendImportLog(
+              `Row ${item.rowNum} (${item.code}): ${result?.error || "No result returned for this row."}`,
+            );
             failCount++;
           }
-        }
+        });
       }
 
       appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);

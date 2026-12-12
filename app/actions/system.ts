@@ -2067,6 +2067,9 @@ export interface RoomInput {
   room_type?: string | null;
   floor_level?: number | null;
 }
+export interface RoomImportBatchItem extends RoomInput {
+  rowNum: number;
+}
 export interface RoomRecord {
   room_id: string;
   room_name: string;
@@ -2159,6 +2162,50 @@ export async function createRoom(actor: string, input: RoomInput) {
   }
 }
 
+export async function createRoomsBatch(
+  actor: string,
+  items: RoomImportBatchItem[],
+) {
+  if (items.length === 0)
+    return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.rooms_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog("", "create_room", `room_name: '${item.room_name}'`);
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create rooms batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create room records.",
+      results: [],
+    };
+  }
+}
+
 /* UPDATE ROOM */
 export async function updateRoom(
   actor: string,
@@ -2232,6 +2279,9 @@ export interface ProgramInput {
   program_name?: string;
   year_level?: string;
   students?: Record<string, unknown> | Array<unknown>;
+}
+export interface ProgramImportBatchItem extends ProgramInput {
+  rowNum: number;
 }
 
 /* FETCH PROGRAMS (READ) */
@@ -2393,6 +2443,93 @@ export async function updateProgram(
     return {
       success: false,
       error: (error as Error).message || "Failed to update program record.",
+    };
+  }
+}
+
+export async function importProgramsBatch(
+  actor: string,
+  items: ProgramImportBatchItem[],
+) {
+  if (items.length === 0)
+    return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const results: (ImportBatchOutcome | undefined)[] = new Array(items.length);
+    const validItems: (ProgramImportBatchItem & { inputIndex: number })[] = [];
+
+    items.forEach((item, index) => {
+      let validationError: string | null = null;
+      if (!isValidProgramCode(item.program_code)) {
+        validationError = "Invalid characters in Program Code.";
+      } else if (
+        item.program_name != null &&
+        !isValidProgramName(item.program_name)
+      ) {
+        validationError = "Invalid characters in Program Name.";
+      } else if (!areValidStudentCounts(item.students)) {
+        validationError =
+          "Student counts must be whole numbers between 0 and 500.";
+      }
+
+      if (validationError) {
+        results[index] = {
+          inputIndex: index + 1,
+          rowNum: item.rowNum,
+          success: false,
+          error: validationError,
+        };
+      } else {
+        validItems.push({ ...item, inputIndex: index + 1 });
+      }
+    });
+
+    if (validItems.length > 0) {
+      const dbResults = await sql<ImportBatchDbResult[]>`
+        SELECT *
+        FROM public.programs_import_batch(
+          ${sql.json(validItems as unknown as JSONValue)}::jsonb
+        );
+      `;
+
+      await Promise.all(
+        dbResults
+          .filter((result) => result.success)
+          .map((result) => {
+            const item = items[result.input_index - 1];
+            if (!item) return Promise.resolve();
+            return createLog(
+              "",
+              result.updated ? "update_program" : "create_program",
+              `program_code: '${item.program_code}'`,
+            );
+          }),
+      );
+
+      dbResults.forEach((result) => {
+        results[result.input_index - 1] = {
+          inputIndex: result.input_index,
+          rowNum: result.row_num,
+          success: result.success,
+          ...(result.record_id ? { recordId: result.record_id } : {}),
+          ...(result.updated ? { updated: true } : {}),
+          ...(result.error ? { error: result.error } : {}),
+        };
+      });
+    }
+
+    return {
+      success: true,
+      results: results.filter(
+        (result): result is ImportBatchOutcome => result !== undefined,
+      ),
+    };
+  } catch (error) {
+    console.error("Failed to import programs batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to import program records.",
+      results: [],
     };
   }
 }
@@ -2664,8 +2801,6 @@ export async function createSubjectsBatch(
   actor: string,
   items: SubjectImportBatchItem[],
 ) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -2970,8 +3105,6 @@ export async function syncSubjectAQBatch(
   actor: string,
   items: SubjectAQImportBatchItem[],
 ) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -3043,6 +3176,9 @@ export interface TeacherInput {
   status?: string | null;
   availability?: Record<string, unknown> | Array<unknown> | null;
   preferences?: Record<string, unknown> | Array<unknown> | null;
+}
+export interface TeacherImportBatchItem extends TeacherInput {
+  rowNum: number;
 }
 export interface TeacherRecord {
   teacher_id: string;
@@ -3180,6 +3316,51 @@ export async function createTeacher(actor: string, input: TeacherInput) {
     return {
       success: false,
       error: (error as Error).message || "Failed to create teacher record.",
+    };
+  }
+}
+
+export async function createTeachersBatch(items: TeacherImportBatchItem[]) {
+  if (items.length === 0)
+    return { success: true, results: [] as ImportBatchOutcome[] };
+
+  try {
+    const dbResults = await sql<ImportBatchDbResult[]>`
+      SELECT *
+      FROM public.teachers_import_batch(
+        ${sql.json(items as unknown as JSONValue)}::jsonb
+      );
+    `;
+
+    await Promise.all(
+      dbResults
+        .filter((result) => result.success)
+        .map((result) => {
+          const item = items[result.input_index - 1];
+          if (!item) return Promise.resolve();
+          return createLog(
+            "",
+            "create_teacher",
+            `email: '${item.email ?? "N/A"}', surname: '${item.surname ?? "N/A"}'`,
+          );
+        }),
+    );
+
+    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
+      inputIndex: result.input_index,
+      rowNum: result.row_num,
+      success: result.success,
+      ...(result.record_id ? { recordId: result.record_id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    }));
+
+    return { success: true, results };
+  } catch (error) {
+    console.error("Failed to create teachers batch:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to create teacher records.",
+      results: [],
     };
   }
 }
@@ -3936,6 +4117,7 @@ interface ImportBatchDbResult {
   success: boolean;
   record_id: string | null;
   error: string | null;
+  updated?: boolean;
 }
 
 export interface ImportBatchOutcome {
@@ -3944,14 +4126,7 @@ export interface ImportBatchOutcome {
   success: boolean;
   recordId?: string;
   error?: string;
-}
-
-const MAX_IMPORT_BATCH_SIZE = 10;
-
-function importBatchSizeError(length: number): string | null {
-  return length > MAX_IMPORT_BATCH_SIZE
-    ? `Import batches may contain at most ${MAX_IMPORT_BATCH_SIZE} rows.`
-    : null;
+  updated?: boolean;
 }
 
 export interface AQRecord {
@@ -4077,8 +4252,6 @@ export interface TeacherAQImportBatchItem {
 }
 
 export async function createTeacherAQBatch(items: TeacherAQImportBatchItem[]) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -4344,8 +4517,6 @@ export async function createMaqBatch(
   actor: string,
   items: MaqImportBatchItem[],
 ) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -4582,8 +4753,6 @@ export async function createMaqClusterImportBatch(
   actor: string,
   items: MaqClusterImportBatchItem[],
 ) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -4777,8 +4946,6 @@ export async function createFcceBatch(
   actor: string,
   items: FcceImportBatchItem[],
 ) {
-  const sizeError = importBatchSizeError(items.length);
-  if (sizeError) return { success: false, error: sizeError, results: [] };
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
@@ -5024,6 +5191,123 @@ export async function seedDepartments(): Promise<boolean> {
   } catch (error) {
     console.error("Failed to seed departments:", error);
     return false;
+  }
+}
+
+/** --- Unit Multipliers --- **/
+
+export interface UnitMultiplierRecord {
+  unit_multiplier_id: string;
+  shs_lec: number | null;
+  shs_lab: number | null;
+  tertiary_lec: number | null;
+  tertiary_lab: number | null;
+}
+
+interface UpdateUnitMultiplierParams {
+  unitMultiplierId: string;
+  shsLec: number | null;
+  shsLab: number | null;
+  tertiaryLec: number | null;
+  tertiaryLab: number | null;
+}
+
+export async function fetchUnitMultipliers(): Promise<{
+  success: boolean;
+  data: UnitMultiplierRecord[];
+  error?: string;
+}> {
+  try {
+    const rows = await sql<
+      {
+        unit_multiplier_id: string;
+        shs_lec: number | string | null;
+        shs_lab: number | string | null;
+        tertiary_lec: number | string | null;
+        tertiary_lab: number | string | null;
+      }[]
+    >`
+      SELECT * FROM public.unit_multiplier_read();
+    `;
+
+    return {
+      success: true,
+      data: rows.map((row) => ({
+        unit_multiplier_id: row.unit_multiplier_id,
+        shs_lec: row.shs_lec === null ? null : Number(row.shs_lec),
+        shs_lab: row.shs_lab === null ? null : Number(row.shs_lab),
+        tertiary_lec:
+          row.tertiary_lec === null ? null : Number(row.tertiary_lec),
+        tertiary_lab:
+          row.tertiary_lab === null ? null : Number(row.tertiary_lab),
+      })),
+    };
+  } catch (error) {
+    console.error("Failed to fetch unit multipliers:", error);
+    return {
+      success: false,
+      data: [],
+      error: (error as Error).message || "Failed to fetch unit multipliers.",
+    };
+  }
+}
+
+export async function updateUnitMultiplier({
+  unitMultiplierId,
+  shsLec,
+  shsLab,
+  tertiaryLec,
+  tertiaryLab,
+}: UpdateUnitMultiplierParams): Promise<{ success: boolean; error?: string }> {
+  const values = [shsLec, shsLab, tertiaryLec, tertiaryLab];
+  if (
+    values.some(
+      (value) =>
+        value !== null &&
+        (!Number.isFinite(value) || value < 0.5 || value > 2),
+    )
+  ) {
+    return {
+      success: false,
+      error: "Unit multipliers must be between 0.5 and 2.",
+    };
+  }
+
+  try {
+    await sql`
+      SELECT public.unit_multiplier_update(
+        ${unitMultiplierId}::UUID,
+        ${shsLec}::NUMERIC,
+        ${shsLab}::NUMERIC,
+        ${tertiaryLec}::NUMERIC,
+        ${tertiaryLab}::NUMERIC
+      );
+    `;
+
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to update unit multipliers:", error);
+    return {
+      success: false,
+      error: (error as Error).message || "Failed to update unit multipliers.",
+    };
+  }
+}
+
+export async function resetUnitMultiplierDefaults(): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    await sql`SELECT public.unit_multiplier_default();`;
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to reset unit multiplier defaults:", error);
+    return {
+      success: false,
+      error:
+        (error as Error).message || "Failed to reset unit multiplier defaults.",
+    };
   }
 }
 

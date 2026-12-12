@@ -988,57 +988,53 @@ export default function SubjectAqManagement() {
       setImportStatus(`${rowsToProcess.length} row(s) ready to import.`);
       let successCount = 0;
       const actorEmail = activeAccount?.username || activeAccount?.name || "system_user";
-      for (let start = 0; start < rowsToProcess.length; start += 10) {
-        const batch: SubjectAQImportBatchItem[] = rowsToProcess
-          .slice(start, start + 10)
-          .map((item) => ({
-            rowNum: item.rowNumber,
-            courseCode: item.courseCode,
-            courseName: item.courseName,
-            programCode: item.programCode,
-            aqs: item.aqs,
-          }));
-        const batchResult = await syncSubjectAQBatch(actorEmail, batch);
+      const batch: SubjectAQImportBatchItem[] = rowsToProcess.map((item) => ({
+        rowNum: item.rowNumber,
+        courseCode: item.courseCode,
+        courseName: item.courseName,
+        programCode: item.programCode,
+        aqs: item.aqs,
+      }));
+      const batchResult = await syncSubjectAQBatch(actorEmail, batch);
 
-        if (!batchResult.success) {
-          const errorMessage = batchResult.error || "Import failed.";
-          batch.forEach((item) => {
+      if (!batchResult.success) {
+        const errorMessage = batchResult.error || "Import failed.";
+        batch.forEach((item) => {
+          failedCount++;
+          results.push({
+            rowNumber: item.rowNum,
+            subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
+            status: "failed",
+            description: errorMessage,
+          });
+        });
+      } else {
+        const outcomesByIndex = new Map(
+          batchResult.results.map((result) => [result.inputIndex, result]),
+        );
+        batch.forEach((item, index) => {
+          const outcome = outcomesByIndex.get(index + 1);
+          if (outcome?.success) {
+            successCount++;
+            results.push({
+              rowNumber: item.rowNum,
+              subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
+              status: "success",
+              description: "Imported successfully.",
+            });
+          } else {
             failedCount++;
             results.push({
               rowNumber: item.rowNum,
               subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
               status: "failed",
-              description: errorMessage,
+              description: outcome?.error || "No result returned for this row.",
             });
-          });
-        } else {
-          const outcomesByIndex = new Map(
-            batchResult.results.map((result) => [result.inputIndex, result]),
-          );
-          batch.forEach((item, index) => {
-            const outcome = outcomesByIndex.get(index + 1);
-            if (outcome?.success) {
-              successCount++;
-              results.push({
-                rowNumber: item.rowNum,
-                subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
-                status: "success",
-                description: "Imported successfully.",
-              });
-            } else {
-              failedCount++;
-              results.push({
-                rowNumber: item.rowNum,
-                subject: `${item.courseCode} — ${item.courseName} / ${item.programCode}`,
-                status: "failed",
-                description: outcome?.error || "No result returned for this row.",
-              });
-            }
-          });
-        }
-        setImportResults([...results]);
-        setImportStatus(`Processed ${Math.min(start + batch.length, rowsToProcess.length)} of ${rowsToProcess.length} row(s).`);
+          }
+        });
       }
+      setImportResults([...results]);
+      setImportStatus(`Processed ${batch.length} of ${rowsToProcess.length} row(s).`);
 
       setImportStatus("Import finished.");
       if (successCount > 0) void loadData();

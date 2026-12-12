@@ -684,35 +684,27 @@ export default function MaqClusterPage() {
         }
       }
 
-      let taskIndex = 0;
-      while (taskIndex < importTasks.length) {
-        if (importTasks[taskIndex].type === "maq") {
-          const batch: { rowNum: number; aq: string }[] = [];
-          while (taskIndex < importTasks.length && batch.length < 10) {
-            const task = importTasks[taskIndex];
-            if (task.type !== "maq") break;
-            batch.push(task);
-            taskIndex++;
+      const maqBatch = importTasks.filter(
+        (task): task is { type: "maq"; rowNum: number; aq: string } =>
+          task.type === "maq",
+      );
+      if (maqBatch.length > 0) {
+        const res = await createMaqBatch(
+          actor,
+          maqBatch.map(({ rowNum, aq }) => ({ rowNum, aq })),
+        );
+        if (!res.success) {
+          for (const item of maqBatch) {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.aq}): ${res.error || "Import failed."}`,
+            );
+            failCount++;
           }
-
-          const res = await createMaqBatch(
-            actor,
-            batch.map(({ rowNum, aq }) => ({ rowNum, aq })),
-          );
-          if (!res.success) {
-            for (const item of batch) {
-              appendImportLog(
-                `Row ${item.rowNum} (${item.aq}): ${res.error || "Import failed."}`,
-              );
-              failCount++;
-            }
-            continue;
-          }
-
+        } else {
           const resultsByIndex = new Map(
             res.results.map((result) => [result.inputIndex, result]),
           );
-          batch.forEach((item, index) => {
+          maqBatch.forEach((item, index) => {
             const result = resultsByIndex.get(index + 1);
             if (result?.success) {
               successCount++;
@@ -724,37 +716,38 @@ export default function MaqClusterPage() {
               failCount++;
             }
           });
+        }
+      }
+
+      const clusterBatch = importTasks.filter(
+        (task): task is {
+          type: "cluster";
+          rowNum: number;
+          clusterName: string;
+          aqs: string[];
+        } => task.type === "cluster",
+      );
+      if (clusterBatch.length > 0) {
+        const res = await createMaqClusterImportBatch(
+          actor,
+          clusterBatch.map(({ rowNum, clusterName, aqs }) => ({
+            rowNum,
+            clusterName,
+            aqs,
+          })),
+        );
+        if (!res.success) {
+          for (const item of clusterBatch) {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.clusterName}): ${res.error || "Import failed."}`,
+            );
+            failCount++;
+          }
         } else {
-          const batch: { rowNum: number; clusterName: string; aqs: string[] }[] = [];
-          while (taskIndex < importTasks.length && batch.length < 10) {
-            const task = importTasks[taskIndex];
-            if (task.type !== "cluster") break;
-            batch.push(task);
-            taskIndex++;
-          }
-
-          const res = await createMaqClusterImportBatch(
-            actor,
-            batch.map(({ rowNum, clusterName, aqs }) => ({
-              rowNum,
-              clusterName,
-              aqs,
-            })),
-          );
-          if (!res.success) {
-            for (const item of batch) {
-              appendImportLog(
-                `Row ${item.rowNum} (${item.clusterName}): ${res.error || "Import failed."}`,
-              );
-              failCount++;
-            }
-            continue;
-          }
-
           const resultsByIndex = new Map(
             res.results.map((result) => [result.inputIndex, result]),
           );
-          batch.forEach((item, index) => {
+          clusterBatch.forEach((item, index) => {
             const result = resultsByIndex.get(index + 1);
             if (result?.success) {
               successCount++;

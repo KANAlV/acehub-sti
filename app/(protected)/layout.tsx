@@ -435,10 +435,35 @@ export default function ProtectedLayout({
     }
   }, [account?.username, isSuperadmin]);
 
-  function redirectPage(page: string) {
-    if (!pathname.toLowerCase().endsWith(page.toLowerCase())) {
-      router.push(page);
+  async function redirectPage(page: string) {
+    if (pathname.toLowerCase().endsWith(page.toLowerCase())) return;
+
+    if (
+      page === "/teaching-assignment-periods" &&
+      account?.username &&
+      !isSuperadmin
+    ) {
+      try {
+        const response = await fetch("/api/set-user-cookie", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: account.username }),
+        });
+
+        if (!response.ok) {
+          setToastMessage("Failed to refresh your session. Please try again.");
+          setShowToast(true);
+          return;
+        }
+      } catch (error) {
+        console.error("Failed to refresh user session:", error);
+        setToastMessage("Failed to refresh your session. Please try again.");
+        setShowToast(true);
+        return;
+      }
     }
+
+    router.push(page);
   }
 
   function isActive(page: string) {

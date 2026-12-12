@@ -57,6 +57,7 @@ import {
 import { useMsal } from "@azure/msal-react";
 import {
   createTeacher,
+  createTeachersBatch,
   fetchTeachers,
   fetchTeachersCount,
   updateTeacher,
@@ -64,6 +65,7 @@ import {
   fetchDepartments,
   TeacherStatusFilter,
   TeacherRecord,
+  TeacherImportBatchItem,
 } from "@/app/actions/system";
 
 export interface DepartmentRecord {
@@ -822,7 +824,7 @@ export default function TeachersManagement() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (const item of rowsToProcess) {
+      const batch: TeacherImportBatchItem[] = rowsToProcess.map((item) => {
         const availabilityPayload =
           ["Part-Time", "Part-Time Full Load"].includes(item.employment_type)
             ? item.availability.length > 0
@@ -830,7 +832,8 @@ export default function TeachersManagement() {
               : []
             : DEFAULT_FULLTIME_AVAILABILITY;
 
-        const payload = {
+        return {
+          rowNum: item.rowNum,
           pscs_id: item.pscs_id,
           email: item.email,
           f_name: item.f_name,
@@ -843,15 +846,34 @@ export default function TeachersManagement() {
           status: item.status,
           availability: availabilityPayload,
         };
+      });
 
-        const res = await createTeacher(username ?? "system", payload);
-        if (res?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`);
-        } else {
-          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): ${res?.error || "Creation failed."}`);
+      const res = await createTeachersBatch(batch);
+      if (!res.success) {
+        for (const item of rowsToProcess) {
+          appendImportLog(
+            `Row ${item.rowNum} (${item.teacher_code}): ${res.error || "Creation failed."}`,
+          );
           failCount++;
         }
+      } else {
+        const resultsByIndex = new Map(
+          res.results.map((result) => [result.inputIndex, result]),
+        );
+        rowsToProcess.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
+            successCount++;
+            appendImportLog(
+              `Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`,
+            );
+          } else {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.teacher_code}): ${result?.error || "No result returned for this row."}`,
+            );
+            failCount++;
+          }
+        });
       }
 
       appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);

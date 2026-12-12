@@ -74,8 +74,7 @@ export default function Configuration() {
   const [permissions, setPermissions] = useState<UserPermissions | null>(null);
   const [userRoleName, setUserRoleName] = useState("");
   const normalizedRoleName = userRoleName.trim().toLowerCase();
-  const canAccessDatabaseFunctions =
-    isSuperadmin || ["admin", "superuser"].includes(normalizedRoleName);
+  const canAccessDatabaseFunctions = isSuperadmin;
   const canAccessDepartments =
     permissions?.config ||
     permissions?.superuser ||
