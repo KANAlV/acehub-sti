@@ -36,6 +36,7 @@ export default function NoActiveScheduleState({
           Refresh Status
         </Button>
       </div>
+
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
   isScheduleEntryRescheduledOnDate,
   reservationDateMatches,
 } from "@/utils/reservationDates";
+import { usePhilippineHolidays } from "@/lib/philippine-holidays/usePhilippineHolidays";
 
 export interface LocalTimetableEntry extends Omit<
   TimetableEntryRecord,
@@ -203,6 +204,12 @@ export default function TimetableCalendar({
     () => getCalendarDays(visibleMonth),
     [visibleMonth],
   );
+  const holidayYears = useMemo(
+    () => calendarDays.map((date) => date.getFullYear()),
+    [calendarDays],
+  );
+  const { getHoliday, hasError: holidayLookupError } =
+    usePhilippineHolidays(holidayYears);
   const monthLabel = visibleMonth.toLocaleDateString(undefined, {
     month: "long",
     year: "numeric",
@@ -273,7 +280,8 @@ export default function TimetableCalendar({
         scheduleEntry &&
         (filterMode === "section"
           ? selectedSection !== "ALL" &&
-            scheduleEntry.section.toLowerCase() !== selectedSection.toLowerCase()
+            scheduleEntry.section.toLowerCase() !==
+              selectedSection.toLowerCase()
           : selectedTeacher !== "ALL" &&
             scheduleEntry.teacher_id !== selectedTeacher)
       ) {
@@ -480,6 +488,14 @@ export default function TimetableCalendar({
       </div>
 
       <div className="max-h-[calc(100vh-12rem)] scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-y-auto border-l border-gray-200 dark:border-gray-700">
+        {holidayLookupError && (
+          <p
+            role="alert"
+            className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Holiday information is unavailable right now.
+          </p>
+        )}
         <div className="grid grid-cols-7">
           {WEEKDAYS.map((weekday) => (
             <div
@@ -491,6 +507,7 @@ export default function TimetableCalendar({
           ))}
           {calendarDays.map((date, index) => {
             const isSunday = date.getDay() === 0;
+            const holiday = getHoliday(date);
             const isSelected = isSameDay(date, selectedDate);
             const isToday = isSameDay(date, new Date());
             const isCurrentMonth =
@@ -518,8 +535,10 @@ export default function TimetableCalendar({
                       year: "numeric",
                     }) +
                     (isSunday ? ", unavailable" : "") +
+                    (holiday ? `, ${holiday.name} holiday` : "") +
                     (hasReservation ? ", has reservation" : "")
                   }
+                  title={holiday?.name}
                   aria-disabled={isSunday}
                   aria-pressed={isSelected}
                   aria-expanded={isExpanded}
@@ -532,9 +551,11 @@ export default function TimetableCalendar({
                       ? "cursor-not-allowed bg-rose-50/70 dark:bg-rose-950/30"
                       : isSelected
                         ? "bg-blue-50 dark:bg-blue-900/30"
-                        : hasReservation
-                          ? "bg-fuchsia-50 hover:bg-fuchsia-100 dark:bg-fuchsia-950/30 dark:hover:bg-fuchsia-900/40"
-                          : "bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700/70"
+                        : holiday
+                          ? "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-900/40"
+                          : hasReservation
+                            ? "bg-fuchsia-50 hover:bg-fuchsia-100 dark:bg-fuchsia-950/30 dark:hover:bg-fuchsia-900/40"
+                            : "bg-white hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700/70"
                   }`}
                 >
                   <span
@@ -552,6 +573,11 @@ export default function TimetableCalendar({
                   >
                     {date.getDate()}
                   </span>
+                  {holiday && (
+                    <span className="mt-1 line-clamp-2 text-center text-[10px] leading-tight font-medium text-amber-800 dark:text-amber-200">
+                      {holiday.name}
+                    </span>
+                  )}
                   {hasReservation && !isSunday && (
                     <span
                       aria-hidden="true"
