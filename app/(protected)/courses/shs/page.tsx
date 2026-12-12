@@ -828,7 +828,9 @@ export default function SHSProgramsManagement() {
                   </div>
                 </TableHeadCell>
 
-                <TableHeadCell>Student Distribution (Grade 11 - Grade 12)</TableHeadCell>
+                <TableHeadCell className="text-center">Grade 11</TableHeadCell>
+
+                <TableHeadCell className="text-center">Grade 12</TableHeadCell>
 
                 <TableHeadCell>Total Students</TableHeadCell>
 
@@ -852,11 +854,11 @@ export default function SHSProgramsManagement() {
                         {item.program_code}
                       </TableCell>
                       <TableCell>{item.program_name || "—"}</TableCell>
-                      <TableCell>
-                        <span className="text-xs">
-                          Grade 11: <strong>{st["11"] ?? 0}</strong> | Grade 12:{" "}
-                          <strong>{st["12"] ?? 0}</strong>
-                        </span>
+                      <TableCell className="text-center font-semibold tabular-nums">
+                        {st["11"] ?? 0}
+                      </TableCell>
+                      <TableCell className="text-center font-semibold tabular-nums">
+                        {st["12"] ?? 0}
                       </TableCell>
                       <TableCell className="font-semibold">{total}</TableCell>
                       <TableCell>
@@ -873,7 +875,7 @@ export default function SHSProgramsManagement() {
               ) : isLoading ? (
                 <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                   <TableCell
-                    colSpan={5}
+                    colSpan={6}
                     className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                   >
                     <div className="flex items-center justify-center">
@@ -885,7 +887,7 @@ export default function SHSProgramsManagement() {
               ) : (
                 <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                   <TableCell
-                    colSpan={5}
+                    colSpan={6}
                     className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                   >
                     {searchTerm

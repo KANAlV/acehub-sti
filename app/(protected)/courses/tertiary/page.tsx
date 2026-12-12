@@ -874,7 +874,13 @@ export default function TertiaryProgramsManagement() {
                     </div>
                   </TableHeadCell>
 
-                  <TableHeadCell>Student Distribution (1st - 4th Year)</TableHeadCell>
+                  <TableHeadCell className="text-center">1st Year</TableHeadCell>
+
+                  <TableHeadCell className="text-center">2nd Year</TableHeadCell>
+
+                  <TableHeadCell className="text-center">3rd Year</TableHeadCell>
+
+                  <TableHeadCell className="text-center">4th Year</TableHeadCell>
 
                   <TableHeadCell>Total Students</TableHeadCell>
 
@@ -898,13 +904,17 @@ export default function TertiaryProgramsManagement() {
                               {item.program_code}
                             </TableCell>
                             <TableCell>{item.program_name || "—"}</TableCell>
-                            <TableCell>
-                        <span className="text-xs">
-                          1st Yr: <strong>{st["1"] ?? 0}</strong> | 2nd Yr:{" "}
-                          <strong>{st["2"] ?? 0}</strong> | 3rd Yr:{" "}
-                          <strong>{st["3"] ?? 0}</strong> | 4th Yr:{" "}
-                          <strong>{st["4"] ?? 0}</strong>
-                        </span>
+                            <TableCell className="text-center font-semibold tabular-nums">
+                              {st["1"] ?? 0}
+                            </TableCell>
+                            <TableCell className="text-center font-semibold tabular-nums">
+                              {st["2"] ?? 0}
+                            </TableCell>
+                            <TableCell className="text-center font-semibold tabular-nums">
+                              {st["3"] ?? 0}
+                            </TableCell>
+                            <TableCell className="text-center font-semibold tabular-nums">
+                              {st["4"] ?? 0}
                             </TableCell>
                             <TableCell className="font-semibold">{total}</TableCell>
                             <TableCell>
@@ -921,7 +931,7 @@ export default function TertiaryProgramsManagement() {
                 ) : isLoading ? (
                     <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                       <TableCell
-                          colSpan={5}
+                          colSpan={8}
                           className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                       >
                         <div className="flex items-center justify-center">
@@ -933,7 +943,7 @@ export default function TertiaryProgramsManagement() {
                 ) : (
                     <TableRow className="bg-white dark:border-gray-700 dark:bg-gray-800">
                       <TableCell
-                          colSpan={5}
+                          colSpan={8}
                           className="py-6 text-center text-sm text-gray-500 italic dark:text-gray-400"
                       >
                         {searchTerm
