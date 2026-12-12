@@ -26,6 +26,7 @@ export interface PreassignmentAutoAssignTeacher {
   employment_type: string | null;
   currentLoad: number;
   loadLimit: number;
+  overloadLimit?: number;
   prepLimit: number;
   preferences?: {
     preferred_subjects?: string[];
@@ -134,6 +135,7 @@ export function assignPreassignmentOfferings<
   teachers: PreassignmentAutoAssignTeacher[],
   existingPrepsByTeacher: ReadonlyMap<string, ReadonlySet<string>>,
   selectedDepartment?: string | null,
+  allowOverload = false,
 ): PreassignmentAutoAssignResult<TSubject> {
   const eligibleOfferings = offerings.filter(({ subject }) =>
     matchesPreassignmentAutoAssignDepartment(
@@ -219,7 +221,7 @@ export function assignPreassignmentOfferings<
 
     const hasCapacity = (teacher: PreassignmentAutoAssignTeacher) =>
       (teacherLoads.get(teacher.teacher_id) || 0) + plan.units <=
-      teacher.loadLimit;
+      teacher.loadLimit + (allowOverload ? (teacher.overloadLimit ?? 0) : 0);
     const hasPrepCapacity = (teacher: PreassignmentAutoAssignTeacher) => {
       const prepName = normalizeText(plan.subject.course_name);
       if (!prepName) return true;

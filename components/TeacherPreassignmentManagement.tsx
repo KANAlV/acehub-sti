@@ -347,6 +347,8 @@ export default function TeacherPreassignmentManagement({
   const [openAutoAssignProgressModal, setOpenAutoAssignProgressModal] =
     useState(false);
   const [isAutoAssigning, setIsAutoAssigning] = useState(false);
+  const [allowAutoAssignOverload, setAllowAutoAssignOverload] =
+    useState(false);
   const [autoAssignProgress, setAutoAssignProgress] =
     useState<AutoAssignProgressState>({
       status: "",
@@ -1293,6 +1295,42 @@ export default function TeacherPreassignmentManagement({
     setIsPreassignmentLoading(false);
   }
 
+  const fetchConfirmedSectionSubjectKeys = async (
+    teacherId: string,
+    expectedKeys?: ReadonlySet<string>,
+  ) => {
+    const confirmedKeys = new Set<string>();
+    let offset = 0;
+    const pageSize = 100;
+
+    while (true) {
+      const response = await fetchTeacherPreassignments(
+        teacherId,
+        preassignmentName,
+        pageSize,
+        offset,
+      );
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to verify assignments.");
+      }
+
+      getAssignedSectionSubjectKeys(response.data).forEach((key) =>
+        confirmedKeys.add(key),
+      );
+
+      if (
+        (expectedKeys &&
+          Array.from(expectedKeys).every((key) => confirmedKeys.has(key))) ||
+        response.data.length < pageSize
+      ) {
+        break;
+      }
+      offset += pageSize;
+    }
+
+    return confirmedKeys;
+  };
+
   const loadUnassignedSubjects = useCallback(async () => {
     if (constraintsLoading) return;
 
@@ -1624,13 +1662,43 @@ export default function TeacherPreassignmentManagement({
     );
 
     if (res.success) {
-      triggerToast("Subject pre-assigned successfully!", "success");
+      const expectedOfferingKey = getSectionSubjectOfferingKey(
+        selectedSectionCode,
+        selectedSubjectToAssign.subject_id,
+      );
+      let isAssignmentConfirmed = false;
+      let verificationError = "";
+      try {
+        const confirmedKeys = await fetchConfirmedSectionSubjectKeys(
+          selectedTeacherID,
+          new Set([expectedOfferingKey]),
+        );
+        isAssignmentConfirmed = confirmedKeys.has(expectedOfferingKey);
+      } catch (error) {
+        verificationError =
+          error instanceof Error
+            ? error.message
+            : "Failed to verify the saved subject assignment.";
+      }
+
+      if (isAssignmentConfirmed) {
+        setAssignedSectionSubjectKeys((previous) =>
+          new Set([...previous, expectedOfferingKey]),
+        );
+        triggerToast("Subject pre-assigned successfully!", "success");
+      } else {
+        triggerToast(
+          verificationError
+            ? `The assignment was saved, but could not be verified. The subject remains in the unassigned list. ${verificationError}`
+            : "The assignment was saved, but could not be confirmed. The subject remains in the unassigned list.",
+          "warning",
+        );
+      }
       setOpenWarningModal(false);
       setOpenUnmetRequirementsWarningModal(false);
       setOpenNoAQAssignedWarningModal(false);
       closeAddModal();
       void loadData();
-      void loadUnassignedSubjects();
       void loadTeacherData(selectedTeacherID, selectedTeacherName);
     } else {
       triggerToast(
@@ -1833,8 +1901,8 @@ export default function TeacherPreassignmentManagement({
           department: teacher.department,
           employment_type: teacher.employment_type,
           currentLoad: teacher.currentLoad,
-          loadLimit:
-            getTeacherLoadLimit(teacher.employment_type) + overloadLimit,
+          loadLimit: getTeacherLoadLimit(teacher.employment_type),
+          overloadLimit,
           prepLimit: getTeacherPrepLimit(teacher.employment_type),
           preferences: teacher.preferences,
           aqs: teacher.aqs,
@@ -1842,6 +1910,7 @@ export default function TeacherPreassignmentManagement({
         })),
         teacherPreps,
         departmentFilter,
+        allowAutoAssignOverload,
       );
       const assignments = autoAssignResult.assignments;
       unassignedCount = autoAssignResult.unassignedCount;
@@ -1876,13 +1945,32 @@ export default function TeacherPreassignmentManagement({
 
       setAutoAssignProgress((previous) => ({
         ...previous,
-        status: "Refreshing teacher and subject data...",
+        status: "Verifying saved assignments and refreshing teacher data...",
         percentage: 90,
         saved: assignmentsSaved,
       }));
+
+      let confirmedAssignmentCount = 0;
+      if (assignmentsSaved) {
+        const expectedKeys = new Set(
+          assignments.map(({ subject, sectionCode }) =>
+            getSectionSubjectOfferingKey(sectionCode, subject.subject_id),
+          ),
+        );
+        const confirmedKeys = await fetchConfirmedSectionSubjectKeys(
+          "",
+          expectedKeys,
+        );
+        confirmedAssignmentCount = Array.from(expectedKeys).filter((key) =>
+          confirmedKeys.has(key),
+        ).length;
+        setAssignedSectionSubjectKeys((previous) =>
+          new Set([...previous, ...confirmedKeys]),
+        );
+      }
+
       await Promise.all([
         loadData(),
-        loadUnassignedSubjects(),
         selectedTeacherID
           ? loadTeacherData(selectedTeacherID, selectedTeacherName)
           : Promise.resolve(),
@@ -1892,7 +1980,7 @@ export default function TeacherPreassignmentManagement({
       setAutoAssignProgress((previous) => ({
         ...previous,
         status: assignmentsSaved
-          ? `Saved ${matchedCount} teacher preassignment${matchedCount === 1 ? "" : "s"}; data refreshed.`
+          ? `Saved ${matchedCount} teacher preassignment${matchedCount === 1 ? "" : "s"}; confirmed ${confirmedAssignmentCount} assignment${confirmedAssignmentCount === 1 ? "" : "s"}.`
           : autoAssignResult.totalCount === 0
             ? "No unassigned subject offerings match the selected department; data refreshed."
             : "No suitable teacher matches were found; data refreshed.",
@@ -1906,6 +1994,14 @@ export default function TeacherPreassignmentManagement({
       if (autoAssignResult.totalCount === 0) {
         triggerToast(
           "No unassigned subject offerings match the selected department.",
+          "warning",
+        );
+      } else if (
+        assignmentsSaved &&
+        matchedCount > confirmedAssignmentCount
+      ) {
+        triggerToast(
+          `Saved ${matchedCount} teacher preassignment${matchedCount === 1 ? "" : "s"}, but only ${confirmedAssignmentCount} could be confirmed. Unconfirmed offerings remain in the unassigned list.`,
           "warning",
         );
       } else if (unassignedCount > 0) {
@@ -3697,9 +3793,31 @@ export default function TeacherPreassignmentManagement({
               loads, preferences, approved AQs, and passed FCCE records.
             </p>
             <p>
-              Prep limits are a hard restriction: a teacher will only be
-              assigned a new prep when they are below their configured limit.
+              By default, teachers will not be assigned beyond their standard
+              load limit. Prep limits are always a hard restriction: a teacher
+              will only be assigned a new prep when they are below their
+              configured limit.
             </p>
+            <label
+              htmlFor="allow-auto-assign-overload"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-600"
+            >
+              <Checkbox
+                id="allow-auto-assign-overload"
+                checked={allowAutoAssignOverload}
+                onChange={(event) =>
+                  setAllowAutoAssignOverload(event.target.checked)
+                }
+              />
+              <span>
+                <span className="font-medium text-gray-800 dark:text-gray-200">
+                  Allow overload
+                </span>
+                <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
+                  Permit assignments up to the configured maximum overload.
+                </span>
+              </span>
+            </label>
             <p>
               Eligible teacher-subject matches will be saved as preassignments.
               Subjects without a suitable match will remain unassigned. This
