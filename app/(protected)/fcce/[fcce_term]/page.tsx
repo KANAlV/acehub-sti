@@ -396,30 +396,27 @@ export default function FcceTermDetailPage() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (let start = 0; start < rowsToProcess.length; start += 10) {
-        const batch = rowsToProcess.slice(start, start + 10);
-        const res = await createFcceBatch(
-          actor,
-          batch.map((item) => ({
-            rowNum: item.rowNum,
-            pscs_id: item.pscsId,
-            course_name: item.courseName,
-            ay_sem: item.aySem,
-            pass: item.pass,
-            archived: false,
-          })),
-        );
+      const batch = rowsToProcess;
+      const res = await createFcceBatch(
+        actor,
+        batch.map((item) => ({
+          rowNum: item.rowNum,
+          pscs_id: item.pscsId,
+          course_name: item.courseName,
+          ay_sem: item.aySem,
+          pass: item.pass,
+          archived: false,
+        })),
+      );
 
-        if (!res.success) {
-          for (const item of batch) {
-            appendImportLog(
-              `Row ${item.rowNum} (${item.pscsId}): ${res.error || "Creation failed."}`,
-            );
-            failCount++;
-          }
-          continue;
+      if (!res.success) {
+        for (const item of batch) {
+          appendImportLog(
+            `Row ${item.rowNum} (${item.pscsId}): ${res.error || "Creation failed."}`,
+          );
+          failCount++;
         }
-
+      } else {
         const resultsByIndex = new Map(
           res.results.map((result) => [result.inputIndex, result]),
         );

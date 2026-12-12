@@ -28,14 +28,16 @@ import DeleteConfirmationButton from "@/components/DeleteConfirmationButton";
 import DeleteConfirmationDetails from "@/components/DeleteConfirmationDetails";
 import ImportResultsPanel from "@/components/ImportResultsPanel";
 import {
-    createRoom,
-    deleteRoom,
-    fetchRooms,
-    fetchRoomsCount,
-    fetchRoomTypeList,
-    updateRoom,
-    RoomRecord,
-    RoomInput,
+  createRoom,
+  createRoomsBatch,
+  deleteRoom,
+  fetchRooms,
+  fetchRoomsCount,
+  fetchRoomTypeList,
+  updateRoom,
+  RoomRecord,
+  RoomImportBatchItem,
+  RoomInput,
 } from "@/app/actions/system";
 import {
     FaPlus,
@@ -709,21 +711,39 @@ export default function RoomsManagement() {
 
             appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-            for (const item of rowsToProcess) {
-                const payload: RoomInput = {
-                    room_name: filterAlphanumericDashUnderscore(item.name).slice(0, 50),
-                    room_type: item.typeId,
-                    floor_level: item.floor,
-                };
+            const batch: RoomImportBatchItem[] = rowsToProcess.map((item) => ({
+                rowNum: item.rowNum,
+                room_name: filterAlphanumericDashUnderscore(item.name).slice(0, 50),
+                room_type: item.typeId,
+                floor_level: item.floor,
+            }));
+            const res = await createRoomsBatch(username ?? "system", batch);
 
-                const res = await createRoom(username ?? "system", payload);
-                if (res?.success) {
-                    successCount++;
-                    appendImportLog(`Row ${item.rowNum} (${item.name}): Imported successfully.`);
-                } else {
-                    appendImportLog(`Row ${item.rowNum} (${item.name}): ${res?.error || "Creation failed."}`);
+            if (!res.success) {
+                for (const item of rowsToProcess) {
+                    appendImportLog(
+                        `Row ${item.rowNum} (${item.name}): ${res.error || "Creation failed."}`,
+                    );
                     failCount++;
                 }
+            } else {
+                const resultsByIndex = new Map(
+                    res.results.map((result) => [result.inputIndex, result]),
+                );
+                rowsToProcess.forEach((item, index) => {
+                    const result = resultsByIndex.get(index + 1);
+                    if (result?.success) {
+                        successCount++;
+                        appendImportLog(
+                            `Row ${item.rowNum} (${item.name}): Imported successfully.`,
+                        );
+                    } else {
+                        appendImportLog(
+                            `Row ${item.rowNum} (${item.name}): ${result?.error || "No result returned for this row."}`,
+                        );
+                        failCount++;
+                    }
+                });
             }
 
             appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);

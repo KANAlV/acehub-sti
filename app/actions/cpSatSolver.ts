@@ -8,6 +8,7 @@ import type { TeacherAvailabilityWindow } from "@/utils/teacherAvailability";
 
 export interface CpSatScheduleAssignment extends CpSatPlacementCandidate {
   id: string;
+  teacherId: string | null;
 }
 
 export interface CpSatSolveResult {
@@ -71,6 +72,7 @@ export interface CpSatDiagnosisContext {
     sectionCode: string;
     subjectId: string;
     teacherId: string | null;
+    teacherOptions?: string[];
     durationMinutes: number;
     sectionConflictGroups: string[];
     candidates: {
@@ -95,7 +97,7 @@ const MAX_ENTRIES = 1_000;
 const MAX_CANDIDATES = 30_000;
 const MAX_SECTION_CONFLICT_GROUPS = 64;
 const MAX_SECTION_CONFLICT_GROUP_ID_LENGTH = 512;
-const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const VALID_DAYS = new Set([
   "Monday",
   "Tuesday",
@@ -126,6 +128,24 @@ function isValidCandidate(
     Number.isInteger(placement.penalty) &&
     placement.penalty! >= 0 &&
     placement.penalty! <= 1_000_000
+  );
+}
+
+function isValidTeacherOptions(
+  value: unknown,
+  teacherId: unknown,
+): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    typeof teacherId === "string" &&
+    value.includes(teacherId) &&
+    new Set(value).size === value.length &&
+    value.every(
+      (option) =>
+        typeof option === "string" && option.length > 0 && option.length <= 128,
+    )
   );
 }
 
@@ -211,6 +231,8 @@ function parseDiagnosisContext(
       typeof entry.subjectId !== "string" ||
       !entry.subjectId ||
       (entry.teacherId !== null && typeof entry.teacherId !== "string") ||
+      (entry.teacherOptions !== undefined &&
+        !isValidTeacherOptions(entry.teacherOptions, entry.teacherId)) ||
       !Number.isInteger(entry.durationMinutes) ||
       entry.durationMinutes < 30 ||
       entry.durationMinutes > 240 ||
@@ -226,7 +248,8 @@ function parseDiagnosisContext(
       return undefined;
     }
     entryIds.add(entry.id);
-    candidateCount += entry.candidates.length;
+    candidateCount +=
+      entry.candidates.length * (entry.teacherOptions?.length ?? 1);
     if (
       candidateCount > MAX_CANDIDATES ||
       !entry.candidates.every(
@@ -249,9 +272,10 @@ function parseDiagnosisContext(
   }
 
   const teacherIds = new Set(
-    context.entries.flatMap((entry) =>
-      entry.teacherId ? [entry.teacherId] : [],
-    ),
+    context.entries.flatMap((entry) => [
+      ...(entry.teacherId ? [entry.teacherId] : []),
+      ...(entry.teacherOptions ?? []),
+    ]),
   );
   const teacherAvailability: CpSatTeacherAvailability = {};
   for (const [teacherId, value] of Object.entries(
@@ -410,6 +434,8 @@ export async function solveScheduleWithCpSat(
         (typeof entry.teacherId !== "string" ||
           !entry.teacherId ||
           entry.teacherId.length > 128)) ||
+      (entry.teacherOptions !== undefined &&
+        !isValidTeacherOptions(entry.teacherOptions, entry.teacherId)) ||
       !Number.isInteger(entry.durationMinutes) ||
       entry.durationMinutes < 30 ||
       entry.durationMinutes > 240 ||
@@ -430,7 +456,9 @@ export async function solveScheduleWithCpSat(
     }
     ids.add(entry.id);
     if (entry.teacherId) teacherIds.add(entry.teacherId);
-    totalCandidates += entry.candidates.length;
+    entry.teacherOptions?.forEach((teacherId) => teacherIds.add(teacherId));
+    totalCandidates +=
+      entry.candidates.length * (entry.teacherOptions?.length ?? 1);
   }
 
   if (
@@ -594,19 +622,22 @@ export async function solveScheduleWithCpSat(
       };
     }
 
-    const submittedCandidates = new Map(
+    const submittedEntries = new Map(
       entries.map((entry) => [
         entry.id,
-        new Set(
-          entry.candidates.map((candidate) =>
-            JSON.stringify([
-              candidate.day,
-              candidate.startMinute,
-              candidate.roomId,
-              candidate.roomName,
-            ]),
+        {
+          entry,
+          candidates: new Set(
+            entry.candidates.map((candidate) =>
+              JSON.stringify([
+                candidate.day,
+                candidate.startMinute,
+                candidate.roomId,
+                candidate.roomName,
+              ]),
+            ),
           ),
-        ),
+        },
       ]),
     );
     const returnedIds = new Set<string>();
@@ -619,12 +650,22 @@ export async function solveScheduleWithCpSat(
         };
       }
       const assignment = value as CpSatScheduleAssignment;
-      const candidates = submittedCandidates.get(assignment.id);
+      const submitted = submittedEntries.get(assignment.id);
+      const selectedTeacherId =
+        assignment.teacherId === undefined
+          ? submitted?.entry.teacherId
+          : assignment.teacherId;
+      const isValidSelectedTeacher = submitted?.entry.teacherOptions
+        ? typeof selectedTeacherId === "string" &&
+          submitted.entry.teacherOptions.includes(selectedTeacherId)
+        : selectedTeacherId === submitted?.entry.teacherId;
       if (
-        !candidates ||
+        !submitted ||
         returnedIds.has(assignment.id) ||
         !isValidCandidate(assignment) ||
-        !candidates.has(
+        !isValidSelectedTeacher ||
+        (selectedTeacherId !== null && typeof selectedTeacherId !== "string") ||
+        !submitted.candidates.has(
           JSON.stringify([
             assignment.day,
             assignment.startMinute,
@@ -639,7 +680,7 @@ export async function solveScheduleWithCpSat(
         };
       }
       returnedIds.add(assignment.id);
-      assignments.push(assignment);
+      assignments.push({ ...assignment, teacherId: selectedTeacherId! });
     }
 
     return {

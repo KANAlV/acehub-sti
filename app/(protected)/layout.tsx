@@ -102,11 +102,6 @@ export default function ProtectedLayout({
 
   const router = useRouter();
   const pathname = usePathname();
-  const isSuperadminAllowedPath = [
-    "/timetable",
-    "/configurations",
-    "/help",
-  ].some((path) => pathname === path || pathname.startsWith(`${path}/`));
   const hasFetchedPermissions = useRef<string | null>(null);
 
   const { mode, toggleMode } = useThemeMode();
@@ -211,16 +206,16 @@ export default function ProtectedLayout({
     setIsTeacherAssignmentAdmin(false);
 
     if (isSuperadmin) {
-      setIsTeacherAssignmentAdmin(true);
+      setIsTeacherAssignmentAdmin(false);
       setPermissions({
-        booking: true,
-        personal_schedule: true,
-        academic_qualification: true,
-        schedules: true,
-        courses: true,
-        rooms: true,
-        subjects: true,
-        teachers: true,
+        booking: false,
+        personal_schedule: false,
+        academic_qualification: false,
+        schedules: false,
+        courses: false,
+        rooms: false,
+        subjects: false,
+        teachers: false,
         maq: false,
         fcce: false,
         help: true,
@@ -292,11 +287,20 @@ export default function ProtectedLayout({
     void checkPerm();
   }, [permissions]);
 
+  const isAllowedSuperadminPath = [
+    "/dashboard",
+    "/help",
+    "/configurations",
+  ].some(
+    (modulePath) =>
+      pathname === modulePath || pathname.startsWith(`${modulePath}/`),
+  );
+
   useEffect(() => {
-    if (isSuperadmin && !isSuperadminAllowedPath) {
-      router.replace("/timetable");
+    if (isSuperadmin && !isAllowedSuperadminPath) {
+      router.replace("/dashboard");
     }
-  }, [isSuperadmin, isSuperadminAllowedPath, router]);
+  }, [isAllowedSuperadminPath, isSuperadmin, router]);
 
   /** --- Logoff Checker --- **/
   useEffect(() => {
@@ -431,10 +435,35 @@ export default function ProtectedLayout({
     }
   }, [account?.username, isSuperadmin]);
 
-  function redirectPage(page: string) {
-    if (!pathname.toLowerCase().endsWith(page.toLowerCase())) {
-      router.push(page);
+  async function redirectPage(page: string) {
+    if (pathname.toLowerCase().endsWith(page.toLowerCase())) return;
+
+    if (
+      page === "/teaching-assignment-periods" &&
+      account?.username &&
+      !isSuperadmin
+    ) {
+      try {
+        const response = await fetch("/api/set-user-cookie", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: account.username }),
+        });
+
+        if (!response.ok) {
+          setToastMessage("Failed to refresh your session. Please try again.");
+          setShowToast(true);
+          return;
+        }
+      } catch (error) {
+        console.error("Failed to refresh user session:", error);
+        setToastMessage("Failed to refresh your session. Please try again.");
+        setShowToast(true);
+        return;
+      }
     }
+
+    router.push(page);
   }
 
   function isActive(page: string) {
@@ -562,39 +591,8 @@ export default function ProtectedLayout({
         >
           {/* Navigation Items (Stretches to fill remaining vertical space) */}
           <SidebarItems className="flex flex-1 flex-col justify-between">
-            {isSuperadmin && (
-              <SidebarItemGroup>
-                {!collapsed ? (
-                  <div>
-                    <Button
-                      outline
-                      color="alternative"
-                      onClick={() => redirectPage("/timetable")}
-                      className={`w-full justify-start hover:bg-gray-500/20 ${isActive("/timetable") ? "bg-gray-500/20" : "cursor-pointer"}`}
-                    >
-                      <HiCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      <span className="ml-2">Timetable</span>
-                    </Button>
-                  </div>
-                ) : (
-                  <div>
-                    <Tooltip content="Timetable" placement="right">
-                      <Button
-                        outline
-                        color="alternative"
-                        onClick={() => redirectPage("/timetable")}
-                        className={`w-full justify-center p-2 hover:bg-gray-500/20 ${isActive("/timetable") ? "bg-gray-500/20" : "cursor-pointer"}`}
-                      >
-                        <HiCalendar className="h-6 w-6 shrink-0 text-gray-500 dark:text-gray-400" />
-                      </Button>
-                    </Tooltip>
-                  </div>
-                )}
-              </SidebarItemGroup>
-            )}
-
             {/* Main Top Navigation */}
-            <SidebarItemGroup className={isSuperadmin ? "hidden" : undefined}>
+            <SidebarItemGroup>
               {
                 /** Extended **/
                 !collapsed ? (
@@ -1101,8 +1099,7 @@ export default function ProtectedLayout({
 
         <ProtectedRoute>
           <main className="relative flex h-full flex-1 flex-col overflow-auto border-t border-l border-gray-200 shadow-md shadow-gray-400/30 dark:border-gray-700">
-            {checkingPermission ||
-            (isSuperadmin && !isSuperadminAllowedPath) ? (
+            {checkingPermission || (isSuperadmin && !isAllowedSuperadminPath) ? (
               <div className="flex h-full w-full flex-col items-center justify-center bg-white/85 backdrop-blur-xs dark:bg-gray-900/85">
                 <Spinner size="xl" />
                 <div className="mt-2 text-sm font-medium text-gray-700 dark:text-gray-300">

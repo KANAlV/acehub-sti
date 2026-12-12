@@ -166,6 +166,24 @@ function toSaveScheduleEntryPayload(
   };
 }
 
+function toSaveGeneratedScheduleEntryPayload(
+  entry: ScheduleEntry,
+): SaveScheduleEntryPayload {
+  const [startHours, startMinutes] = entry.startTime.split(":").map(Number);
+  const [endHours, endMinutes] = entry.endTime.split(":").map(Number);
+
+  return {
+    subject_id: entry.subjectId || null,
+    teacher_id: entry.teacherId || null,
+    room_id: entry.roomId || null,
+    section: entry.sectionCode,
+    day: entry.day,
+    start_time: startHours * 60 + startMinutes,
+    end_time: endHours * 60 + endMinutes,
+    type: entry.type || entry.componentType.toLowerCase(),
+  };
+}
+
 export default function ScheduleManagement() {
   const router = useRouter();
   const [isLoading, setLoading] = useState(true);
@@ -334,6 +352,15 @@ export default function ScheduleManagement() {
   const [toastMessage, setToastMessage] = useState("");
   const [generationErrorDetails, setGenerationErrorDetails] =
     useState<ReturnType<typeof getScheduleGenerationErrorDetails> | null>(null);
+  const [pendingFailedGeneration, setPendingFailedGeneration] = useState<{
+    scheduleName: string;
+    generationConfig: { description: string };
+    entries: SaveScheduleEntryPayload[];
+  } | null>(null);
+  const [
+    isProceedingWithFailedGeneration,
+    setIsProceedingWithFailedGeneration,
+  ] = useState(false);
   const [openGenerationErrorModal, setOpenGenerationErrorModal] =
     useState(false);
   const [generationErrorTab, setGenerationErrorTab] = useState<
@@ -646,6 +673,39 @@ export default function ScheduleManagement() {
     setToastMessage(details.summary);
     setToastType("error");
     setShowToast(true);
+  }
+
+  async function handleProceedWithFailedGeneration() {
+    if (!pendingFailedGeneration || isProceedingWithFailedGeneration) return;
+
+    setIsProceedingWithFailedGeneration(true);
+    try {
+      const result = await saveGeneratedSchedule(pendingFailedGeneration);
+      if (!result.success) {
+        throw new Error(result.error || "Failed to save the generated draft.");
+      }
+
+      const scheduleName = pendingFailedGeneration.scheduleName;
+      setOpenGenerationErrorModal(false);
+      setPendingFailedGeneration(null);
+      setToastMessage(
+        "Best-effort schedule saved. Review and resolve conflicts before using it.",
+      );
+      setToastType("warning");
+      toastTimer();
+      void getScheduleRecords();
+      router.push(`/schedules/${encodeURIComponent(scheduleName)}`);
+    } catch (error) {
+      setToastMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to save the generated draft.",
+      );
+      setToastType("error");
+      toastTimer();
+    } finally {
+      setIsProceedingWithFailedGeneration(false);
+    }
   }
 
   async function executeAutoGenerationSafely(
@@ -974,6 +1034,7 @@ export default function ScheduleManagement() {
       curriculumSelections,
     ),
   ) {
+    setPendingFailedGeneration(null);
     setOpenAqWarningModal(false);
     setOpenLoadingModal(true);
     setIsSubmittingAutoGeneration(true);
@@ -1047,6 +1108,7 @@ export default function ScheduleManagement() {
       tertiaryTerm,
       shsTerm,
       allSubjects.map((subject) => subject.program_code || ""),
+      allSubjects,
     );
     console.log("=== GENERATED SECTIONS RESULT ===", sectionRes);
 
@@ -1223,6 +1285,34 @@ export default function ScheduleManagement() {
             entry.courseCode,
           ),
       );
+      if (!isSuccess && roomScheduleRes.fallbackScheduleEntries?.length) {
+        const fallbackEntries = roomScheduleRes.fallbackScheduleEntries.filter(
+          (entry) =>
+            !isCopiedSubject(
+              entry.sectionCode,
+              entry.subjectId,
+              entry.courseCode,
+            ),
+        );
+        const entries = fallbackEntries.map(
+          toSaveGeneratedScheduleEntryPayload,
+        );
+        if (isCopyFlow) {
+          entries.push(...copyEntriesToCarry.map(toSaveScheduleEntryPayload));
+        }
+        if (entries.length > 0) {
+          const description =
+            addScheduleDescription.trim() ||
+            `Generated for ${tertiaryTerm} (Auto Room: ${willAssignRooms})`;
+          setPendingFailedGeneration({
+            scheduleName,
+            generationConfig: {
+              description: `${description} — Saved despite generation failure; conflicts may remain and require manual review.`,
+            },
+            entries,
+          });
+        }
+      }
       if (isSuccess && newScheduleEntries.length > 0) {
         // Teachers are already assigned by generateRoomAndClassSchedulesWithTeachers
         setGenerationStatusText(
@@ -1230,21 +1320,9 @@ export default function ScheduleManagement() {
         );
         setGenerationProgress(80);
 
-        function timeToMinutes(timeStr: string): number {
-          const [hours, minutes] = timeStr.split(":").map(Number);
-          return hours * 60 + minutes;
-        }
-
-        entriesPayload = newScheduleEntries.map((entry) => ({
-          subject_id: entry.subjectId || null,
-          teacher_id: entry.teacherId || null,
-          room_id: entry.roomId || null,
-          section: entry.sectionCode,
-          day: entry.day,
-          start_time: timeToMinutes(entry.startTime),
-          end_time: timeToMinutes(entry.endTime),
-          type: entry.type || entry.componentType.toLowerCase(), // Maps type correctly
-        }));
+        entriesPayload = newScheduleEntries.map(
+          toSaveGeneratedScheduleEntryPayload,
+        );
 
         startTransition(() => {
           setScheduleEntriesResult(newScheduleEntries);
@@ -2494,8 +2572,31 @@ export default function ScheduleManagement() {
               )}
             </section>
           )}
+          {pendingFailedGeneration && (
+            <p className="rounded-lg border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-900 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-200">
+              Proceeding will save a best-effort draft even though generation
+              failed. Teacher, section, or room conflicts may remain and need
+              manual review.
+            </p>
+          )}
         </ModalBody>
         <ModalFooter>
+          {pendingFailedGeneration && (
+            <Button
+              color="red"
+              onClick={() => void handleProceedWithFailedGeneration()}
+              disabled={isProceedingWithFailedGeneration}
+            >
+              {isProceedingWithFailedGeneration ? (
+                <>
+                  <Spinner size="sm" className="mr-2" />
+                  Saving draft...
+                </>
+              ) : (
+                "Proceed with failed generation"
+              )}
+            </Button>
+          )}
           <Button
             color="alternative"
             onClick={() => setOpenGenerationErrorModal(false)}

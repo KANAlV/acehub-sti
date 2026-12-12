@@ -10,10 +10,9 @@ export function filterCurriculaByProgram<
 
   return curricula.filter((curriculum) => {
     const version = curriculum.curriculum_version?.trim().toUpperCase();
-    return (
-      !!version &&
-      version.startsWith(programPrefix) &&
-      !version.startsWith(crossTrackPrefix)
-    );
+    if (!version?.startsWith(programPrefix)) return false;
+
+    const versionSuffix = version.slice(programPrefix.length);
+    return /^\d/.test(versionSuffix) && !version.startsWith(crossTrackPrefix);
   });
 }

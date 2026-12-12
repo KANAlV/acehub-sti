@@ -57,6 +57,7 @@ import {
 import { useMsal } from "@azure/msal-react";
 import {
   createTeacher,
+  createTeachersBatch,
   fetchTeachers,
   fetchTeachersCount,
   updateTeacher,
@@ -64,6 +65,7 @@ import {
   fetchDepartments,
   TeacherStatusFilter,
   TeacherRecord,
+  TeacherImportBatchItem,
 } from "@/app/actions/system";
 
 export interface DepartmentRecord {
@@ -87,6 +89,13 @@ const DAYS_OF_WEEK = [
   { id: 5, name: "Friday" },
   { id: 6, name: "Saturday" },
 ];
+
+const AVAILABILITY_TIME_OPTIONS = Array.from({ length: 31 }, (_, index) => {
+  const totalMinutes = 7 * 60 + index * 30;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+});
 
 const DEFAULT_FULLTIME_AVAILABILITY: AvailabilitySlot[] = [
   {
@@ -815,7 +824,7 @@ export default function TeachersManagement() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (const item of rowsToProcess) {
+      const batch: TeacherImportBatchItem[] = rowsToProcess.map((item) => {
         const availabilityPayload =
           ["Part-Time", "Part-Time Full Load"].includes(item.employment_type)
             ? item.availability.length > 0
@@ -823,7 +832,8 @@ export default function TeachersManagement() {
               : []
             : DEFAULT_FULLTIME_AVAILABILITY;
 
-        const payload = {
+        return {
+          rowNum: item.rowNum,
           pscs_id: item.pscs_id,
           email: item.email,
           f_name: item.f_name,
@@ -836,15 +846,34 @@ export default function TeachersManagement() {
           status: item.status,
           availability: availabilityPayload,
         };
+      });
 
-        const res = await createTeacher(username ?? "system", payload);
-        if (res?.success) {
-          successCount++;
-          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`);
-        } else {
-          appendImportLog(`Row ${item.rowNum} (${item.teacher_code}): ${res?.error || "Creation failed."}`);
+      const res = await createTeachersBatch(batch);
+      if (!res.success) {
+        for (const item of rowsToProcess) {
+          appendImportLog(
+            `Row ${item.rowNum} (${item.teacher_code}): ${res.error || "Creation failed."}`,
+          );
           failCount++;
         }
+      } else {
+        const resultsByIndex = new Map(
+          res.results.map((result) => [result.inputIndex, result]),
+        );
+        rowsToProcess.forEach((item, index) => {
+          const result = resultsByIndex.get(index + 1);
+          if (result?.success) {
+            successCount++;
+            appendImportLog(
+              `Row ${item.rowNum} (${item.teacher_code}): Imported successfully.`,
+            );
+          } else {
+            appendImportLog(
+              `Row ${item.rowNum} (${item.teacher_code}): ${result?.error || "No result returned for this row."}`,
+            );
+            failCount++;
+          }
+        });
       }
 
       appendImportLog(`Import Completed: ${successCount} successful, ${failCount} failed.`);
@@ -2381,12 +2410,17 @@ export default function TeachersManagement() {
                     >
                       Start Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="add_avail_start"
-                      type="time"
                       value={addAvailStart}
                       onChange={(e) => setAddAvailStart(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <div>
@@ -2396,12 +2430,17 @@ export default function TeachersManagement() {
                     >
                       End Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="add_avail_end"
-                      type="time"
                       value={addAvailEnd}
                       onChange={(e) => setAddAvailEnd(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <Button
@@ -2699,12 +2738,17 @@ export default function TeachersManagement() {
                     >
                       Start Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="edit_avail_start"
-                      type="time"
                       value={editAvailStart}
                       onChange={(e) => setEditAvailStart(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <div>
@@ -2714,12 +2758,17 @@ export default function TeachersManagement() {
                     >
                       End Time
                     </Label>
-                    <TextInput
+                    <Select
                       id="edit_avail_end"
-                      type="time"
                       value={editAvailEnd}
                       onChange={(e) => setEditAvailEnd(e.target.value)}
-                    />
+                    >
+                      {AVAILABILITY_TIME_OPTIONS.map((time) => (
+                        <option key={time} value={time}>
+                          {formatTime12hr(time)}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
 
                   <Button

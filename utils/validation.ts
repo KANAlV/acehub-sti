@@ -103,16 +103,37 @@ export const filterAlphanumericDashUnderscoreComma = (str: string): string =>
         .replace(/\s+/g, " ");
 
 const PROGRAM_CODE_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
-const PROGRAM_NAME_PATTERN = /^(?=.*[a-zA-Z])[a-zA-Z0-9 _()\[\]-]+$/;
+const PROGRAM_NAME_PATTERN = /^(?=.*\p{L})[\p{L}\p{N} _(),.\[\]:&\/'+-]+$/u;
+
+export const PROGRAM_NAME_MAX_LENGTH = 300;
+
+export const normalizeProgramName = (str: string): string =>
+    str
+        .normalize("NFC")
+        .replace(/[\u2010-\u2015\u2212]/g, "-")
+        .replace(/[\u2018\u2019\u201B\u02BC\u2032]/g, "'")
+        .replace(/\s+/g, " ");
 
 export const filterProgramCodeName = (str: string): string =>
     str.replace(/[^a-zA-Z0-9 _()\[\]-]/g, "").replace(/\s+/g, " ");
 
+export const filterProgramName = (str: string): string =>
+    normalizeProgramName(str)
+        .replace(/[^\p{L}\p{N} _(),.\[\]:&\/'+-]/gu, "")
+        .replace(/\s+/g, " ");
+
 export const isValidProgramCode = (value: string): boolean =>
     typeof value === "string" && PROGRAM_CODE_PATTERN.test(value.trim());
 
-export const isValidProgramName = (value: string): boolean =>
-    typeof value === "string" && PROGRAM_NAME_PATTERN.test(value.trim());
+export const isValidProgramName = (value: string): boolean => {
+    if (typeof value !== "string") return false;
+
+    const normalizedValue = normalizeProgramName(value).trim();
+    return (
+        normalizedValue.length <= PROGRAM_NAME_MAX_LENGTH &&
+        PROGRAM_NAME_PATTERN.test(normalizedValue)
+    );
+};
 
 export const isValidStudentCount = (value: unknown): value is number =>
     typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 500;

@@ -30,7 +30,7 @@ import {
   validateGeneratedSchedule,
 } from "@/utils/autoScheduleValidation";
 import { formatCpSatEntryDiagnostic } from "@/utils/scheduleGenerationErrors";
-import { buildTemplateTeacherBySubject } from "@/utils/preassignmentTemplate";
+import { buildTemplateTeacherBySectionSubject } from "@/utils/preassignmentTemplate";
 import {
   getFatigueRiskEntries,
   getRoomOptionsForPreference,
@@ -65,8 +65,9 @@ import {
   mergeDuplicateShsSubjects,
 } from "@/utils/shsSubjectAggregation";
 import {
-  groupShsSubjectsByProgramMembership,
-  propagateShsTemplateTeacherAssignments,
+  getShsSubjectGroupsByProgramMembership,
+  generateShsSectionOfferings,
+  parseShsSectionCode,
   shsProgramGroupsOverlap,
 } from "@/utils/shsScheduleGroups";
 import {
@@ -171,6 +172,7 @@ function haveShsSectionGroupConflict(
 export interface ScheduleAssignmentResult {
   success: boolean;
   scheduleEntries: ScheduleEntry[];
+  fallbackScheduleEntries?: ScheduleEntry[];
   error?: string;
 }
 
@@ -462,6 +464,7 @@ export async function generateProgramSections(
   tertiaryTerm: string,
   shsTerm: string = "Term 1",
   subjectProgramCodes?: string[],
+  shsSubjects?: SubjectRequirementRecord[],
 ): Promise<{ success: boolean; sections: string[]; error?: string }> {
   try {
     const configResult = await fetchFacultyLoadConfig();
@@ -476,15 +479,28 @@ export async function generateProgramSections(
       maxStudents = (configResult.data[0] as Configuration).max_students ?? 40;
     }
 
-    const programsResponse = await fetchPrograms(
-      null,
-      "all",
-      "program_code",
-      "ASC",
-      0,
-    );
-    const programs: ProgramRecord[] =
-      programsResponse?.data || programsResponse || [];
+    const programs: ProgramRecord[] = [];
+    const pageSize = 100;
+    let page = 1;
+    while (true) {
+      const programsResponse = await fetchPrograms(
+        null,
+        "all",
+        "program_code",
+        "ASC",
+        pageSize,
+        page,
+      );
+      if (!programsResponse.success || !programsResponse.data) {
+        throw new Error(
+          programsResponse.error || "Failed to fetch programs for sections.",
+        );
+      }
+
+      programs.push(...programsResponse.data);
+      if (programsResponse.data.length < pageSize) break;
+      page += 1;
+    }
     const allowedProgramCodes =
       subjectProgramCodes === undefined
         ? null
@@ -550,11 +566,15 @@ export async function generateProgramSections(
     }
 
     generatedSections.push(
-      ...generateMergedShsSectionCodes(
-        programs,
-        allowedProgramCodes,
-        maxStudents,
-      ),
+      ...(shsSubjects
+        ? generateShsSectionOfferings(shsSubjects, programs, maxStudents).map(
+            (offering) => offering.sectionCode,
+          )
+        : generateMergedShsSectionCodes(
+            programs,
+            allowedProgramCodes,
+            maxStudents,
+          )),
     );
 
     const uniqueSections = Array.from(new Set(generatedSections));
@@ -594,6 +614,7 @@ export async function assignSubjectsToSections(
         tertiaryTerm,
         shsTerm,
         allSubjects.map((subject) => subject.program_code || ""),
+        allSubjects,
       );
       if (!sectionResult.success || !sectionResult.sections) {
         throw new Error(sectionResult.error || "Failed to generate sections.");
@@ -608,9 +629,48 @@ export async function assignSubjectsToSections(
     }
 
     const assignments: SectionSubjectAssignment[] = [];
+    const shsSubjectGroups = new Map(
+      getShsSubjectGroupsByProgramMembership(allSubjects).map((group) => [
+        group.yearLevel,
+        group,
+      ]),
+    );
+
+    const toAssignedSubjects = (
+      subjects: SubjectRequirementRecord[],
+    ): AssignedSubjectDetail[] =>
+      subjects.map((subject) => ({
+        subject_id: subject.subject_id,
+        course_code: subject.course_code,
+        course_name: subject.course_name,
+        lecture_units: Number(subject.lecture_units) || 0,
+        lab_units: Number(subject.lab_units) || 0,
+        lab_type: subject.lab_type,
+        year_term: subject.year_term,
+        required_aqs: subject.required_aqs || [],
+      }));
 
     for (const sectionCode of sections) {
-      const shsMatch = sectionCode.match(/^(.+?)([12])(\d{2})$/);
+      const shsSection = parseShsSectionCode(sectionCode);
+      if (shsSection) {
+        const gradeGroups = shsSubjectGroups.get(shsSection.yearLevel);
+        const group =
+          shsSection.specializedGroupNumber === null
+            ? gradeGroups?.sharedGroup
+            : gradeGroups?.specializedGroups[
+                shsSection.specializedGroupNumber - 1
+              ];
+
+        if (group?.subjects.length) {
+          assignments.push({
+            sectionCode,
+            subjects: toAssignedSubjects(group.subjects),
+            programCodes: group.programCodes,
+            scheduleIndependently: shsSection.specializedGroupNumber !== null,
+          });
+        }
+        continue;
+      }
 
       const matchedSubjects = allSubjects.filter((subject) => {
         const subProg = (subject.program_code || "").trim().toUpperCase();
@@ -669,102 +729,10 @@ export async function assignSubjectsToSections(
           return yearMatched;
         }
 
-        if (shsMatch) {
-          const [, progCode, gradeIndicator] = shsMatch;
-
-          const progMatches =
-            progCode === "SHS" ||
-            subProg === progCode ||
-            subProg === "GEN" ||
-            subProg === "CORE";
-          if (!progMatches) return false;
-
-          if (isSubjectSHS) {
-            const targetGradeNum = gradeIndicator === "2" ? "12" : "11";
-            // Use word boundary to avoid "11" matching inside other numbers
-            const gradeRegex = new RegExp(`\\b${targetGradeNum}\\b`, "i");
-            const gradeMatches =
-              parsedYearTerm?.yearLevel === targetGradeNum ||
-              gradeRegex.test(yt);
-
-            return gradeMatches;
-          }
-          // Section looks like SHS but subject is tertiary — try tertiary matching
-          return tryTertiaryMatch();
-        } else {
-          return tryTertiaryMatch();
-        }
+        return isSubjectSHS ? false : tryTertiaryMatch();
       });
 
       if (matchedSubjects.length === 0) continue;
-
-      const toAssignedSubjects = (
-        subjects: SubjectRequirementRecord[],
-      ): AssignedSubjectDetail[] =>
-        subjects.map((subject) => ({
-          subject_id: subject.subject_id,
-          course_code: subject.course_code,
-          course_name: subject.course_name,
-          lecture_units: Number(subject.lecture_units) || 0,
-          lab_units: Number(subject.lab_units) || 0,
-          lab_type: subject.lab_type,
-          year_term: subject.year_term,
-          required_aqs: subject.required_aqs || [],
-        }));
-
-      if (shsMatch) {
-        const targetGrade = shsMatch[2] === "2" ? "12" : "11";
-        const selectedShsProgramCodes = Array.from(
-          new Set(
-            allSubjects
-              .filter((subject) => {
-                const yearTerm = parseSubjectYearTerm(subject.year_term);
-                return yearTerm?.isShs && yearTerm.yearLevel === targetGrade;
-              })
-              .map((subject) => subject.program_code?.trim().toUpperCase())
-              .filter(
-                (programCode): programCode is string =>
-                  typeof programCode === "string" &&
-                  programCode.length > 0 &&
-                  !["SHS", "GEN", "CORE"].includes(programCode),
-              ),
-          ),
-        ).sort((first, second) => first.localeCompare(second));
-        const offeringGroups = groupShsSubjectsByProgramMembership(
-          matchedSubjects,
-          selectedShsProgramCodes,
-        ).filter(
-          (group) =>
-            group.programCodes.length > 0 ||
-            selectedShsProgramCodes.length === 0,
-        );
-        const sharedGroups = offeringGroups.filter(
-          (group) =>
-            group.programCodes.length === selectedShsProgramCodes.length,
-        );
-        const specializedGroups = offeringGroups.filter(
-          (group) => group.programCodes.length < selectedShsProgramCodes.length,
-        );
-        const sharedSubjects = sharedGroups.flatMap((group) => group.subjects);
-
-        if (sharedSubjects.length > 0) {
-          assignments.push({
-            sectionCode,
-            subjects: toAssignedSubjects(sharedSubjects),
-            programCodes: selectedShsProgramCodes,
-          });
-        }
-
-        specializedGroups.forEach((group, index) => {
-          assignments.push({
-            sectionCode: `${sectionCode}-SG${String(index + 1).padStart(3, "0")}`,
-            subjects: toAssignedSubjects(group.subjects),
-            scheduleIndependently: true,
-            programCodes: group.programCodes,
-          });
-        });
-        continue;
-      }
 
       assignments.push({
         sectionCode,
@@ -2097,7 +2065,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
   precomputedSubjects?: SubjectRequirementRecord[],
   shsTerm: string = "Term 1",
   testMode: boolean = false,
-  templateAssignments: { teacher_id: string; subject_id: string }[] = [],
+  templateAssignments: {
+    teacher_id: string;
+    subject_id: string;
+    section_code?: string | null;
+    is_active?: boolean;
+  }[] = [],
   yearRoomPreferences: YearRoomPreferences = {},
 ): Promise<ScheduleAssignmentResult> {
   try {
@@ -2202,8 +2175,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
     const subjectTeacherMap = new Map<string, string>();
     const subjectTeacherNameMap = new Map<string, string>();
     const teacherLoad = new Map<string, number>();
-    const preassignedTeacherBySubject =
-      buildTemplateTeacherBySubject(templateAssignments);
+    const preassignedTeacherBySectionSubject =
+      buildTemplateTeacherBySectionSubject(templateAssignments);
     const teacherCandidatesByOfferingKey = new Map<
       string,
       TeacherOfferingForMatching["candidates"]
@@ -2220,13 +2193,6 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       if (fetchedSubjects.success) {
         subjectsForMapping = fetchedSubjects.data;
       }
-    }
-
-    if (subjectsForMapping?.length) {
-      propagateShsTemplateTeacherAssignments(
-        subjectsForMapping,
-        preassignedTeacherBySubject,
-      );
     }
 
     const requirementsResult = await assignSubjectsToSections(
@@ -2256,6 +2222,22 @@ export async function generateRoomAndClassSchedulesWithTeachers(
     );
     const crossTrackAssignments =
       getCrossTrackAssignmentsToInherit(sharedAssignments);
+    const activeTeacherIds = new Set(
+      activeTeachers.map((teacher) => teacher.teacher_id),
+    );
+    const templateTeacherIdsBySubject = new Map<string, Set<string>>();
+    for (const assignment of templateAssignments) {
+      const sectionCode = assignment.section_code?.trim();
+      if (assignment.is_active === false || !sectionCode) continue;
+      const teacherId = preassignedTeacherBySectionSubject.get(
+        getSectionSubjectOfferingKey(sectionCode, assignment.subject_id),
+      );
+      if (!teacherId || !activeTeacherIds.has(teacherId)) continue;
+      const teacherIds =
+        templateTeacherIdsBySubject.get(assignment.subject_id) ?? new Set();
+      teacherIds.add(teacherId);
+      templateTeacherIdsBySubject.set(assignment.subject_id, teacherIds);
+    }
 
     console.info("[AutoScheduleGeneration] Full-auto teacher matching", {
       activeTeacherCount: activeTeachers.length,
@@ -2411,20 +2393,17 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       }
 
       // Assign teachers per section offering so parallel sections can use different instructors.
-      for (const {
-        key: offeringKey,
-        sectionCode,
-        subject,
-      } of getSectionSubjectOfferings(sectionAssignments)) {
+      for (const { key: offeringKey, subject } of getSectionSubjectOfferings(
+        sectionAssignments,
+      )) {
         const lectureUnits = subject.lecture_units || 0;
         const labUnits = subject.lab_units || 0;
         const totalUnits = lectureUnits + labUnits;
         const courseName = subject.course_name || "";
         const courseCode = subject.course_code || "";
         const requiredAqs = subject.required_aqs || [];
-        const preassignedTeacherId = preassignedTeacherBySubject.get(
-          subject.subject_id,
-        );
+        const preassignedTeacherId =
+          preassignedTeacherBySectionSubject.get(offeringKey);
         const offeringTeachers = preassignedTeacherId
           ? activeTeachers.filter(
               (teacher) => teacher.teacher_id === preassignedTeacherId,
@@ -3096,6 +3075,24 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         "Friday",
         "Saturday",
       ];
+      const maxFlexibleTeacherOptions = Math.max(
+        1,
+        Math.floor(
+          30_000 /
+            (Math.max(1, requiredEntries.length) * Math.max(1, days.length)),
+        ),
+      );
+      const getTemplateTeacherOptions = (entry: ScheduleEntry) => {
+        const teacherIds = templateTeacherIdsBySubject.get(entry.subjectId);
+        if (
+          !teacherIds ||
+          teacherIds.size <= 1 ||
+          teacherIds.size > maxFlexibleTeacherOptions
+        ) {
+          return undefined;
+        }
+        return Array.from(teacherIds).sort();
+      };
       const shsSectionCodes = new Set(
         sectionAssignments
           .filter(isShsScheduleSection)
@@ -3288,19 +3285,50 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       const yearRoomCapacityFallbackKeys = new Set<string>();
       const cpSatPlacementOptions = createRepairOptions(false, false, true);
+      const totalCandidateTeacherChoices = requiredEntries.reduce(
+        (total, entry) =>
+          total + (getTemplateTeacherOptions(entry)?.length ?? 1),
+        0,
+      );
+      const maxCandidatesPerDay = Math.max(
+        1,
+        Math.min(
+          10,
+          Math.floor(
+            30_000 / (Math.max(1, totalCandidateTeacherChoices) * days.length),
+          ),
+        ),
+      );
       const cpSatEntries = buildCpSatSchedulingEntries(requiredEntries, {
         days,
         dayStartMinutes: 7 * 60,
         dayEndMinutes: 22 * 60,
         seedEntries: preferredRoomEntries,
-        isTimeAllowed: cpSatPlacementOptions.isTimeAllowed,
-        isAvailabilityAllowed: (entry, day, startTime, endTime) => {
-          if (!entry.teacherId) return true;
-          const teacher = teacherInfoMap.get(entry.teacherId);
-          return Boolean(
-            teacher &&
-            isTeacherWithinAvailability(teacher, day, startTime, endTime),
+        isTimeAllowed: (entry, day, startTime, endTime) => {
+          const teacherIds = getTemplateTeacherOptions(entry) ?? [
+            entry.teacherId,
+          ];
+          return teacherIds.some((teacherId) =>
+            cpSatPlacementOptions.isTimeAllowed(
+              { ...entry, teacherId },
+              day,
+              startTime,
+              endTime,
+            ),
           );
+        },
+        isAvailabilityAllowed: (entry, day, startTime, endTime) => {
+          const teacherIds =
+            getTemplateTeacherOptions(entry) ??
+            (entry.teacherId ? [entry.teacherId] : []);
+          if (teacherIds.length === 0) return true;
+          return teacherIds.some((teacherId) => {
+            const teacher = teacherInfoMap.get(teacherId);
+            return Boolean(
+              teacher &&
+              isTeacherWithinAvailability(teacher, day, startTime, endTime),
+            );
+          });
         },
         isBreakTime: cpSatPlacementOptions.isBreakTime,
         getRooms: cpSatPlacementOptions.getRooms,
@@ -3336,7 +3364,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             yearRoomPenalty
           );
         },
-        maxCandidatesPerDay: 10,
+        getTeacherOptions: getTemplateTeacherOptions,
+        maxCandidatesPerDay,
       }).map((entry) => {
         const programCodes = shsProgramCodesBySection.get(entry.sectionCode);
         if (!programCodes?.length) return entry;
@@ -3490,15 +3519,18 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error: `No valid time and room options were found for ${missingCount} class meeting${missingCount === 1 ? "" : "s"}. Candidate issue counts: no teacher assigned=${unassignedTeacherCount}; missing teacher=${missingTeacherCount}; unavailable teacher time=${unavailableTimeCount}; no compatible room=${noCompatibleRoomCount}; other=${otherCount}.${roomIssueList.length > 0 ? `\n\nSubjects without a compatible room:\n${roomIssueList.map((issue) => `- ${issue}`).join("\n")}` : ""}`,
         };
       }
 
       const teacherIds = [
         ...new Set(
-          cpSatEntries.flatMap((entry) =>
-            entry.teacherId ? [entry.teacherId] : [],
-          ),
+          cpSatEntries.flatMap((entry) => [
+            ...(entry.teacherId ? [entry.teacherId] : []),
+            ...(entry.teacherOptions ?? []),
+          ]),
         ),
       ];
       const teacherAvailability = Object.fromEntries(
@@ -3529,11 +3561,42 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           ];
         }),
       );
-      const cpSatResult = await solveScheduleWithCpSat(
-        cpSatEntries,
-        teacherAvailability,
+      const fixedTeacherEntries = cpSatEntries.map((entry) => {
+        const fixedEntry = { ...entry };
+        delete fixedEntry.teacherOptions;
+        return fixedEntry;
+      });
+      const fixedTeacherIds = new Set(
+        fixedTeacherEntries.flatMap((entry) =>
+          entry.teacherId ? [entry.teacherId] : [],
+        ),
+      );
+      const fixedTeacherAvailability = Object.fromEntries(
+        Object.entries(teacherAvailability).filter(([teacherId]) =>
+          fixedTeacherIds.has(teacherId),
+        ),
+      );
+      let cpSatResult = await solveScheduleWithCpSat(
+        fixedTeacherEntries,
+        fixedTeacherAvailability,
         roomTypeByRoomId,
       );
+      if (
+        cpSatResult.status === "INFEASIBLE" &&
+        cpSatEntries.some((entry) => entry.teacherOptions?.length)
+      ) {
+        const reassignedTeacherResult = await solveScheduleWithCpSat(
+          cpSatEntries,
+          teacherAvailability,
+          roomTypeByRoomId,
+        );
+        if (
+          reassignedTeacherResult.success ||
+          reassignedTeacherResult.status === "INFEASIBLE"
+        ) {
+          cpSatResult = reassignedTeacherResult;
+        }
+      }
       if (!cpSatResult.success || !cpSatResult.assignments) {
         const recommendations =
           cpSatResult.status === "INFEASIBLE"
@@ -3636,6 +3699,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error,
         };
       }
@@ -3671,6 +3736,10 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         )!;
         return {
           ...entry,
+          teacherId: placement.teacherId,
+          teacherName: placement.teacherId
+            ? (teacherInfoMap.get(placement.teacherId)?.full_name ?? null)
+            : null,
           day: placement.day,
           startTime: formatRepairTime(placement.startMinute),
           endTime: formatRepairTime(
@@ -3747,6 +3816,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         return {
           success: false,
           scheduleEntries: [],
+          fallbackScheduleEntries:
+            withSharedCrossTrackEntries(preferredRoomEntries),
           error: formatGeneratedScheduleValidationError(cpSatValidation),
         };
       }

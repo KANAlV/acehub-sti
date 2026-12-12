@@ -466,23 +466,20 @@ export default function MatrixOfAcademicQualificationPage() {
 
       appendImportLog(`${rowsToProcess.length} row(s) ready to import.`);
 
-      for (let start = 0; start < rowsToProcess.length; start += 10) {
-        const batch = rowsToProcess.slice(start, start + 10);
-        const res = await createMaqBatch(
-          actor,
-          batch.map((item) => ({ rowNum: item.rowNum, aq: item.aqVal })),
-        );
+      const batch = rowsToProcess;
+      const res = await createMaqBatch(
+        actor,
+        batch.map((item) => ({ rowNum: item.rowNum, aq: item.aqVal })),
+      );
 
-        if (!res.success) {
-          for (const item of batch) {
-            appendImportLog(
-              `Row ${item.rowNum} (${item.aqVal}): ${res.error || "Creation failed."}`,
-            );
-            failCount++;
-          }
-          continue;
+      if (!res.success) {
+        for (const item of batch) {
+          appendImportLog(
+            `Row ${item.rowNum} (${item.aqVal}): ${res.error || "Creation failed."}`,
+          );
+          failCount++;
         }
-
+      } else {
         const resultsByIndex = new Map(
           res.results.map((result) => [result.inputIndex, result]),
         );

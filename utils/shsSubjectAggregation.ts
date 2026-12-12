@@ -120,15 +120,14 @@ export function getShsSubjectMergeKey(
 ): string | null {
   const parsedYearTerm = parseSubjectYearTerm(subject.year_term);
   if (!parsedYearTerm?.isShs) return null;
+  const courseCode = subject.course_code.trim().toUpperCase();
+  if (!courseCode) return null;
 
   return JSON.stringify([
-    subject.course_code.trim().toUpperCase(),
-    subject.course_name.trim().replace(/\s+/g, " ").toUpperCase(),
-    Number(subject.lecture_units) || 0,
-    Number(subject.lab_units) || 0,
-    subject.lab_type?.trim().toUpperCase() ?? "",
+    courseCode,
     parsedYearTerm.yearLevel,
     parsedYearTerm.term,
+    parsedYearTerm.isAllYear,
   ]);
 }
 

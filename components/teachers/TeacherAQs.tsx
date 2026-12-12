@@ -1369,35 +1369,30 @@ export default function TeacherAQs() {
       const readyRowCount = new Set(rowsToProcess.map((item) => item.rowNumber)).size;
       appendImportLog(`${readyRowCount} row(s) ready to import.`);
 
-      for (let start = 0; start < rowsToProcess.length; start += 10) {
-        const batch = rowsToProcess.slice(start, start + 10);
-        const batchTime = Date.now();
-        const res = await createTeacherAQBatch(
-          batch.map((item, index) => ({
-            rowNum: item.rowNumber,
-            pscs_id: item.pscsId,
-            aq: item.aqName,
-            contents: {
-              custom_aq_id: `AQ-${batchTime}-${item.rowNumber}-${start + index}`,
-            },
-            approved: item.status,
-          })),
-        );
+      const batchTime = Date.now();
+      const batch = rowsToProcess.map((item, index) => ({
+        rowNum: item.rowNumber,
+        pscs_id: item.pscsId,
+        aq: item.aqName,
+        contents: {
+          custom_aq_id: `AQ-${batchTime}-${item.rowNumber}-${index}`,
+        },
+        approved: item.status,
+      }));
+      const res = await createTeacherAQBatch(batch);
 
-        if (!res.success) {
-          for (const item of batch) {
-            appendImportLog(
-              `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${res.error || "Creation failed."}`,
-            );
-            failCount++;
-          }
-          continue;
+      if (!res.success) {
+        for (const item of rowsToProcess) {
+          appendImportLog(
+            `Row ${item.rowNumber} (${item.teacherCode}, ${item.aqName}): ${res.error || "Creation failed."}`,
+          );
+          failCount++;
         }
-
+      } else {
         const resultsByIndex = new Map(
           res.results.map((result) => [result.inputIndex, result]),
         );
-        batch.forEach((item, index) => {
+        rowsToProcess.forEach((item, index) => {
           const result = resultsByIndex.get(index + 1);
           if (result?.success) {
             successCount++;
