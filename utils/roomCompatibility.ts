@@ -2,6 +2,19 @@ export interface RoomWithType {
   room_type: string | null;
 }
 
+export function filterRoomsByRequiredComponentType<T extends RoomWithType>(
+  componentType: "LECTURE" | "LABORATORY",
+  rooms: readonly T[],
+  requiredLabTypeId?: string | null,
+  lectureRoomTypeId?: string | null,
+): T[] {
+  const requiredRoomTypeId =
+    componentType === "LECTURE" ? lectureRoomTypeId : requiredLabTypeId;
+  if (!requiredRoomTypeId) return [];
+
+  return rooms.filter((room) => room.room_type === requiredRoomTypeId);
+}
+
 export function filterRoomsByComponentType<T extends RoomWithType>(
   componentType: "LECTURE" | "LABORATORY",
   rooms: readonly T[],

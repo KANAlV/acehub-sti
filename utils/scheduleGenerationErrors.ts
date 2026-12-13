@@ -82,14 +82,30 @@ export function getFriendlyScheduleGenerationError(error: unknown): string {
   }
 
   if (
-    normalizedMessage.includes("did not find a feasible schedule") ||
-    normalizedMessage.includes("http 409")
+    normalizedMessage.includes(
+      "saved feasible solution failed independent hard-constraint validation",
+    )
   ) {
-    return "The scheduler couldn't find a way to fit every class while respecting teacher availability and avoiding overlaps for teachers, sections, and rooms. It couldn't identify one specific class or rule as the cause. Check teacher availability, room requirements, and the selected classes, then try again.";
+    return "The solver found a feasible arrangement, but the final check detected a section, teacher, or room conflict. No schedule was returned; review the conflict details and retry.";
   }
 
-  if (normalizedMessage.includes("timed out")) {
-    return "The scheduling process took too long to find a complete timetable. Try generating fewer programs or classes at once, or contact your schedule administrator if this keeps happening.";
+  if (
+    normalizedMessage.includes("search limit") ||
+    normalizedMessage.includes("timed out")
+  ) {
+    return "The CP-SAT solver reached its search limit without finding a schedule. This result is inconclusive, not proof that the timetable is infeasible. Try again with fewer entries or a smaller candidate set.";
+  }
+
+  if (normalizedMessage.includes("generated scheduling model as invalid")) {
+    return "The scheduler generated a model that CP-SAT could not validate. Please contact your schedule administrator.";
+  }
+
+  if (normalizedMessage.includes("did not find a feasible schedule")) {
+    return "CP-SAT proved that no complete schedule fits the time and room candidates submitted while satisfying the active hard rules. The failure details show any successful rule-relaxation checks with concrete witness entries and times. If no single-rule relaxation succeeds, multiple rules may interact or required candidates may be missing; a relaxed witness is not a valid schedule.";
+  }
+
+  if (normalizedMessage.includes("http 409")) {
+    return "The scheduling service returned a conflict response without a solver status. Check the failure details or contact your schedule administrator.";
   }
 
   if (

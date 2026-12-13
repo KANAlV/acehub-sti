@@ -1,6 +1,7 @@
 export interface CpSatRoomOption {
   roomId: string | null;
   roomName: string;
+  roomTypeId?: string | null;
 }
 
 export interface CpSatPlacementCandidate {
@@ -9,6 +10,9 @@ export interface CpSatPlacementCandidate {
   roomId: string | null;
   roomName: string;
   penalty: number;
+  preferredRoomId?: string | null;
+  preferredTeacherId?: string;
+  isSeedPlacement?: boolean;
   teacherPenalties?: Record<string, number>;
   eligibleTeacherIds?: string[];
 }
@@ -16,16 +20,187 @@ export interface CpSatPlacementCandidate {
 export interface CpSatSchedulingEntry {
   id: string;
   sectionCode: string;
+  isShs?: boolean;
   sectionConflictGroups?: string[];
   subjectId: string;
   teacherId: string | null;
   teacherOptions?: string[];
   durationMinutes: number;
+  requiredRoomTypeId?: string;
   candidates: CpSatPlacementCandidate[];
+}
+
+export function buildSeedTimeOnlyCpSatEntries(
+  entries: readonly CpSatSchedulingEntry[],
+): CpSatSchedulingEntry[] | null {
+  if (
+    entries.length === 0 ||
+    entries.some((entry) => entry.candidates.length === 0)
+  ) {
+    return null;
+  }
+
+  return entries.map((entry) => {
+    const seedCandidate = entry.candidates.reduce((best, candidate) =>
+      candidate.penalty < best.penalty ? candidate : best,
+    );
+    return { ...entry, candidates: [seedCandidate] };
+  });
+}
+
+export interface CpSatSeedRoomTypeCapacityDiagnostic {
+  roomTypeId: string;
+  roomTypeName: string;
+  requiredMeetingCount: number;
+  compatibleRoomCount: number;
+  peakConcurrentDemand: number;
+  peakDay?: string;
+  peakStartMinute?: number;
+}
+
+export interface CpSatCandidateBudgetOptions {
+  totalTeacherChoices: number;
+  dayCount: number;
+  roomCount: number;
+  testMode: boolean;
+  phase: number;
+}
+
+export function getMaxCpSatCandidatesPerDay({
+  totalTeacherChoices,
+  dayCount,
+  roomCount,
+  testMode,
+  phase,
+}: CpSatCandidateBudgetOptions): number {
+  const safeDayCount = Math.max(1, Math.floor(dayCount));
+  const safeTeacherChoices = Math.max(1, Math.floor(totalTeacherChoices));
+  const rawCandidateLimit = Math.floor(
+    30_000 / (safeTeacherChoices * safeDayCount),
+  );
+  const perEntryLimit = Math.floor(128 / safeDayCount);
+  const roomExpandedLimit =
+    testMode && phase !== 1
+      ? Math.floor(
+          300_000 /
+            (safeTeacherChoices * safeDayCount * Math.max(1, roomCount)),
+        )
+      : Number.POSITIVE_INFINITY;
+
+  return Math.max(
+    1,
+    Math.min(rawCandidateLimit, perEntryLimit, roomExpandedLimit),
+  );
+}
+
+export function formatSeedRoomTypeCapacityDiagnostic(
+  capacity: CpSatSeedRoomTypeCapacityDiagnostic,
+): string {
+  const peakTime =
+    capacity.peakDay !== undefined && capacity.peakStartMinute !== undefined
+      ? ` at ${capacity.peakDay} ${formatTime(capacity.peakStartMinute)}`
+      : "";
+
+  if (capacity.compatibleRoomCount === 0) {
+    return `${capacity.roomTypeName}: NO COMPATIBLE ROOMS CONFIGURED — ${capacity.requiredMeetingCount} required meetings; inventory is 0.`;
+  }
+
+  if (capacity.peakConcurrentDemand === 0 || !peakTime) {
+    return `${capacity.roomTypeName}: seed-time demand could not be calculated; ${capacity.requiredMeetingCount} required meetings; ${capacity.compatibleRoomCount} compatible rooms.`;
+  }
+
+  const shortfall =
+    capacity.peakConcurrentDemand - capacity.compatibleRoomCount;
+  if (shortfall > 0) {
+    return `${capacity.roomTypeName}: SEED-TIME SHORTFALL — ${capacity.peakConcurrentDemand} simultaneous meetings${peakTime}, but only ${capacity.compatibleRoomCount} compatible rooms (short by ${shortfall}); ${capacity.requiredMeetingCount} required meetings overall. This is not proof of a global room shortage because meetings may move to other days or times.`;
+  }
+
+  return `${capacity.roomTypeName}: no shortfall at its seed-time peak — ${capacity.peakConcurrentDemand} simultaneous meetings${peakTime}, ${capacity.compatibleRoomCount} compatible rooms; ${capacity.requiredMeetingCount} required meetings overall.`;
+}
+
+export function getSeedRoomTypeCapacityDiagnostics(
+  entries: readonly CpSatSchedulingEntry[],
+  roomPool: readonly CpSatRoomOption[],
+  roomTypeNamesById: ReadonlyMap<string, string>,
+): CpSatSeedRoomTypeCapacityDiagnostic[] {
+  const demandByType = new Map<
+    string,
+    Map<string, { day: string; startMinute: number; count: number }>
+  >();
+  const entryCountByType = new Map<string, number>();
+  const roomTypeIdByKey = new Map<string, string>();
+
+  for (const entry of entries) {
+    const roomTypeId = entry.requiredRoomTypeId;
+    if (!roomTypeId?.trim()) continue;
+
+    const roomTypeKey = roomTypeId.trim().toLowerCase();
+    roomTypeIdByKey.set(roomTypeKey, roomTypeId.trim());
+    entryCountByType.set(
+      roomTypeKey,
+      (entryCountByType.get(roomTypeKey) ?? 0) + 1,
+    );
+
+    const candidate = entry.candidates.reduce<CpSatPlacementCandidate | null>(
+      (best, current) =>
+        !best || current.penalty < best.penalty ? current : best,
+      null,
+    );
+    if (!candidate) continue;
+
+    const typeSlots = demandByType.get(roomTypeKey) ?? new Map();
+    for (
+      let startMinute = candidate.startMinute;
+      startMinute < candidate.startMinute + entry.durationMinutes;
+      startMinute += 30
+    ) {
+      const slotKey = `${candidate.day}|${startMinute}`;
+      const slot = typeSlots.get(slotKey) ?? {
+        day: candidate.day,
+        startMinute,
+        count: 0,
+      };
+      slot.count += 1;
+      typeSlots.set(slotKey, slot);
+    }
+    demandByType.set(roomTypeKey, typeSlots);
+  }
+
+  return [...entryCountByType.keys()].sort().map((roomTypeKey) => {
+    const roomTypeId = roomTypeIdByKey.get(roomTypeKey)!;
+    const peak = [...(demandByType.get(roomTypeKey)?.values() ?? [])].reduce(
+      (currentPeak, slot) =>
+        slot.count > currentPeak.count ? slot : currentPeak,
+      { day: undefined, startMinute: undefined, count: 0 } as {
+        day: string | undefined;
+        startMinute: number | undefined;
+        count: number;
+      },
+    );
+    const compatibleRoomCount = roomPool.filter(
+      (room) => room.roomTypeId?.trim().toLowerCase() === roomTypeKey,
+    ).length;
+
+    return {
+      roomTypeId,
+      roomTypeName:
+        roomTypeNamesById.get(roomTypeKey) ??
+        roomTypeNamesById.get(roomTypeId) ??
+        roomTypeId,
+      requiredMeetingCount: entryCountByType.get(roomTypeKey) ?? 0,
+      compatibleRoomCount,
+      peakConcurrentDemand: peak.count,
+      ...(peak.day !== undefined ? { peakDay: peak.day } : {}),
+      ...(peak.startMinute !== undefined
+        ? { peakStartMinute: peak.startMinute }
+        : {}),
+    };
+  });
 }
 
 interface CpSatEntryLike {
   sectionCode: string;
+  isShs?: boolean;
   subjectId: string;
   componentType: string;
   meetingIndex?: number;
@@ -48,6 +223,12 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
     startTime: string,
     endTime: string,
   ) => boolean;
+  isCandidateAllowed?: (
+    entry: T,
+    day: string,
+    startTime: string,
+    endTime: string,
+  ) => boolean;
   isAvailabilityAllowed?: (
     entry: T,
     day: string,
@@ -58,6 +239,8 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
   getRooms: (entry: T) => readonly CpSatRoomOption[];
   getPreferencePenalty: (entry: T, teacherId: string | null) => number;
   getTeacherOptions?: (entry: T) => readonly string[] | undefined;
+  isShs?: (entry: T) => boolean;
+  overlapOnly?: boolean;
   getEligibleTeacherIds?: (
     entry: T,
     day: string,
@@ -66,6 +249,8 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
   ) => readonly string[] | undefined;
   maxCandidatesPerDay?: number;
   maxRoomsPerTime?: number;
+  roomPoolMode?: boolean;
+  getRequiredRoomTypeId?: (entry: T) => string | null | undefined;
 }
 
 const OPTIONAL_BREAK_PENALTY = 100_000;
@@ -110,9 +295,10 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
     const durationMinutes = Math.ceil((meetingUnits * 60) / 30) * 30;
     const roomOptions = options.getRooms(entry);
     const dayGroups: CpSatPlacementCandidate[][] = [];
-    const teacherOptions = Array.from(
-      new Set(options.getTeacherOptions?.(entry) ?? []),
-    );
+    const teacherOptions =
+      entry.teacherId === null
+        ? []
+        : Array.from(new Set(options.getTeacherOptions?.(entry) ?? []));
     const candidateTeacherIds = Array.from(
       new Set([entry.teacherId, ...teacherOptions].filter(Boolean)),
     ) as string[];
@@ -126,12 +312,15 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
       ) {
         const startTime = formatTime(startMinute);
         const endTime = formatTime(startMinute + durationMinutes);
-        const eligibleTeacherIds = options.getEligibleTeacherIds?.(
-          entry,
-          day,
-          startTime,
-          endTime,
-        );
+        if (
+          options.isCandidateAllowed &&
+          !options.isCandidateAllowed(entry, day, startTime, endTime)
+        ) {
+          continue;
+        }
+        const eligibleTeacherIds = options.overlapOnly
+          ? undefined
+          : options.getEligibleTeacherIds?.(entry, day, startTime, endTime);
         if (
           candidateTeacherIds.length > 0 &&
           eligibleTeacherIds !== undefined &&
@@ -139,20 +328,45 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
         ) {
           continue;
         }
-        const availabilityAllowed =
-          options.isAvailabilityAllowed?.(entry, day, startTime, endTime) ??
-          true;
+        const availabilityAllowed = options.overlapOnly
+          ? true
+          : (options.isAvailabilityAllowed?.(entry, day, startTime, endTime) ??
+            true);
         if (!availabilityAllowed) continue;
-        const timeAllowed = options.isTimeAllowed(
-          entry,
-          day,
-          startTime,
-          endTime,
-        );
+        const timeAllowed =
+          options.overlapOnly ||
+          options.isTimeAllowed(entry, day, startTime, endTime);
         if (!timeAllowed) continue;
-        const breakPenalty = options.isBreakTime(day, startTime, endTime)
-          ? OPTIONAL_BREAK_PENALTY
-          : 0;
+        const breakPenalty =
+          !options.overlapOnly && options.isBreakTime(day, startTime, endTime)
+            ? OPTIONAL_BREAK_PENALTY
+            : 0;
+
+        if (options.roomPoolMode) {
+          if (roomOptions.length === 0) continue;
+          timeGroups.push([
+            {
+              day,
+              startMinute,
+              roomId: null,
+              roomName: "",
+              preferredRoomId: seed.roomId,
+              isSeedPlacement: day === seed.day && startMinute === seedStart,
+              ...(seed.teacherId && candidateTeacherIds.includes(seed.teacherId)
+                ? { preferredTeacherId: seed.teacherId }
+                : {}),
+              penalty:
+                (day === seed.day ? 0 : 1440 + dayIndex * 5) +
+                Math.abs(startMinute - seedStart) +
+                breakPenalty,
+              ...(eligibleTeacherIds !== undefined &&
+              candidateTeacherIds.length > 0
+                ? { eligibleTeacherIds: [...eligibleTeacherIds] }
+                : {}),
+            },
+          ]);
+          continue;
+        }
 
         const placements = roomOptions
           .map((room) => {
@@ -163,26 +377,29 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
               endTime,
               roomId: room.roomId,
             } as T;
-            const teacherPenalties = Object.fromEntries(
-              candidateTeacherIds.map((teacherId) => {
-                const configuredPenalty = options.getPreferencePenalty(
-                  { ...placement, teacherId } as T,
-                  teacherId,
+            const teacherPenalties = options.overlapOnly
+              ? {}
+              : Object.fromEntries(
+                  candidateTeacherIds.map((teacherId) => {
+                    const configuredPenalty = options.getPreferencePenalty(
+                      { ...placement, teacherId } as T,
+                      teacherId,
+                    );
+                    const preferencePenalty = Number.isFinite(configuredPenalty)
+                      ? Math.max(0, configuredPenalty)
+                      : 0;
+                    return [
+                      teacherId,
+                      Math.min(1_000_000, Math.round(preferencePenalty * 2000)),
+                    ];
+                  }),
                 );
-                const preferencePenalty = Number.isFinite(configuredPenalty)
-                  ? Math.max(0, configuredPenalty)
-                  : 0;
-                return [
-                  teacherId,
-                  Math.min(1_000_000, Math.round(preferencePenalty * 2000)),
-                ];
-              }),
-            );
             return {
               day,
               startMinute,
               roomId: room.roomId,
               roomName: room.roomName,
+              isSeedPlacement: day === seed.day && startMinute === seedStart,
               penalty:
                 (day === seed.day ? 0 : 1440 + dayIndex * 5) +
                 Math.abs(startMinute - seedStart) +
@@ -231,14 +448,32 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
         return getScore(first) - getScore(second);
       });
       const dayCandidates: CpSatPlacementCandidate[] = [];
-      for (let roomOption = 0; roomOption < maxRoomsPerTime; roomOption++) {
-        for (const placements of timeGroups) {
+      const primaryTimeGroupCount = Math.min(
+        timeGroups.length,
+        timeGroups.length <= maxCandidatesPerDay
+          ? maxCandidatesPerDay
+          : Math.max(1, Math.ceil(maxCandidatesPerDay * 0.75)),
+      );
+      const primaryTimeGroups = timeGroups.slice(0, primaryTimeGroupCount);
+      for (const placements of primaryTimeGroups) {
+        dayCandidates.push(placements[0]);
+      }
+      for (
+        let roomOption = 1;
+        roomOption < maxRoomsPerTime &&
+        dayCandidates.length < maxCandidatesPerDay;
+        roomOption++
+      ) {
+        for (const placements of primaryTimeGroups) {
           const candidate = placements[roomOption];
           if (!candidate) continue;
           dayCandidates.push(candidate);
           if (dayCandidates.length >= maxCandidatesPerDay) break;
         }
+      }
+      for (const placements of timeGroups.slice(primaryTimeGroupCount)) {
         if (dayCandidates.length >= maxCandidatesPerDay) break;
+        dayCandidates.push(placements[0]);
       }
 
       const isBreakCandidate = (candidate: CpSatPlacementCandidate) =>
@@ -262,9 +497,11 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
       dayGroups.push(dayCandidates);
     }
 
+    const requiredRoomTypeId = options.getRequiredRoomTypeId?.(entry);
     return {
       id: getComponentKey(entry),
       sectionCode: entry.sectionCode,
+      isShs: options.isShs?.(entry) ?? entry.isShs ?? false,
       subjectId: entry.subjectId,
       teacherId: entry.teacherId,
       ...(teacherOptions.length > 1 &&
@@ -273,6 +510,7 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
         ? { teacherOptions }
         : {}),
       durationMinutes,
+      ...(requiredRoomTypeId ? { requiredRoomTypeId } : {}),
       candidates: dayGroups.flat(),
     };
   });

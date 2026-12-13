@@ -14,9 +14,23 @@ export interface TeacherAvailabilityWindow {
 }
 
 export type TeacherEmploymentCategory =
-  | "full_time"
-  | "part_time_full_load"
-  | "part_time";
+  "full_time" | "part_time_full_load" | "part_time";
+
+export function getTeacherEmploymentCategory(
+  employmentType?: string | null,
+): TeacherEmploymentCategory {
+  const normalized = (employmentType || "full_time")
+    .trim()
+    .toLowerCase()
+    .replace(/[-_]+/g, " ");
+  if (normalized === "ptfl" || normalized.includes("part time full load")) {
+    return "part_time_full_load";
+  }
+  if (normalized === "pt" || normalized.includes("part")) {
+    return "part_time";
+  }
+  return "full_time";
+}
 
 function parseTime(value: unknown): number | null {
   if (typeof value !== "string") return null;
@@ -45,7 +59,9 @@ function getDays(dayValue: unknown): string[] {
   const matches = [...dayValue.matchAll(/mon|tue|wed|thu|fri|sat|sun/gi)];
   const dayIndexes = matches.map((match) => {
     const prefix = match[0].toLowerCase();
-    return DAYS_OF_WEEK.findIndex((day) => day.toLowerCase().startsWith(prefix));
+    return DAYS_OF_WEEK.findIndex((day) =>
+      day.toLowerCase().startsWith(prefix),
+    );
   });
   const validDayIndexes = dayIndexes.filter((index) => index >= 0);
   if (validDayIndexes.length === 0) return [];
@@ -127,15 +143,32 @@ export function getTeacherAvailabilityWindows(
   employmentCategory?: TeacherEmploymentCategory,
 ): TeacherAvailabilityWindow[] {
   const configuredWindows = getAvailabilityWindows(availability);
+  if (employmentCategory === "full_time") {
+    if (configuredWindows.length > 0) {
+      const weekdays = DAYS_OF_WEEK.slice(0, 5);
+      return configuredWindows.flatMap((window) => {
+        const days = window.days.filter((day) => weekdays.includes(day));
+        const startMinutes = Math.max(window.startMinutes, 7 * 60);
+        const endMinutes = Math.min(window.endMinutes, 18 * 60);
+        return days.length > 0 && startMinutes < endMinutes
+          ? [{ days, startMinutes, endMinutes }]
+          : [];
+      });
+    }
+    if (hasConfiguredAvailability(availability)) return [];
+    return DAYS_OF_WEEK.slice(0, 5).map((day) => ({
+      days: [day],
+      startMinutes: 7 * 60,
+      endMinutes: 18 * 60,
+    }));
+  }
+
   if (configuredWindows.length > 0) return configuredWindows;
   if (hasConfiguredAvailability(availability)) return [];
-  const days =
-    employmentCategory === "full_time" ? DAYS_OF_WEEK.slice(0, 5) : DAYS_OF_WEEK;
-  const endMinutes = employmentCategory === "full_time" ? 18 * 60 : 22 * 60;
-  return days.map((day) => ({
+  return DAYS_OF_WEEK.map((day) => ({
     days: [day],
     startMinutes: 7 * 60,
-    endMinutes,
+    endMinutes: 22 * 60,
   }));
 }
 
@@ -148,11 +181,18 @@ export function isTeacherTimeWithinAvailability(
 ): boolean {
   const startMinutes = parseTime(startTime);
   const endMinutes = parseTime(endTime);
-  if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
+  if (
+    startMinutes === null ||
+    endMinutes === null ||
+    endMinutes <= startMinutes
+  ) {
     return false;
   }
 
-  const windows = getTeacherAvailabilityWindows(availability, employmentCategory);
+  const windows = getTeacherAvailabilityWindows(
+    availability,
+    employmentCategory,
+  );
 
   return windows.some(
     (window) =>

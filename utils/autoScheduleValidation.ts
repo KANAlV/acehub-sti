@@ -226,7 +226,9 @@ export function validateGeneratedSchedule(
 
 export function hasBlockingGeneratedScheduleIssues(
   validation: GeneratedScheduleValidation,
-  options: { allowUnassignedTeachers?: boolean } = {},
+  options: {
+    allowUnassignedTeachers?: boolean;
+  } = {},
 ): boolean {
   return Object.entries(validation).some(
     ([category, issues]) =>

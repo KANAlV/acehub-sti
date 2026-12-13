@@ -1,10 +1,14 @@
 "use server";
 
 import type {
+  CpSatRoomOption,
   CpSatPlacementCandidate,
   CpSatSchedulingEntry,
 } from "@/utils/cpSatSchedule";
-import type { TeacherAvailabilityWindow } from "@/utils/teacherAvailability";
+import type {
+  TeacherAvailabilityWindow,
+  TeacherEmploymentCategory,
+} from "@/utils/teacherAvailability";
 
 export interface CpSatScheduleAssignment extends CpSatPlacementCandidate {
   id: string;
@@ -13,7 +17,7 @@ export interface CpSatScheduleAssignment extends CpSatPlacementCandidate {
 
 export interface CpSatSolveResult {
   success: boolean;
-  status?: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE";
+  status?: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE" | "UNKNOWN" | "MODEL_INVALID";
   assignments?: CpSatScheduleAssignment[];
   objective?: number;
   entryDiagnostics?: CpSatEntryDiagnostics;
@@ -63,7 +67,30 @@ export interface CpSatTeacherReassignmentRecommendation {
 export interface CpSatRecommendations {
   status: string;
   additionalRooms: CpSatRoomRecommendation[];
+  constraintChecks: CpSatConstraintCheck[];
+  conflictingEntryCount?: number;
   teacherReassignment?: CpSatTeacherReassignmentRecommendation;
+}
+
+export interface CpSatConstraintCheck {
+  constraint:
+    | "teacher-availability"
+    | "section-overlap"
+    | "teacher-overlap"
+    | "room-overlap"
+    | "section-conflict-group";
+  status: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE" | "UNKNOWN" | "MODEL_INVALID";
+  conflicts: {
+    entryIds: string[];
+    sectionCodes: string[];
+    day: string;
+    startMinute: number;
+    endMinute: number;
+    teacherId?: string;
+    roomId?: string;
+    groupIds?: string[];
+  }[];
+  conflictingEntryCount?: number;
 }
 
 export interface CpSatDiagnosisContext {
@@ -73,9 +100,11 @@ export interface CpSatDiagnosisContext {
     sectionCode: string;
     subjectId: string;
     teacherId: string | null;
+    isShs?: boolean;
     teacherOptions?: string[];
     durationMinutes: number;
     sectionConflictGroups: string[];
+    requiredRoomTypeId?: string;
     candidates: {
       day: string;
       startMinute: number;
@@ -84,22 +113,28 @@ export interface CpSatDiagnosisContext {
     }[];
   }[];
   teacherAvailability: CpSatTeacherAvailability;
+  teacherEmploymentCategories: CpSatTeacherEmploymentCategories;
   roomTypeByRoomId: Record<string, CpSatRoomTypeInfo>;
+  rooms?: CpSatRoomOption[];
 }
 
 export type CpSatTeacherAvailability = Record<
   string,
   TeacherAvailabilityWindow[]
 >;
+export type CpSatTeacherEmploymentCategories = Record<
+  string,
+  TeacherEmploymentCategory
+>;
 
-const DEFAULT_SOLVER_URL = "https://cp-sat-acehub.vercel.app";
-const CP_SAT_REQUEST_TIMEOUT_MS = 210_000;
+const DEFAULT_SOLVER_URL = "http://localhost:3001"; //"https://cp-sat-acehub.vercel.app";
+const CP_SAT_REQUEST_TIMEOUT_MS = 300_000;
 const CP_SAT_DIAGNOSIS_TIMEOUT_MS = 60_000;
 const MAX_ENTRIES = 1_000;
 const MAX_CANDIDATES = 30_000;
 const MAX_SECTION_CONFLICT_GROUPS = 64;
 const MAX_SECTION_CONFLICT_GROUP_ID_LENGTH = 512;
-const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 10 * 1024 * 1024;
 const VALID_DAYS = new Set([
   "Monday",
   "Tuesday",
@@ -129,6 +164,16 @@ function isValidCandidate(
         placement.roomId.length <= 128)) &&
     typeof placement.roomName === "string" &&
     placement.roomName.length <= 256 &&
+    (placement.preferredRoomId === undefined ||
+      placement.preferredRoomId === null ||
+      (typeof placement.preferredRoomId === "string" &&
+        placement.preferredRoomId.length <= 128)) &&
+    (placement.preferredTeacherId === undefined ||
+      (typeof placement.preferredTeacherId === "string" &&
+        placement.preferredTeacherId.length > 0 &&
+        placement.preferredTeacherId.length <= 128)) &&
+    (placement.isSeedPlacement === undefined ||
+      typeof placement.isSeedPlacement === "boolean") &&
     Number.isInteger(placement.penalty) &&
     placement.penalty! >= 0 &&
     placement.penalty! <= 1_000_000 &&
@@ -234,7 +279,21 @@ function parseDiagnosisContext(
     Array.isArray(context.teacherAvailability) ||
     !context.roomTypeByRoomId ||
     typeof context.roomTypeByRoomId !== "object" ||
-    Array.isArray(context.roomTypeByRoomId)
+    Array.isArray(context.roomTypeByRoomId) ||
+    (context.rooms !== undefined &&
+      (!Array.isArray(context.rooms) ||
+        context.rooms.length === 0 ||
+        context.rooms.length > 512 ||
+        !context.rooms.every(
+          (room) =>
+            room &&
+            typeof room.roomId === "string" &&
+            room.roomId.length > 0 &&
+            typeof room.roomName === "string" &&
+            (room.roomTypeId === undefined ||
+              room.roomTypeId === null ||
+              typeof room.roomTypeId === "string"),
+        )))
   ) {
     return undefined;
   }
@@ -253,12 +312,16 @@ function parseDiagnosisContext(
       typeof entry.subjectId !== "string" ||
       !entry.subjectId ||
       (entry.teacherId !== null && typeof entry.teacherId !== "string") ||
+      (entry.isShs !== undefined && typeof entry.isShs !== "boolean") ||
       (entry.teacherOptions !== undefined &&
         !isValidTeacherOptions(entry.teacherOptions, entry.teacherId)) ||
       !Number.isInteger(entry.durationMinutes) ||
       entry.durationMinutes < 30 ||
       entry.durationMinutes > 240 ||
       entry.durationMinutes % 30 !== 0 ||
+      (entry.requiredRoomTypeId !== undefined &&
+        (typeof entry.requiredRoomTypeId !== "string" ||
+          !entry.requiredRoomTypeId)) ||
       !Array.isArray(entry.sectionConflictGroups) ||
       entry.sectionConflictGroups.length > MAX_SECTION_CONFLICT_GROUPS ||
       !entry.sectionConflictGroups.every(
@@ -282,6 +345,8 @@ function parseDiagnosisContext(
           Number.isInteger(candidate.startMinute) &&
           candidate.startMinute >= 7 * 60 &&
           candidate.startMinute + entry.durationMinutes <= 22 * 60 &&
+          (!entry.isShs ||
+            candidate.startMinute + entry.durationMinutes <= 18 * 60) &&
           candidate.startMinute % 30 === 0 &&
           (candidate.roomId === null ||
             (typeof candidate.roomId === "string" &&
@@ -348,6 +413,25 @@ function parseDiagnosisContext(
     return undefined;
   }
 
+  const employmentCategories = context.teacherEmploymentCategories;
+  const validEmploymentCategories = new Set([
+    "full_time",
+    "part_time_full_load",
+    "part_time",
+  ]);
+  if (
+    !employmentCategories ||
+    typeof employmentCategories !== "object" ||
+    Array.isArray(employmentCategories) ||
+    teacherIds.size !== Object.keys(employmentCategories).length ||
+    [...teacherIds].some(
+      (teacherId) =>
+        !validEmploymentCategories.has(employmentCategories[teacherId]),
+    )
+  ) {
+    return undefined;
+  }
+
   const roomTypeByRoomId = context.roomTypeByRoomId as Record<
     string,
     CpSatRoomTypeInfo
@@ -371,7 +455,9 @@ function parseDiagnosisContext(
     version: 1,
     entries: context.entries,
     teacherAvailability,
+    teacherEmploymentCategories: employmentCategories,
     roomTypeByRoomId,
+    ...(context.rooms ? { rooms: context.rooms } : {}),
   };
 }
 
@@ -382,6 +468,9 @@ function parseRecommendations(
   const recommendations = value as Partial<CpSatRecommendations>;
   if (
     typeof recommendations.status !== "string" ||
+    (recommendations.conflictingEntryCount !== undefined &&
+      (!Number.isInteger(recommendations.conflictingEntryCount) ||
+        recommendations.conflictingEntryCount < 0)) ||
     !Array.isArray(recommendations.additionalRooms) ||
     recommendations.additionalRooms.length > 128 ||
     !recommendations.additionalRooms.every(
@@ -416,9 +505,75 @@ function parseRecommendations(
     return undefined;
   }
 
+  const validConstraints = new Set([
+    "teacher-availability",
+    "section-overlap",
+    "teacher-overlap",
+    "room-overlap",
+    "section-conflict-group",
+  ]);
+  const validStatuses = new Set([
+    "OPTIMAL",
+    "FEASIBLE",
+    "INFEASIBLE",
+    "UNKNOWN",
+    "MODEL_INVALID",
+  ]);
+  const constraintChecks = recommendations.constraintChecks;
+  if (
+    !Array.isArray(constraintChecks) ||
+    constraintChecks.length > validConstraints.size ||
+    !constraintChecks.every(
+      (check) =>
+        check &&
+        validConstraints.has(check.constraint) &&
+        validStatuses.has(check.status) &&
+        (check.conflictingEntryCount === undefined ||
+          (Number.isInteger(check.conflictingEntryCount) &&
+            check.conflictingEntryCount >= 0)) &&
+        Array.isArray(check.conflicts) &&
+        check.conflicts.length <= 10 &&
+        check.conflicts.every(
+          (conflict) =>
+            conflict &&
+            Array.isArray(conflict.entryIds) &&
+            conflict.entryIds.length >= 1 &&
+            conflict.entryIds.length <= 2 &&
+            conflict.entryIds.every((id) => typeof id === "string") &&
+            Array.isArray(conflict.sectionCodes) &&
+            conflict.sectionCodes.length === conflict.entryIds.length &&
+            conflict.sectionCodes.every(
+              (section) => typeof section === "string",
+            ) &&
+            typeof conflict.day === "string" &&
+            VALID_DAYS.has(conflict.day) &&
+            Number.isInteger(conflict.startMinute) &&
+            Number.isInteger(conflict.endMinute) &&
+            conflict.startMinute >= 0 &&
+            conflict.startMinute < conflict.endMinute &&
+            conflict.endMinute <= 24 * 60 &&
+            (conflict.teacherId === undefined ||
+              typeof conflict.teacherId === "string") &&
+            (conflict.roomId === undefined ||
+              typeof conflict.roomId === "string") &&
+            (conflict.groupIds === undefined ||
+              (Array.isArray(conflict.groupIds) &&
+                conflict.groupIds.every(
+                  (groupId) => typeof groupId === "string",
+                ))),
+        ),
+    )
+  ) {
+    return undefined;
+  }
+
   return {
     status: recommendations.status,
     additionalRooms: recommendations.additionalRooms,
+    constraintChecks,
+    ...(recommendations.conflictingEntryCount !== undefined
+      ? { conflictingEntryCount: recommendations.conflictingEntryCount }
+      : {}),
     ...(teacherReassignment ? { teacherReassignment } : {}),
   };
 }
@@ -427,7 +582,16 @@ export async function solveScheduleWithCpSat(
   entries: CpSatSchedulingEntry[],
   teacherAvailability: CpSatTeacherAvailability = {},
   roomTypeByRoomId: Record<string, CpSatRoomTypeInfo> = {},
-  options: { optimizeTeacherAssignments?: boolean } = {},
+  options: {
+    allowSectionTeacherSwapping?: boolean;
+    optimizeTeacherAssignments?: boolean;
+    teacherEmploymentCategories?: CpSatTeacherEmploymentCategories;
+    overlapOnly?: boolean;
+    phase?: 0 | 1 | 2;
+    roomPool?: CpSatRoomOption[];
+    solveTimeLimitSeconds?: number;
+    logSearchProgress?: boolean;
+  } = {},
 ): Promise<CpSatSolveResult> {
   if (
     !Array.isArray(entries) ||
@@ -442,6 +606,48 @@ export async function solveScheduleWithCpSat(
 
   const ids = new Set<string>();
   const teacherIds = new Set<string>();
+  const roomPool = options.roomPool;
+  const maxSolveTimeSecondsByPhase = { 0: 60, 1: 90, 2: 240 } as const;
+  const phase = options.phase ?? 0;
+  if (
+    options.solveTimeLimitSeconds !== undefined &&
+    (!Number.isInteger(options.solveTimeLimitSeconds) ||
+      options.solveTimeLimitSeconds < 1 ||
+      options.solveTimeLimitSeconds > maxSolveTimeSecondsByPhase[phase])
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has an invalid solve time limit.",
+    };
+  }
+  if (
+    roomPool !== undefined &&
+    (!Array.isArray(roomPool) ||
+      roomPool.length === 0 ||
+      roomPool.length > 512 ||
+      new Set(roomPool.map((room) => room?.roomId)).size !== roomPool.length ||
+      !roomPool.every(
+        (room) =>
+          room &&
+          typeof room.roomId === "string" &&
+          room.roomId.length > 0 &&
+          room.roomId.length <= 128 &&
+          typeof room.roomName === "string" &&
+          room.roomName.length <= 256 &&
+          (room.roomTypeId === undefined ||
+            room.roomTypeId === null ||
+            (typeof room.roomTypeId === "string" &&
+              room.roomTypeId.length <= 128)),
+      ))
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid room inventory data.",
+    };
+  }
+  const roomPoolById = new Map(
+    (roomPool ?? []).map((room) => [room.roomId!, room]),
+  );
   let totalCandidates = 0;
   for (const entry of entries) {
     const candidateTeacherIds = new Set(
@@ -459,6 +665,11 @@ export async function solveScheduleWithCpSat(
       typeof entry.subjectId !== "string" ||
       !entry.subjectId ||
       entry.subjectId.length > 128 ||
+      (entry.requiredRoomTypeId !== undefined &&
+        (typeof entry.requiredRoomTypeId !== "string" ||
+          !entry.requiredRoomTypeId ||
+          entry.requiredRoomTypeId.length > 128)) ||
+      (entry.isShs !== undefined && typeof entry.isShs !== "boolean") ||
       (entry.sectionConflictGroups !== undefined &&
         (!Array.isArray(entry.sectionConflictGroups) ||
           entry.sectionConflictGroups.length > MAX_SECTION_CONFLICT_GROUPS ||
@@ -487,16 +698,26 @@ export async function solveScheduleWithCpSat(
         (candidate) =>
           isValidCandidate(candidate) &&
           candidate.startMinute + entry.durationMinutes <= 22 * 60 &&
+          (options.overlapOnly ||
+            !entry.isShs ||
+            candidate.startMinute + entry.durationMinutes <= 18 * 60) &&
           (candidate.eligibleTeacherIds === undefined ||
             candidate.eligibleTeacherIds.every((teacherId) =>
               candidateTeacherIds.has(teacherId),
             )) &&
+          (candidate.preferredTeacherId === undefined ||
+            candidateTeacherIds.has(candidate.preferredTeacherId)) &&
           (candidate.teacherPenalties === undefined ||
             (Object.keys(candidate.teacherPenalties).length ===
               candidateTeacherIds.size &&
               Object.keys(candidate.teacherPenalties).every((teacherId) =>
                 candidateTeacherIds.has(teacherId),
-              ))),
+              ))) &&
+          (candidate.preferredRoomId === undefined ||
+            candidate.preferredRoomId === null ||
+            (typeof candidate.preferredRoomId === "string" &&
+              candidate.preferredRoomId.length <= 128)) &&
+          (roomPool === undefined || candidate.roomId === null),
       )
     ) {
       return {
@@ -519,6 +740,27 @@ export async function solveScheduleWithCpSat(
     return {
       success: false,
       error: "The CP-SAT request has invalid teacher availability data.",
+    };
+  }
+  const teacherEmploymentCategories = options.teacherEmploymentCategories;
+  const validEmploymentCategories = new Set([
+    "full_time",
+    "part_time_full_load",
+    "part_time",
+  ]);
+  if (
+    !teacherEmploymentCategories ||
+    typeof teacherEmploymentCategories !== "object" ||
+    Array.isArray(teacherEmploymentCategories) ||
+    teacherIds.size !== Object.keys(teacherEmploymentCategories).length ||
+    [...teacherIds].some(
+      (teacherId) =>
+        !validEmploymentCategories.has(teacherEmploymentCategories[teacherId]),
+    )
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid teacher employment categories.",
     };
   }
   if (
@@ -608,9 +850,18 @@ export async function solveScheduleWithCpSat(
 
   const payload = JSON.stringify({
     version: 1,
+    phase,
+    ...(options.solveTimeLimitSeconds !== undefined
+      ? { solveTimeLimitSeconds: options.solveTimeLimitSeconds }
+      : {}),
+    ...(options.logSearchProgress ? { logSearchProgress: true } : {}),
     entries,
+    ...(roomPool ? { rooms: roomPool } : {}),
     teacherAvailability,
+    teacherEmploymentCategories,
     roomTypeByRoomId,
+    allowSectionTeacherSwapping: options.allowSectionTeacherSwapping ?? false,
+    overlapOnly: options.overlapOnly ?? false,
     ...(options.optimizeTeacherAssignments
       ? { optimizeTeacherAssignments: true }
       : {}),
@@ -638,26 +889,73 @@ export async function solveScheduleWithCpSat(
       status?: unknown;
       assignments?: unknown;
       objective?: unknown;
+      error?: unknown;
       entryDiagnostics?: unknown;
       diagnosisContext?: unknown;
     } | null;
-    if (
-      response.status === 409 &&
-      body?.version === 1 &&
-      body.status === "INFEASIBLE"
-    ) {
-      return {
-        success: false,
-        status: "INFEASIBLE",
-        error: "CP-SAT did not find a feasible schedule.",
-        entryDiagnostics: parseEntryDiagnostics(body.entryDiagnostics),
-        diagnosisContext: parseDiagnosisContext(body.diagnosisContext),
-      };
+    if (response.status === 409 && body) {
+      const entryDiagnostics = parseEntryDiagnostics(body.entryDiagnostics);
+      const diagnosisContext = parseDiagnosisContext(body.diagnosisContext);
+      if (body.status === "INFEASIBLE") {
+        return {
+          success: false,
+          status: "INFEASIBLE",
+          error:
+            typeof body.error === "string"
+              ? body.error
+              : "CP-SAT did not find a feasible schedule.",
+          entryDiagnostics,
+          diagnosisContext,
+        };
+      }
+      if (body.status === "UNKNOWN") {
+        return {
+          success: false,
+          status: "UNKNOWN",
+          error:
+            "CP-SAT reached its search limit without finding a schedule; this is inconclusive, not proof of infeasibility.",
+          entryDiagnostics,
+        };
+      }
+      if (body.status === "FEASIBLE") {
+        return {
+          success: false,
+          status: "FEASIBLE",
+          error:
+            typeof body.error === "string"
+              ? body.error
+              : "CP-SAT reported a feasible status but did not return its saved assignments; no schedule was accepted.",
+          entryDiagnostics,
+        };
+      }
+      if (body.status === "MODEL_INVALID") {
+        return {
+          success: false,
+          status: "MODEL_INVALID",
+          error: "CP-SAT rejected the generated scheduling model as invalid.",
+          entryDiagnostics,
+        };
+      }
     }
     if (!response.ok || !body || body.version !== 1) {
       return {
         success: false,
-        error: `CP-SAT service returned HTTP ${response.status}.`,
+        ...(typeof body?.status === "string" &&
+        [
+          "OPTIMAL",
+          "FEASIBLE",
+          "INFEASIBLE",
+          "UNKNOWN",
+          "MODEL_INVALID",
+        ].includes(body.status)
+          ? {
+              status: body.status as CpSatSolveResult["status"],
+            }
+          : {}),
+        error:
+          typeof body?.error === "string"
+            ? body.error
+            : `CP-SAT service returned HTTP ${response.status}.`,
       };
     }
     if (body.status !== "OPTIMAL" && body.status !== "FEASIBLE") {
@@ -691,6 +989,11 @@ export async function solveScheduleWithCpSat(
               ]),
             ),
           ),
+          candidateTimes: new Set(
+            entry.candidates.map((candidate) =>
+              JSON.stringify([candidate.day, candidate.startMinute]),
+            ),
+          ),
         },
       ]),
     );
@@ -713,20 +1016,33 @@ export async function solveScheduleWithCpSat(
         ? typeof selectedTeacherId === "string" &&
           submitted.entry.teacherOptions.includes(selectedTeacherId)
         : selectedTeacherId === submitted?.entry.teacherId;
+      const selectedRoom =
+        typeof assignment.roomId === "string"
+          ? roomPoolById.get(assignment.roomId)
+          : undefined;
+      const matchesSubmittedPlacement = roomPool
+        ? submitted?.candidateTimes.has(
+            JSON.stringify([assignment.day, assignment.startMinute]),
+          ) &&
+          selectedRoom !== undefined &&
+          selectedRoom.roomName === assignment.roomName &&
+          (!submitted.entry.requiredRoomTypeId ||
+            selectedRoom.roomTypeId === submitted.entry.requiredRoomTypeId)
+        : submitted?.candidates.has(
+            JSON.stringify([
+              assignment.day,
+              assignment.startMinute,
+              assignment.roomId,
+              assignment.roomName,
+            ]),
+          );
       if (
         !submitted ||
         returnedIds.has(assignment.id) ||
         !isValidCandidate(assignment) ||
         !isValidSelectedTeacher ||
         (selectedTeacherId !== null && typeof selectedTeacherId !== "string") ||
-        !submitted.candidates.has(
-          JSON.stringify([
-            assignment.day,
-            assignment.startMinute,
-            assignment.roomId,
-            assignment.roomName,
-          ]),
-        )
+        !matchesSubmittedPlacement
       ) {
         return {
           success: false,

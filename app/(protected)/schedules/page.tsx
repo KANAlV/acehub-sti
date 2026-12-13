@@ -102,11 +102,21 @@ import {
 import { getScheduleGenerationErrorDetails } from "@/utils/scheduleGenerationErrors";
 import { parsePreassignmentGenerationConfig } from "@/utils/preassignmentTemplate";
 
-// For Debugging Only (Developer-controlled code flag)
-const testMode = false;
+// Temporary overlap-only timetable preview; generation is not persisted.
+const testMode = true;
 type TemplateGenerationConfig = NonNullable<
   ReturnType<typeof parsePreassignmentGenerationConfig>
 >;
+interface SectionTeacherSwapRetryContext {
+  scheduleName: string;
+  curriculumIds: string[];
+  tertiaryTerm: string;
+  teachersForGeneration: GenerationTeacherRecord[];
+  curriculumSelections: CurriculumGenerationSelection[];
+  shsTerm: string;
+  templateAssignments: TeacherPreassignmentRecord[];
+  yearRoomPreferences: YearRoomPreferences;
+}
 
 const YEAR_ROOM_LEVELS = [
   { value: "1", label: "First Year" },
@@ -357,6 +367,12 @@ export default function ScheduleManagement() {
     generationConfig: { description: string };
     entries: SaveScheduleEntryPayload[];
   } | null>(null);
+  const [pendingSectionTeacherSwapRetry, setPendingSectionTeacherSwapRetry] =
+    useState<SectionTeacherSwapRetryContext | null>(null);
+  const [
+    isRetryingWithSectionTeacherSwapping,
+    setIsRetryingWithSectionTeacherSwapping,
+  ] = useState(false);
   const [
     isProceedingWithFailedGeneration,
     setIsProceedingWithFailedGeneration,
@@ -670,6 +686,9 @@ export default function ScheduleManagement() {
   function showScheduleGenerationError(error: unknown) {
     const details = getScheduleGenerationErrorDetails(error);
     setGenerationErrorDetails(details);
+    setGenerationErrorTab(
+      details.recommendationIssues.length > 0 ? "recommendation" : "entries",
+    );
     setToastMessage(details.summary);
     setToastType("error");
     setShowToast(true);
@@ -719,6 +738,7 @@ export default function ScheduleManagement() {
     yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
       curriculumSelections,
     ),
+    allowSectionTeacherSwapping = false,
   ) {
     try {
       await executeAutoGenerationPipeline(
@@ -730,6 +750,7 @@ export default function ScheduleManagement() {
         shsTerm,
         templateAssignments,
         yearRoomPreferences,
+        allowSectionTeacherSwapping,
       );
     } catch (error) {
       console.error("Unexpected schedule generation failure:", error);
@@ -738,6 +759,31 @@ export default function ScheduleManagement() {
       setIsSubmittingAutoGeneration(false);
       setOpenLoadingModal(false);
       showScheduleGenerationError(error);
+    }
+  }
+
+  async function handleRetryWithSectionTeacherSwapping() {
+    const retryContext = pendingSectionTeacherSwapRetry;
+    if (!retryContext || isRetryingWithSectionTeacherSwapping) return;
+
+    setIsRetryingWithSectionTeacherSwapping(true);
+    setOpenGenerationErrorModal(false);
+    setGenerationErrorDetails(null);
+    setPendingFailedGeneration(null);
+    try {
+      await executeAutoGenerationSafely(
+        retryContext.scheduleName,
+        retryContext.curriculumIds,
+        retryContext.tertiaryTerm,
+        retryContext.teachersForGeneration,
+        retryContext.curriculumSelections,
+        retryContext.shsTerm,
+        retryContext.templateAssignments,
+        retryContext.yearRoomPreferences,
+        true,
+      );
+    } finally {
+      setIsRetryingWithSectionTeacherSwapping(false);
     }
   }
 
@@ -1033,8 +1079,10 @@ export default function ScheduleManagement() {
     yearRoomPreferences: YearRoomPreferences = getEnabledYearRoomPreferences(
       curriculumSelections,
     ),
+    allowSectionTeacherSwapping = false,
   ) {
     setPendingFailedGeneration(null);
+    setPendingSectionTeacherSwapRetry(null);
     setOpenAqWarningModal(false);
     setOpenLoadingModal(true);
     setIsSubmittingAutoGeneration(true);
@@ -1164,11 +1212,16 @@ export default function ScheduleManagement() {
       (creationMode === "semi-auto" && autoAssignRoom);
 
     if (creationMode === "auto" || creationMode === "template") {
-      setGenerationStatusText(
-        `Generated ${sectionRes.sections.length} sections. Running room allocation and timetable generation...`,
-      );
+      if (testMode) {
+        setGenerationProgress(68);
+        setGenerationStatusText("checking if viable without any constraints");
+      } else {
+        setGenerationStatusText(
+          `Generated ${sectionRes.sections.length} sections. Running room allocation and timetable generation...`,
+        );
+      }
 
-      const roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
+      let roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
         scheduleName,
         curriculumIds,
         tertiaryTerm,
@@ -1179,12 +1232,53 @@ export default function ScheduleManagement() {
         testMode,
         templateAssignments,
         yearRoomPreferences,
+        allowSectionTeacherSwapping,
       );
+      if (testMode && roomScheduleRes.success) {
+        const phaseZeroSeedEntries = roomScheduleRes.scheduleEntries;
+        setGenerationProgress(75);
+        setGenerationStatusText("plotting full time teachers");
+        roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
+          scheduleName,
+          curriculumIds,
+          tertiaryTerm,
+          teachersForGeneration ?? [],
+          sectionRes.sections,
+          allSubjects,
+          shsTerm,
+          testMode,
+          templateAssignments,
+          yearRoomPreferences,
+          allowSectionTeacherSwapping,
+          1,
+          phaseZeroSeedEntries,
+        );
+        if (roomScheduleRes.success) {
+          const phaseOneSeedEntries = roomScheduleRes.scheduleEntries;
+          setGenerationProgress(82);
+          setGenerationStatusText("assigning entries to proper room types");
+          roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
+            scheduleName,
+            curriculumIds,
+            tertiaryTerm,
+            teachersForGeneration ?? [],
+            sectionRes.sections,
+            allSubjects,
+            shsTerm,
+            testMode,
+            templateAssignments,
+            yearRoomPreferences,
+            allowSectionTeacherSwapping,
+            2,
+            phaseOneSeedEntries,
+          );
+        }
+      }
       console.log(
         "=== ROOM & CLASS SCHEDULE ENTRIES (WITH TEACHERS) ===",
         roomScheduleRes,
       );
-      if (testMode) {
+      if (testMode && roomScheduleRes.success) {
         const teachersById = new Map(
           (teachersForGeneration ?? []).map((teacher) => [
             teacher.teacher_id,
@@ -1270,12 +1364,29 @@ export default function ScheduleManagement() {
         console.log("=== TEACHER PREFERENCE AUDIT (WITH TEACHERS) ===");
         console.table(preferenceAudit);
         console.log(
-          "Enabled teacher subject, year, time, and room preferences are enforced as hard constraints; unchecked preferences are ignored.",
+          "Teacher preference audit is informational only; phased test generation does not enforce teacher preferences.",
         );
       }
 
       isSuccess = roomScheduleRes.success;
       errorMessage = roomScheduleRes.error || "";
+
+      if (
+        !isSuccess &&
+        roomScheduleRes.canRetryWithSectionTeacherSwapping &&
+        !allowSectionTeacherSwapping
+      ) {
+        setPendingSectionTeacherSwapRetry({
+          scheduleName,
+          curriculumIds,
+          tertiaryTerm,
+          teachersForGeneration: teachersForGeneration ?? [],
+          curriculumSelections,
+          shsTerm,
+          templateAssignments,
+          yearRoomPreferences,
+        });
+      }
 
       const newScheduleEntries = roomScheduleRes.scheduleEntries.filter(
         (entry) =>
@@ -2513,7 +2624,7 @@ export default function ScheduleManagement() {
                   onClick={() => setGenerationErrorTab("recommendation")}
                   className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${generationErrorTab === "recommendation" ? "border-blue-600 text-blue-600 dark:border-blue-500 dark:text-blue-400" : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"}`}
                 >
-                  Recommendation
+                  Constraint diagnosis
                 </button>
               </div>
               {generationErrorTab === "entries" ? (
@@ -2550,7 +2661,7 @@ export default function ScheduleManagement() {
                   className="pt-4"
                 >
                   <h3 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
-                    Recommendation
+                    Constraint diagnosis
                   </h3>
                   {generationErrorDetails?.recommendationIssues.length ? (
                     <ul className="list-disc space-y-2 pl-5 text-sm text-gray-700 dark:text-gray-300">
@@ -2579,8 +2690,34 @@ export default function ScheduleManagement() {
               manual review.
             </p>
           )}
+          {pendingSectionTeacherSwapRetry && (
+            <p className="rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-700 dark:bg-blue-900/20 dark:text-blue-200">
+              Retrying keeps all scheduling constraints and only allows a
+              teacher exchange with another section of the same subject, program
+              or strand, and year/grade level.
+            </p>
+          )}
         </ModalBody>
         <ModalFooter>
+          {pendingSectionTeacherSwapRetry && (
+            <Button
+              color="blue"
+              onClick={() => void handleRetryWithSectionTeacherSwapping()}
+              disabled={
+                isRetryingWithSectionTeacherSwapping ||
+                isProceedingWithFailedGeneration
+              }
+            >
+              {isRetryingWithSectionTeacherSwapping ? (
+                <>
+                  <Spinner size="sm" className="mr-2" />
+                  Retrying with teacher swapping...
+                </>
+              ) : (
+                "Try again with teacher swapping"
+              )}
+            </Button>
+          )}
           {pendingFailedGeneration && (
             <Button
               color="red"
@@ -2647,6 +2784,7 @@ export default function ScheduleManagement() {
               setCopyEntriesToCarry([]);
               setPendingAutoPayload(null);
               setPendingTemplateConfig(null);
+              setPendingSectionTeacherSwapRetry(null);
               setYearRoomPreferences({});
               setSelectedRoomPreferenceYear("");
               setAddStep("selection");
@@ -4498,6 +4636,18 @@ export default function ScheduleManagement() {
           </ModalHeader>
           <ModalBody>
             <div className="space-y-4">
+              <div
+                role="status"
+                className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+              >
+                Overlap-only test preview: section conflicts (including linked
+                SHS sections), assigned-teacher conflicts, and room occupancy
+                conflicts are enforced. Placements use the Monday–Saturday, 7:00
+                AM–10:00 PM grid with 30-minute increments. Room type, teacher
+                availability/work hours, breaks, preferences, and fatigue rules
+                are ignored. Each class still receives a real room, and no room
+                is double-booked. This preview is not saved as a final schedule.
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800">
                 <div className="flex items-center gap-3">
                   <span className="text-xs font-bold text-gray-700 dark:text-gray-300">

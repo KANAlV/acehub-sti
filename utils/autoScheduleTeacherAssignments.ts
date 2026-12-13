@@ -67,7 +67,9 @@ export function getSectionSubjectOfferingKey(
   return `${sectionCode}|${subjectId}`;
 }
 
-export function getSectionSubjectOfferings<Subject extends { subject_id: string }>(
+export function getSectionSubjectOfferings<
+  Subject extends { subject_id: string },
+>(
   assignments: Array<{ sectionCode: string; subjects: Subject[] }>,
 ): SectionSubjectOffering<Subject>[] {
   const offerings = new Map<string, SectionSubjectOffering<Subject>>();
@@ -169,7 +171,10 @@ function updateMatchingAssignment(
   if (!teacherId) return;
 
   state.assignments.set(offering.key, teacherId);
-  state.loads.set(teacherId, (state.loads.get(teacherId) ?? 0) + offering.units);
+  state.loads.set(
+    teacherId,
+    (state.loads.get(teacherId) ?? 0) + offering.units,
+  );
   state.assignmentCounts.set(
     teacherId,
     (state.assignmentCounts.get(teacherId) ?? 0) + 1,
@@ -184,7 +189,10 @@ function getTeacherScheduleConflictCount(
 ): number {
   let conflicts = 0;
   for (const [assignedOfferingKey, assignedTeacherId] of state.assignments) {
-    if (assignedTeacherId !== teacherId || assignedOfferingKey === offering.key) {
+    if (
+      assignedTeacherId !== teacherId ||
+      assignedOfferingKey === offering.key
+    ) {
       continue;
     }
 
@@ -238,13 +246,20 @@ function getRankedOfferingCandidates(
         offeringsByKey,
       ),
     }))
-    .filter(({ candidate }) => !excludedTeacherIds.has(candidate.teacherId))
+    .filter(
+      ({ candidate, conflicts }) =>
+        conflicts === 0 && !excludedTeacherIds.has(candidate.teacherId),
+    )
     .sort(
       (first, second) =>
         first.candidate.matchTier - second.candidate.matchTier ||
         first.conflicts - second.conflicts ||
-        Number((state.assignmentCounts.get(first.candidate.teacherId) ?? 0) > 0) -
-          Number((state.assignmentCounts.get(second.candidate.teacherId) ?? 0) > 0) ||
+        Number(
+          (state.assignmentCounts.get(first.candidate.teacherId) ?? 0) > 0,
+        ) -
+          Number(
+            (state.assignmentCounts.get(second.candidate.teacherId) ?? 0) > 0,
+          ) ||
         (second.candidate.preferenceScore ?? 0) -
           (first.candidate.preferenceScore ?? 0) ||
         (first.candidate.scheduleRank ?? first.index) -
@@ -264,14 +279,18 @@ export function optimizeTeacherOfferingAssignments(
   capacities: readonly TeacherLoadCapacity[],
   initialAssignments: ReadonlyMap<string, string> = new Map(),
 ): TeacherOfferingMatchingResult {
-  const offeringsByKey = new Map(offerings.map((offering) => [offering.key, offering]));
+  const offeringsByKey = new Map(
+    offerings.map((offering) => [offering.key, offering]),
+  );
   const capacityByTeacher = new Map(
     capacities.map(({ teacherId, maxLoad }) => [teacherId, maxLoad]),
   );
   const state: MatchingState = {
     assignments: new Map(),
     loads: new Map(capacities.map(({ teacherId }) => [teacherId, 0])),
-    assignmentCounts: new Map(capacities.map(({ teacherId }) => [teacherId, 0])),
+    assignmentCounts: new Map(
+      capacities.map(({ teacherId }) => [teacherId, 0]),
+    ),
   };
 
   for (const offering of offerings) {
@@ -287,7 +306,16 @@ export function optimizeTeacherOfferingAssignments(
     }
 
     const maxLoad = capacityByTeacher.get(initialTeacherId) ?? 0;
-    if ((state.loads.get(initialTeacherId) ?? 0) + offering.units > maxLoad + 1e-6) {
+    if (
+      (state.loads.get(initialTeacherId) ?? 0) + offering.units >
+        maxLoad + 1e-6 ||
+      getTeacherScheduleConflictCount(
+        offering,
+        initialTeacherId,
+        state,
+        offeringsByKey,
+      ) > 0
+    ) {
       continue;
     }
 
@@ -295,9 +323,14 @@ export function optimizeTeacherOfferingAssignments(
   }
 
   const getBestTierCandidateCount = (offering: TeacherOfferingForMatching) => {
-    const candidateTiers = offering.candidates.map(({ matchTier }) => matchTier);
-    const bestTier = candidateTiers.length ? Math.min(...candidateTiers) : Infinity;
-    return offering.candidates.filter(({ matchTier }) => matchTier === bestTier).length;
+    const candidateTiers = offering.candidates.map(
+      ({ matchTier }) => matchTier,
+    );
+    const bestTier = candidateTiers.length
+      ? Math.min(...candidateTiers)
+      : Infinity;
+    return offering.candidates.filter(({ matchTier }) => matchTier === bestTier)
+      .length;
   };
 
   const searchBudget: MatchingSearchBudget = {
@@ -365,7 +398,10 @@ export function optimizeTeacherOfferingAssignments(
     depth: number,
   ): MatchingState | null {
     const maxLoad = capacityByTeacher.get(teacherId) ?? 0;
-    if (maxLoad - (currentState.loads.get(teacherId) ?? 0) >= requiredUnits - 1e-6) {
+    if (
+      maxLoad - (currentState.loads.get(teacherId) ?? 0) >=
+      requiredUnits - 1e-6
+    ) {
       return currentState;
     }
     if (depth <= 0 || searchBudget.remaining <= 0) return null;
@@ -379,12 +415,16 @@ export function optimizeTeacherOfferingAssignments(
       )
       .sort((first, second) => {
         const firstAlternatives = first.candidates.filter(
-          ({ teacherId: candidateTeacherId }) => candidateTeacherId !== teacherId,
+          ({ teacherId: candidateTeacherId }) =>
+            candidateTeacherId !== teacherId,
         ).length;
         const secondAlternatives = second.candidates.filter(
-          ({ teacherId: candidateTeacherId }) => candidateTeacherId !== teacherId,
+          ({ teacherId: candidateTeacherId }) =>
+            candidateTeacherId !== teacherId,
         ).length;
-        return secondAlternatives - firstAlternatives || first.units - second.units;
+        return (
+          secondAlternatives - firstAlternatives || first.units - second.units
+        );
       });
 
     for (const blocker of blockers) {
@@ -422,8 +462,14 @@ export function optimizeTeacherOfferingAssignments(
     .sort(
       (first, second) =>
         getBestTierCandidateCount(first) - getBestTierCandidateCount(second) ||
-        Math.min(...first.candidates.map(({ matchTier }) => matchTier), Infinity) -
-          Math.min(...second.candidates.map(({ matchTier }) => matchTier), Infinity) ||
+        Math.min(
+          ...first.candidates.map(({ matchTier }) => matchTier),
+          Infinity,
+        ) -
+          Math.min(
+            ...second.candidates.map(({ matchTier }) => matchTier),
+            Infinity,
+          ) ||
         first.candidates.length - second.candidates.length ||
         second.units - first.units,
     );
@@ -463,7 +509,13 @@ export function optimizeTeacherOfferingAssignments(
           offering.units <= teacherCapacity + 1e-6 &&
           offering.candidates.some(
             (candidate) => candidate.teacherId === teacherId,
-          ),
+          ) &&
+          getTeacherScheduleConflictCount(
+            offering,
+            teacherId,
+            currentState,
+            offeringsByKey,
+          ) === 0,
       )
       .sort((first, second) => {
         const firstCandidate = first.candidates.find(
@@ -535,7 +587,9 @@ export function optimizeTeacherOfferingAssignments(
     .map(({ teacherId }) => ({
       teacherId,
       candidateOfferingCount: offerings.filter((offering) =>
-        offering.candidates.some((candidate) => candidate.teacherId === teacherId),
+        offering.candidates.some(
+          (candidate) => candidate.teacherId === teacherId,
+        ),
       ).length,
     }))
     .sort(
@@ -545,7 +599,12 @@ export function optimizeTeacherOfferingAssignments(
 
   for (const { teacherId } of teacherIdsByScarcity) {
     if ((state.assignmentCounts.get(teacherId) ?? 0) > 0) continue;
-    const improvedState = activateTeacher(teacherId, state, new Set(), new Set());
+    const improvedState = activateTeacher(
+      teacherId,
+      state,
+      new Set(),
+      new Set(),
+    );
     if (improvedState) {
       state.assignments = improvedState.assignments;
       state.loads = improvedState.loads;
@@ -560,7 +619,9 @@ export function optimizeTeacherOfferingAssignments(
       .filter((offering) => !state.assignments.has(offering.key))
       .map(({ key }) => key),
     unusedTeacherIds: capacities
-      .filter(({ teacherId }) => (state.assignmentCounts.get(teacherId) ?? 0) === 0)
+      .filter(
+        ({ teacherId }) => (state.assignmentCounts.get(teacherId) ?? 0) === 0,
+      )
       .map(({ teacherId }) => teacherId),
     reassignmentSearchNodes: searchBudget.explored,
   };
