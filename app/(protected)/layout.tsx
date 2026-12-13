@@ -590,7 +590,7 @@ export default function ProtectedLayout({
           aria-label="Sidebar"
         >
           {/* Navigation Items (Stretches to fill remaining vertical space) */}
-          <SidebarItems className="flex flex-1 flex-col justify-between">
+          <SidebarItems className="flex flex-1 flex-col">
             {/* Main Top Navigation */}
             <SidebarItemGroup>
               {
@@ -1059,7 +1059,7 @@ export default function ProtectedLayout({
             </SidebarItemGroup>
 
             {/* Bottom Group */}
-            <SidebarItemGroup>
+            <SidebarItemGroup className="mt-auto">
               {/* PC Sidebar Toggle */}
               {!collapsed ? (
                 <>
