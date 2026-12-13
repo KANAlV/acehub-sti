@@ -78,8 +78,7 @@ export default function Configuration() {
   const canAccessDepartments =
     permissions?.config ||
     permissions?.superuser ||
-    ["admin", "superuser"].includes(normalizedRoleName) ||
-    isSuperadmin;
+    ["admin", "superuser"].includes(normalizedRoleName);
   useEffect(() => {
     async function fetchPermissions() {
       setUserRoleName("");
@@ -131,6 +130,15 @@ export default function Configuration() {
   }
 
   const availableMainTabs = useMemo(() => {
+    if (isSuperadmin) {
+      return [
+        "user-management",
+        "logs",
+        "database-functions",
+        "admin-account",
+      ];
+    }
+
     const tabs: string[] = [];
 
     if (permissions?.config) {
@@ -147,12 +155,6 @@ export default function Configuration() {
     if (permissions?.superuser) {
       tabs.push("user-management", "logs");
     }
-    if (canAccessDatabaseFunctions) {
-      tabs.push("database-functions");
-    }
-    if (isSuperadmin) {
-      tabs.push("admin-account");
-    }
 
     return tabs;
   }, [
@@ -160,7 +162,6 @@ export default function Configuration() {
     permissions?.superuser,
     canAccessDepartments,
     isSuperadmin,
-    canAccessDatabaseFunctions,
   ]);
 
   useEffect(() => {
@@ -235,7 +236,7 @@ export default function Configuration() {
           }}
         >
           {/* Tabs: Visible when permissions.config is true */}
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "break-periods"}
               title="Break Periods"
@@ -245,7 +246,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "faculty-load"}
               title="Faculty Load"
@@ -255,7 +256,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "class-settings"}
               title="Class Settings"
@@ -269,7 +270,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.config && (
+          {permissions.config && !isSuperadmin && (
             <TabItem
               active={activeTabKey === "room-types"}
               title="Room Types"
@@ -280,7 +281,7 @@ export default function Configuration() {
           )}
 
           {/* Departments are available to configuration and admin users */}
-          {canAccessDepartments && (
+          {!isSuperadmin && canAccessDepartments && (
             <TabItem
               active={activeTabKey === "departments"}
               title="Departments"
@@ -291,7 +292,7 @@ export default function Configuration() {
           )}
 
           {/* Tabs: Visible when permissions.superuser is true */}
-          {permissions.superuser && (
+          {(permissions.superuser || isSuperadmin) && (
             <TabItem
               active={activeTabKey === "user-management"}
               title="User Management"
@@ -334,7 +335,7 @@ export default function Configuration() {
             </TabItem>
           )}
 
-          {permissions.superuser && (
+          {(permissions.superuser || isSuperadmin) && (
             <TabItem
               active={activeTabKey === "logs"}
               title="Logs"
