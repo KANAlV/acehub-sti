@@ -6,6 +6,7 @@ import { getSuperadminSession } from "@/lib/superadmin-auth";
 import { isValidReservationDate } from "@/utils/reservationDates";
 import {
   areValidStudentCounts,
+  validateSubjectUnitTotal,
   isValidProgramCode,
   isValidProgramName,
 } from "@/utils/validation";
@@ -2808,6 +2809,15 @@ export async function fetchSubjectsCount(
 /* CREATE - CREATE SUBJECT */
 export async function createSubject(actor: string, input: SubjectInput) {
   try {
+    const unitValidationError = validateSubjectUnitTotal(
+      input.lecture_units,
+      input.lab_units,
+      input.year_term,
+    );
+    if (unitValidationError) {
+      return { success: false, error: unitValidationError };
+    }
+
     const [result] = await sql<{ subjects_create: string }[]>`
       SELECT subjects_create(
                  ${input.curriculum || null},
@@ -2848,11 +2858,36 @@ export async function createSubjectsBatch(
   if (items.length === 0)
     return { success: true, results: [] as ImportBatchOutcome[] };
 
+  const validationResults: ImportBatchOutcome[] = [];
+  const validItems: { item: SubjectImportBatchItem; inputIndex: number }[] = [];
+  items.forEach((item, index) => {
+    const unitValidationError = validateSubjectUnitTotal(
+      item.lecture_units,
+      item.lab_units,
+      item.year_term,
+    );
+    if (unitValidationError) {
+      validationResults.push({
+        inputIndex: index + 1,
+        rowNum: item.rowNum,
+        success: false,
+        error: unitValidationError,
+      });
+      return;
+    }
+    validItems.push({ item, inputIndex: index + 1 });
+  });
+
+  if (validItems.length === 0) {
+    return { success: true, results: validationResults };
+  }
+
   try {
+    const itemsToCreate = validItems.map(({ item }) => item);
     const dbResults = await sql<ImportBatchDbResult[]>`
       SELECT *
       FROM public.subjects_import_batch(
-        ${sql.json(items as unknown as JSONValue)}::jsonb
+        ${sql.json(itemsToCreate as unknown as JSONValue)}::jsonb
       );
     `;
 
@@ -2860,7 +2895,7 @@ export async function createSubjectsBatch(
       dbResults
         .filter((result) => result.success)
         .map((result) => {
-          const item = items[result.input_index - 1];
+          const item = validItems[result.input_index - 1]?.item;
           if (!item) return Promise.resolve();
           return createLog(
             "",
@@ -2870,13 +2905,19 @@ export async function createSubjectsBatch(
         }),
     );
 
-    const results: ImportBatchOutcome[] = dbResults.map((result) => ({
-      inputIndex: result.input_index,
-      rowNum: result.row_num,
-      success: result.success,
-      ...(result.record_id ? { recordId: result.record_id } : {}),
-      ...(result.error ? { error: result.error } : {}),
-    }));
+    const results: ImportBatchOutcome[] = [
+      ...validationResults,
+      ...dbResults.map((result) => {
+        const validItem = validItems[result.input_index - 1];
+        return {
+          inputIndex: validItem?.inputIndex ?? result.input_index,
+          rowNum: validItem?.item.rowNum ?? result.row_num,
+          success: result.success,
+          ...(result.record_id ? { recordId: result.record_id } : {}),
+          ...(result.error ? { error: result.error } : {}),
+        };
+      }),
+    ].sort((left, right) => left.inputIndex - right.inputIndex);
 
     return { success: true, results };
   } catch (error) {
@@ -2896,6 +2937,17 @@ export async function updateSubject(
   input: Partial<SubjectInput>,
 ) {
   try {
+    if (input.lecture_units !== undefined && input.lab_units !== undefined) {
+      const unitValidationError = validateSubjectUnitTotal(
+        input.lecture_units,
+        input.lab_units,
+        input.year_term,
+      );
+      if (unitValidationError) {
+        return { success: false, error: unitValidationError };
+      }
+    }
+
     await sql`
       SELECT subjects_update(
                  ${subjectId},

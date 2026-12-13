@@ -306,3 +306,42 @@ export const parseYearSemester = (value: string): string => {
     const termNum = rawTermPart?.startsWith("Term ") ? rawTermPart.replace("Term ", "") : rawTermPart?.startsWith("Semester ") ? rawTermPart.replace("Semester ", "") : rawTermPart || "";
     return `${yearNum} - ${termNum}`;
 };
+
+export interface SubjectUnitLimit {
+    educationLevel: "SHS" | "Tertiary";
+    maxUnits: number;
+}
+
+export const getSubjectUnitLimit = (yearTerm?: string | null): SubjectUnitLimit | null => {
+    const yearPart = parseYearSemester(yearTerm || "")
+        .replace(/\s* -\s*/g, "-")
+        .split("-")[0];
+
+    if (["11", "12"].includes(yearPart)) {
+        return { educationLevel: "SHS", maxUnits: 18 };
+    }
+    if (["1", "2", "3", "4"].includes(yearPart)) {
+        return { educationLevel: "Tertiary", maxUnits: 5 };
+    }
+    return null;
+};
+
+export const validateSubjectUnitTotal = (
+    lectureUnits: number | null | undefined,
+    labUnits: number | null | undefined,
+    yearTerm?: string | null,
+): string | null => {
+    const limit = getSubjectUnitLimit(yearTerm);
+    if (!limit) return null;
+
+    const lecture = Number(lectureUnits ?? 0);
+    const laboratory = Number(labUnits ?? 0);
+    if (!Number.isFinite(lecture) || !Number.isFinite(laboratory) || lecture < 0 || laboratory < 0) {
+        return "Lecture and laboratory units must be valid non-negative numbers.";
+    }
+
+    if (lecture + laboratory > limit.maxUnits) {
+        return `The combined lecture and laboratory units cannot exceed ${limit.maxUnits} for ${limit.educationLevel}.`;
+    }
+    return null;
+};

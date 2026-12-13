@@ -76,7 +76,16 @@ import {
   SubjectAQClusterRecord,
 } from "@/app/actions/system";
 
-import { filterCurricula, filterCourseCode, filterSubjectCourseName, validateYearSemester, formatYearSemester, parseYearSemester } from "@/utils/validation";
+import {
+  filterCurricula,
+  filterCourseCode,
+  filterSubjectCourseName,
+  validateYearSemester,
+  formatYearSemester,
+  parseYearSemester,
+  getSubjectUnitLimit,
+  validateSubjectUnitTotal,
+} from "@/utils/validation";
 
 export interface ProgramRecord {
   program_code: string;
@@ -104,6 +113,24 @@ interface WorksheetWithValidation extends ExcelJS.Worksheet {
     add: (range: string, validation: DataValidationRule) => void;
   };
 }
+
+const addSubjectUnitLimitValidation = (worksheet: WorksheetWithValidation) => {
+  const yearTermCell = "$B2";
+  const lectureUnitsCell = "$G2";
+  const labUnitsCell = "$H2";
+  const maximumUnits = `IF(OR(LEFT(${yearTermCell},2)="11",LEFT(${yearTermCell},2)="12"),18,5)`;
+
+  worksheet.dataValidations.add("G2:H1000", {
+    type: "custom",
+    allowBlank: true,
+    formulae: [
+      `OR(AND(${yearTermCell}="",COUNTA(${lectureUnitsCell}:${labUnitsCell})=0),AND(OR(${lectureUnitsCell}="",ISNUMBER(${lectureUnitsCell})),OR(${labUnitsCell}="",ISNUMBER(${labUnitsCell})),${lectureUnitsCell}>=0,${labUnitsCell}>=0,SUM(${lectureUnitsCell},${labUnitsCell})<=${maximumUnits}))`,
+    ],
+    showErrorMessage: true,
+    errorTitle: "Invalid Course Units",
+    error: "Combined lecture and laboratory units must not exceed 5 for tertiary or 18 for SHS.",
+  });
+};
 
 const REQUIRED_HEADERS = [
   "Curriculum",
@@ -380,6 +407,20 @@ export default function SubjectsManagement() {
     return ["11", "12"].includes(selectedYear) ? "shs" as const : "tertiary" as const;
   }, [selectedYear]);
 
+  const subjectUnitLimit = getSubjectUnitLimit(selectedYear || selectedYearTerm);
+  const unitInputMax = subjectUnitLimit?.maxUnits;
+  const lectureUnitInputMax = unitInputMax === undefined
+    ? undefined
+    : Math.max(0, unitInputMax - (formData.lab_units ?? 0));
+  const labUnitInputMax = unitInputMax === undefined
+    ? undefined
+    : Math.max(0, unitInputMax - (formData.lecture_units ?? 0));
+  const unitTotalError = validateSubjectUnitTotal(
+    formData.lecture_units,
+    formData.lab_units,
+    selectedYear || selectedYearTerm,
+  );
+
   const semesterOptions = useMemo(() => {
     if (currentEduLevel === "shs") return ["All Year", "1", "2", "3", "4"];
     if (currentEduLevel === "tertiary") return ["All Year", "1", "2"];
@@ -645,7 +686,8 @@ export default function SubjectsManagement() {
       let numVal = parseFloat(value) || 0;
 
       if (numVal < 0) numVal = 0;
-      if (numVal > 8) numVal = 8;
+      const fieldMax = id === "lecture_units" ? lectureUnitInputMax : labUnitInputMax;
+      if (fieldMax !== undefined && numVal > fieldMax) numVal = fieldMax;
 
       if (id === "lecture_units") setLecUnitsError("");
       if (id === "lab_units") {
@@ -668,7 +710,7 @@ export default function SubjectsManagement() {
       ...prev,
       [id]: value || null,
     }));
-  }, []);
+  }, [lectureUnitInputMax, labUnitInputMax]);
 
   const handleCloseModals = useCallback(() => {
     setOpenAddModal(false);
@@ -717,14 +759,15 @@ export default function SubjectsManagement() {
     setCurriculaSearch(existingCurriculum?.curriculum_version ?? currVal);
     setIsNewCurriculum(currVal ? !existingCurriculum : false);
 
-    const labUnits = Math.min(Math.max(subject.lab_units ?? 0, 0), 8);
+    const unitMax = getSubjectUnitLimit(existingYearTerm)?.maxUnits ?? 8;
+    const labUnits = Math.min(Math.max(subject.lab_units ?? 0, 0), unitMax);
     setFormData({
       curriculum: currVal,
       program_code: subject.program_code ?? "",
       department: subject.department ?? "",
       course_code: subject.course_code || "",
       course_name: subject.course_name || "",
-      lecture_units: Math.min(Math.max(subject.lecture_units ?? 0, 0), 8),
+      lecture_units: Math.min(Math.max(subject.lecture_units ?? 0, 0), unitMax),
       lab_units: labUnits,
       lab_type: labUnits > 0 ? (subject.lab_type ?? null) : null,
       year_term: subject.year_term ?? null,
@@ -742,6 +785,16 @@ export default function SubjectsManagement() {
       !formData.course_name?.trim() ||
       !selectedYearTerm.trim()
     ) {
+      return;
+    }
+
+    const unitValidationError = validateSubjectUnitTotal(
+      formData.lecture_units,
+      formData.lab_units,
+      selectedYearTerm,
+    );
+    if (unitValidationError) {
+      triggerToast(unitValidationError, "error");
       return;
     }
 
@@ -777,6 +830,16 @@ export default function SubjectsManagement() {
       !formData.course_name?.trim() ||
       !selectedYearTerm.trim()
     ) {
+      return;
+    }
+
+    const unitValidationError = validateSubjectUnitTotal(
+      formData.lecture_units,
+      formData.lab_units,
+      selectedYearTerm,
+    );
+    if (unitValidationError) {
+      triggerToast(unitValidationError, "error");
       return;
     }
 
@@ -912,6 +975,8 @@ export default function SubjectsManagement() {
       });
     }
 
+    addSubjectUnitLimitValidation(worksheet);
+
     const buffer = await workbook.xlsx.writeBuffer();
     downloadWorkbook(buffer, "Subjects_Import_Template.xlsx");
     triggerToast("Blank Excel template downloaded successfully with combined Year/Semester dropdown!", "success");
@@ -987,6 +1052,8 @@ export default function SubjectsManagement() {
 
       // Format Year/Semester column as text to prevent Excel from auto-converting to dates
       worksheet.getColumn(2).numFmt = '@';
+
+      addSubjectUnitLimitValidation(worksheet);
 
       const buffer = await workbook.xlsx.writeBuffer();
       downloadWorkbook(buffer, `Subjects_Export_${new Date().toISOString().split("T")[0]}.xlsx`);
@@ -1222,6 +1289,17 @@ export default function SubjectsManagement() {
           return;
         }
 
+        const unitTotalValidationError = validateSubjectUnitTotal(
+          lecUnitsNum,
+          labUnitsNum,
+          combinedYearTerm,
+        );
+        if (unitTotalValidationError) {
+          appendImportLog(`Row ${rowNumber} (${rawCode}): Failed. ${unitTotalValidationError}`);
+          failCount++;
+          return;
+        }
+
         let matchedLabTypeId: string | null = null;
         if (labUnitsNum > 0) {
           if (!rawLabType) {
@@ -1349,8 +1427,9 @@ export default function SubjectsManagement() {
       Boolean(labUnitsError) ||
       Boolean(labTypeError) ||
       Boolean(yearLevelError) ||
-      Boolean(termError),
-    [formData, selectedYearTerm, curriculumError, programError, departmentError, courseCodeError, courseNameError, lecUnitsError, labUnitsError, labTypeError, yearLevelError, termError]);
+      Boolean(termError) ||
+      Boolean(unitTotalError),
+    [formData, selectedYearTerm, curriculumError, programError, departmentError, courseCodeError, courseNameError, lecUnitsError, labUnitsError, labTypeError, yearLevelError, termError, unitTotalError]);
 
   return (
     <div>
@@ -2132,12 +2211,14 @@ export default function SubjectsManagement() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label htmlFor="lecture_units">Lec Units (0 - 8)</Label>
+                <Label htmlFor="lecture_units">
+                  Lec Units{lectureUnitInputMax !== undefined ? ` (0 - ${lectureUnitInputMax})` : ""}
+                </Label>
                 <TextInput
                   id="lecture_units"
                   type="number"
                   min={0}
-                  max={8}
+                  max={lectureUnitInputMax}
                   step="0.5"
                   value={formData.lecture_units ?? 0}
                   onChange={handleInputChange}
@@ -2148,12 +2229,14 @@ export default function SubjectsManagement() {
                 )}
               </div>
               <div>
-                <Label htmlFor="lab_units">Lab Units (0 - 8)</Label>
+                <Label htmlFor="lab_units">
+                  Lab Units{labUnitInputMax !== undefined ? ` (0 - ${labUnitInputMax})` : ""}
+                </Label>
                 <TextInput
                   id="lab_units"
                   type="number"
                   min={0}
-                  max={8}
+                  max={labUnitInputMax}
                   step="0.5"
                   value={formData.lab_units ?? 0}
                   onChange={handleInputChange}
@@ -2164,6 +2247,7 @@ export default function SubjectsManagement() {
                 )}
               </div>
             </div>
+            {unitTotalError && <HelperText color="failure">{unitTotalError}</HelperText>}
 
             <div>
               <Label htmlFor="lab_type">Laboratory Type {(formData.lab_units ?? 0) > 0 ? "*" : ""}</Label>
@@ -2513,12 +2597,14 @@ export default function SubjectsManagement() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label htmlFor="lecture_units">Lec Units (0 - 8)</Label>
+                <Label htmlFor="lecture_units">
+                  Lec Units{lectureUnitInputMax !== undefined ? ` (0 - ${lectureUnitInputMax})` : ""}
+                </Label>
                 <TextInput
                   id="lecture_units"
                   type="number"
                   min={0}
-                  max={8}
+                  max={lectureUnitInputMax}
                   step="0.5"
                   value={formData.lecture_units ?? 0}
                   onChange={handleInputChange}
@@ -2529,12 +2615,14 @@ export default function SubjectsManagement() {
                 )}
               </div>
               <div>
-                <Label htmlFor="lab_units">Lab Units (0 - 8)</Label>
+                <Label htmlFor="lab_units">
+                  Lab Units{labUnitInputMax !== undefined ? ` (0 - ${labUnitInputMax})` : ""}
+                </Label>
                 <TextInput
                   id="lab_units"
                   type="number"
                   min={0}
-                  max={8}
+                  max={labUnitInputMax}
                   step="0.5"
                   value={formData.lab_units ?? 0}
                   onChange={handleInputChange}
@@ -2545,6 +2633,7 @@ export default function SubjectsManagement() {
                 )}
               </div>
             </div>
+            {unitTotalError && <HelperText color="failure">{unitTotalError}</HelperText>}
 
             <div>
               <Label htmlFor="lab_type">Laboratory Type {(formData.lab_units ?? 0) > 0 ? "*" : ""}</Label>
