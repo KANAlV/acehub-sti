@@ -1,5 +1,6 @@
 "use server";
 
+import { gzipSync } from "node:zlib";
 import type {
   CpSatBreakPeriod,
   CpSatRoomOption,
@@ -157,6 +158,7 @@ const MAX_CANDIDATES = 30_000;
 const MAX_SECTION_CONFLICT_GROUPS = 64;
 const MAX_SECTION_CONFLICT_GROUP_ID_LENGTH = 512;
 const MAX_REQUEST_BYTES = 10 * 1024 * 1024;
+const MAX_COMPRESSED_REQUEST_BYTES = 4 * 1024 * 1024;
 const VALID_DAYS = new Set([
   "Monday",
   "Tuesday",
@@ -165,6 +167,21 @@ const VALID_DAYS = new Set([
   "Friday",
   "Saturday",
 ]);
+
+function compressRequestPayload(payload: string): ArrayBuffer | undefined {
+  if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
+    return undefined;
+  }
+
+  const compressedBytes = gzipSync(payload);
+  if (compressedBytes.byteLength > MAX_COMPRESSED_REQUEST_BYTES) {
+    return undefined;
+  }
+
+  const compressedPayload = new ArrayBuffer(compressedBytes.byteLength);
+  new Uint8Array(compressedPayload).set(compressedBytes);
+  return compressedPayload;
+}
 
 function isValidCandidate(
   candidate: unknown,
@@ -1033,7 +1050,8 @@ export async function solveScheduleWithCpSat(
       ? { optimizeTeacherAssignments: true }
       : {}),
   });
-  if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
+  const compressedPayload = compressRequestPayload(payload);
+  if (!compressedPayload) {
     return {
       success: false,
       error: "The CP-SAT request exceeds the payload limit.",
@@ -1046,9 +1064,10 @@ export async function solveScheduleWithCpSat(
       cache: "no-store",
       headers: {
         "Content-Type": "application/json",
+        "Content-Encoding": "gzip",
         Authorization: `Bearer ${token}`,
       },
-      body: payload,
+      body: compressedPayload,
       signal: AbortSignal.timeout(CP_SAT_REQUEST_TIMEOUT_MS),
     });
     const body = (await response.json().catch(() => null)) as {
@@ -1249,7 +1268,8 @@ export async function getCpSatRecommendations(
     version: 1,
     diagnosisContext,
   });
-  if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
+  const compressedPayload = compressRequestPayload(payload);
+  if (!compressedPayload) {
     return undefined;
   }
 
@@ -1291,9 +1311,10 @@ export async function getCpSatRecommendations(
       cache: "no-store",
       headers: {
         "Content-Type": "application/json",
+        "Content-Encoding": "gzip",
         Authorization: `Bearer ${token}`,
       },
-      body: payload,
+      body: compressedPayload,
       signal: AbortSignal.timeout(CP_SAT_DIAGNOSIS_TIMEOUT_MS),
     });
     const body = (await response.json().catch(() => null)) as {
