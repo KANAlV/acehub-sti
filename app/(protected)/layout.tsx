@@ -76,7 +76,7 @@ interface UserPermissions {
   superuser: boolean;
 }
 
-const SESSION_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+const SESSION_INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 
 export default function ProtectedLayout({
   children,

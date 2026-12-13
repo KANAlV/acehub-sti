@@ -103,7 +103,7 @@ import { getScheduleGenerationErrorDetails } from "@/utils/scheduleGenerationErr
 import { parsePreassignmentGenerationConfig } from "@/utils/preassignmentTemplate";
 
 // Temporary overlap-only timetable preview; generation is not persisted.
-const testMode = true;
+const testMode = false;
 type TemplateGenerationConfig = NonNullable<
   ReturnType<typeof parsePreassignmentGenerationConfig>
 >;
@@ -1177,6 +1177,7 @@ export default function ScheduleManagement() {
 
     let isSuccess = false;
     let errorMessage = "";
+    let phaseFiveFallbackMessage: string | null = null;
     let entriesPayload: SaveScheduleEntryPayload[] = [];
     const copiedSectionSubjectKeys = new Set(
       copyEntriesToCarry.map(
@@ -1272,6 +1273,88 @@ export default function ScheduleManagement() {
             2,
             phaseOneSeedEntries,
           );
+          if (roomScheduleRes.success) {
+            const phaseTwoSeedEntries = roomScheduleRes.scheduleEntries;
+            setGenerationProgress(90);
+            setGenerationStatusText(
+              "limiting SHS classes to weekdays, 7:00 AM–6:00 PM",
+            );
+            roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
+              scheduleName,
+              curriculumIds,
+              tertiaryTerm,
+              teachersForGeneration ?? [],
+              sectionRes.sections,
+              allSubjects,
+              shsTerm,
+              testMode,
+              templateAssignments,
+              yearRoomPreferences,
+              allowSectionTeacherSwapping,
+              3,
+              phaseTwoSeedEntries,
+            );
+            if (roomScheduleRes.success) {
+              const phaseThreeSeedEntries = roomScheduleRes.scheduleEntries;
+              setGenerationProgress(94);
+              setGenerationStatusText("following configured break periods");
+              roomScheduleRes = await generateRoomAndClassSchedulesWithTeachers(
+                scheduleName,
+                curriculumIds,
+                tertiaryTerm,
+                teachersForGeneration ?? [],
+                sectionRes.sections,
+                allSubjects,
+                shsTerm,
+                testMode,
+                templateAssignments,
+                yearRoomPreferences,
+                allowSectionTeacherSwapping,
+                4,
+                phaseThreeSeedEntries,
+              );
+              if (roomScheduleRes.success) {
+                const phaseFourSeedEntries = roomScheduleRes.scheduleEntries;
+                setGenerationProgress(97);
+                setGenerationStatusText(
+                  "favoring selected year-level rooms while preserving break avoidance",
+                );
+                const phaseFiveResult =
+                  await generateRoomAndClassSchedulesWithTeachers(
+                    scheduleName,
+                    curriculumIds,
+                    tertiaryTerm,
+                    teachersForGeneration ?? [],
+                    sectionRes.sections,
+                    allSubjects,
+                    shsTerm,
+                    testMode,
+                    templateAssignments,
+                    yearRoomPreferences,
+                    allowSectionTeacherSwapping,
+                    5,
+                    phaseFourSeedEntries,
+                  );
+                if (phaseFiveResult.success) {
+                  roomScheduleRes = phaseFiveResult;
+                } else {
+                  phaseFiveFallbackMessage =
+                    phaseFiveResult.error ||
+                    "Phase 5 could not apply year-level room preferences.";
+                  console.warn(
+                    "Phase 5 did not return an improved schedule; retaining the valid Phase 4 schedule.",
+                    { error: phaseFiveFallbackMessage },
+                  );
+                  roomScheduleRes = {
+                    ...phaseFiveResult,
+                    success: true,
+                    scheduleEntries: phaseFourSeedEntries,
+                    error: undefined,
+                  };
+                }
+              }
+            }
+          }
         }
       }
       console.log(
@@ -1364,7 +1447,9 @@ export default function ScheduleManagement() {
         console.log("=== TEACHER PREFERENCE AUDIT (WITH TEACHERS) ===");
         console.table(preferenceAudit);
         console.log(
-          "Teacher preference audit is informational only; phased test generation does not enforce teacher preferences.",
+          phaseFiveFallbackMessage
+            ? "Phase 5 did not complete; the valid Phase 4 schedule is retained, so year-level room preferences were not applied. The other audit columns are informational for this staged solver run."
+            : "Phase 5 treats selected year-level room preferences as soft goals; the other audit columns are informational for this staged solver run.",
         );
       }
 
@@ -1427,7 +1512,9 @@ export default function ScheduleManagement() {
       if (isSuccess && newScheduleEntries.length > 0) {
         // Teachers are already assigned by generateRoomAndClassSchedulesWithTeachers
         setGenerationStatusText(
-          `Scheduled ${newScheduleEntries.length} entries with teachers assigned.`,
+          phaseFiveFallbackMessage
+            ? `Phase 5 could not apply the year-room preferences; retained the valid Phase 4 schedule with ${newScheduleEntries.length} entries.`
+            : `Scheduled ${newScheduleEntries.length} entries with teachers assigned.`,
         );
         setGenerationProgress(80);
 
@@ -1659,11 +1746,13 @@ export default function ScheduleManagement() {
       }
 
       setToastMessage(
-        willAssignRooms
-          ? "Rooms and class schedules generated successfully!"
-          : "Program sections and subject assignments generated successfully!",
+        phaseFiveFallbackMessage
+          ? "Schedule generated. Phase 5 preferences could not be applied, so the valid Phase 4 schedule was retained."
+          : willAssignRooms
+            ? "Rooms and class schedules generated successfully!"
+            : "Program sections and subject assignments generated successfully!",
       );
-      setToastType("success");
+      setToastType(phaseFiveFallbackMessage ? "warning" : "success");
       toastTimer();
       void getScheduleRecords();
     } else {

@@ -52,7 +52,6 @@ import {
   filterAlphaNoSpace,
   filterEmail,
   filterNumeric,
-  isValidMiddleName,
 } from "@/utils/validation";
 import { useMsal } from "@azure/msal-react";
 import {
@@ -190,7 +189,6 @@ export default function TeachersManagement() {
   const [editPscsIdError, setEditPscsIdError] = useState("");
   const [editTeacherCodeError, setEditTeacherCodeError] = useState("");
   const [editFNameError, setEditFNameError] = useState("");
-  const [editMNameError, setEditMNameError] = useState("");
   const [editSurnameError, setEditSurnameError] = useState("");
   const [editEmailError, setEditEmailError] = useState("");
   const [editDepartmentError, setEditDepartmentError] = useState("");
@@ -1129,7 +1127,6 @@ export default function TeachersManagement() {
     setEditPscsIdError("");
     setEditTeacherCodeError("");
     setEditFNameError("");
-    setEditMNameError("");
     setEditSurnameError("");
     setEditEmailError("");
     setEditDepartmentError("");
@@ -1239,12 +1236,6 @@ export default function TeachersManagement() {
         (department) => department.toLowerCase() === dept.trim().toLowerCase(),
       );
 
-      setEditMNameError(
-        isValidMiddleName(mname)
-          ? ""
-          : "Middle name must contain at least 2 letters; initials are not allowed.",
-      );
-
       if (!isValid && dept !== "") {
         setEditDepartmentError(
           "Invalid department code or department missing.",
@@ -1290,13 +1281,11 @@ export default function TeachersManagement() {
       !newPscsId.trim() ||
       !newTeacherCode.trim() ||
       !newFName.trim() ||
-      !isValidMiddleName(newMName) ||
       !newSurname.trim() ||
       !newDepartment.trim() ||
       !!editPscsIdError ||
       !!editTeacherCodeError ||
       !!editFNameError ||
-      !!editMNameError ||
       !!editSurnameError ||
       !!editEmailError ||
       !!editDepartmentError
@@ -1305,13 +1294,11 @@ export default function TeachersManagement() {
     newPscsId,
     newTeacherCode,
     newFName,
-    newMName,
     newSurname,
     newDepartment,
     editPscsIdError,
     editTeacherCodeError,
     editFNameError,
-    editMNameError,
     editSurnameError,
     editEmailError,
     editDepartmentError,
@@ -2597,7 +2584,7 @@ export default function TeachersManagement() {
             </div>
 
             <div>
-              <Label htmlFor="edit_m_name">Middle Name *</Label>
+              <Label htmlFor="edit_m_name">Middle Name</Label>
               <TextInput
                 id="edit_m_name"
                 value={newMName}
@@ -2606,24 +2593,11 @@ export default function TeachersManagement() {
                     .slice(0, 50)
                     .toUpperCase();
                   editMName(middleName);
-                  setEditMNameError(
-                    isValidMiddleName(middleName)
-                      ? ""
-                      : "Middle name must contain at least 2 letters; initials are not allowed.",
-                  );
                 }}
-                color={editMNameError ? "failure" : "gray"}
                 maxLength={50}
               />
-              <div className="mt-1 flex items-center justify-between">
-                {editMNameError ? (
-                  <HelperText color="failure">{editMNameError}</HelperText>
-                ) : (
-                  <span />
-                )}
-                <span className="text-xs text-gray-400 dark:text-gray-500">
-                  {newMName.length}/50
-                </span>
+              <div className="mt-1 text-right text-xs text-gray-400 dark:text-gray-500">
+                {newMName.length}/50
               </div>
             </div>
 

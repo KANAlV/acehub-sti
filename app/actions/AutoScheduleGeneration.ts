@@ -20,9 +20,11 @@ import sql from "@/lib/database";
 import {
   filterRoomsByTeacherPreference,
   findPreferredRoom,
+  findPreferredRooms,
   getTeacherPreferenceMatchScore,
   matchesSelectedTeacherOfferingPreferences,
   matchesSelectedTeacherTimePreference,
+  normalizeTeacherTimePreferences,
   type TeacherTimePreference,
 } from "@/utils/autoSchedulePreferences";
 import {
@@ -31,7 +33,10 @@ import {
   splitScheduleMeetingUnits,
   validateGeneratedSchedule,
 } from "@/utils/autoScheduleValidation";
-import { formatCpSatEntryDiagnostic } from "@/utils/scheduleGenerationErrors";
+import {
+  formatCpSatEntryDiagnostic,
+  getCpSatTeacherCapacityShortfallLines,
+} from "@/utils/scheduleGenerationErrors";
 import { buildTemplateTeacherBySectionSubject } from "@/utils/preassignmentTemplate";
 import {
   getFatigueRiskEntries,
@@ -97,6 +102,7 @@ import {
   formatSeedRoomTypeCapacityDiagnostic,
   getMaxCpSatCandidatesPerDay,
   getSeedRoomTypeCapacityDiagnostics,
+  type CpSatBreakPeriod,
   type CpSatRoomOption,
   type CpSatSchedulingEntry,
 } from "@/utils/cpSatSchedule";
@@ -2118,7 +2124,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
   }[] = [],
   yearRoomPreferences: YearRoomPreferences = {},
   allowSectionTeacherSwapping: boolean = false,
-  generationPhase: 0 | 1 | 2 = 0,
+  generationPhase: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 0,
   phaseZeroSeedEntries?: ScheduleEntry[],
 ): Promise<ScheduleAssignmentResult> {
   try {
@@ -3045,8 +3051,21 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         -1,
         1,
       );
+      if (testMode && generationPhase >= 4 && !breakPeriodsResult?.success) {
+        throw new Error(
+          breakPeriodsResult?.error ||
+            `Failed to fetch break periods for Phase ${generationPhase}.`,
+        );
+      }
       const breakPeriods: BreakPeriodRecord[] =
         (breakPeriodsResult?.data as BreakPeriodRecord[]) || [];
+      const cpSatBreakPeriods: CpSatBreakPeriod[] = breakPeriods.map(
+        (breakPeriod) => ({
+          dayOfWeek: Number(breakPeriod.day_of_week),
+          startMinute: timeToMinutes(breakPeriod.start_time),
+          endMinute: timeToMinutes(breakPeriod.end_time),
+        }),
+      );
       const lecRoomTypeResult = await fetchLecRoomID();
       const lectureRoomTypeId =
         lecRoomTypeResult.success && lecRoomTypeResult.data
@@ -3425,11 +3444,27 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             generationPhase >= 1 && phaseZeroSeedEntries?.length
               ? phaseZeroSeedEntries
               : preferredRoomEntries,
-          isShs: testMode ? () => false : isShsCpSatEntry,
+          isShs:
+            testMode && generationPhase < 3 ? () => false : isShsCpSatEntry,
           overlapOnly: testMode,
           isCandidateAllowed:
             testMode && generationPhase >= 1
               ? (entry, day, startTime, endTime) => {
+                  if (
+                    generationPhase >= 3 &&
+                    isShsCpSatEntry(entry) &&
+                    (![
+                      "Monday",
+                      "Tuesday",
+                      "Wednesday",
+                      "Thursday",
+                      "Friday",
+                    ].includes(day) ||
+                      startTime < "07:00" ||
+                      endTime > "18:00")
+                  ) {
+                    return false;
+                  }
                   const teacherIds =
                     getSectionSwapTeacherOptions(entry) ??
                     (entry.teacherId ? [entry.teacherId] : []);
@@ -3515,9 +3550,11 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           isBreakTime: testMode
             ? () => false
             : cpSatPlacementOptions.isBreakTime,
+          breakPeriods:
+            testMode && generationPhase >= 4 ? cpSatBreakPeriods : undefined,
           roomPoolMode: testMode,
           getRequiredRoomTypeId: (entry) =>
-            testMode && generationPhase === 2
+            testMode && generationPhase >= 2
               ? entry.componentType === "LECTURE"
                 ? lectureRoomTypeId
                 : (subjectsById.get(entry.subjectId)?.lab_type ?? null)
@@ -3527,7 +3564,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
             const rooms = roomsResult.data as RoomForGeneration[];
             const compatibleRooms =
-              generationPhase === 2
+              generationPhase >= 2
                 ? filterRoomsByRequiredComponentType(
                     entry.componentType,
                     rooms,
@@ -3606,6 +3643,66 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           entry,
         ]),
       );
+      const yearRoomPreferenceIdsByEntry = Object.fromEntries(
+        cpSatEntries.flatMap((entry) => {
+          const requiredEntry = requiredRoomTypeEntriesById.get(entry.id);
+          if (requiredEntry?.componentType !== "LECTURE") return [];
+
+          const preferredRoomIds = [
+            ...(getYearRoomPreferenceIds(
+              yearRoomPreferences,
+              subjectsById.get(requiredEntry.subjectId)?.year_term,
+            ) ?? []),
+          ].filter((roomId) => roomPool.some((room) => room.roomId === roomId));
+          return preferredRoomIds.length > 0
+            ? [[entry.id, preferredRoomIds] as const]
+            : [];
+        }),
+      );
+      const teacherPreferencesByEntry = Object.fromEntries(
+        cpSatEntries.flatMap((entry) => {
+          const teacherIds = [
+            ...new Set(
+              entry.teacherOptions?.length
+                ? entry.teacherOptions
+                : entry.teacherId
+                  ? [entry.teacherId]
+                  : [],
+            ),
+          ];
+          const preferencesByTeacher = Object.fromEntries(
+            teacherIds.flatMap((teacherId) => {
+              const preferences = teacherInfoMap.get(teacherId)?.preferences;
+              if (!preferences) return [];
+
+              const preferredRoomIds = findPreferredRooms(
+                roomsResult.data as RoomForGeneration[],
+                preferences.preferred_rooms,
+              ).map((room) => room.room_id);
+              const preferredTimeWindows = normalizeTeacherTimePreferences(
+                preferences.preferred_times,
+              );
+              if (
+                preferredRoomIds.length === 0 &&
+                preferredTimeWindows.length === 0
+              ) {
+                return [];
+              }
+
+              return [
+                [
+                  teacherId,
+                  { preferredRoomIds, preferredTimeWindows },
+                ] as const,
+              ];
+            }),
+          );
+
+          return Object.keys(preferencesByTeacher).length > 0
+            ? [[entry.id, preferencesByTeacher] as const]
+            : [];
+        }),
+      );
       const unconfiguredRoomTypeEntryIds: string[] = [];
       const roomTypeDiagnosticEntries = cpSatEntries.map((entry) => {
         const requiredEntry = requiredRoomTypeEntriesById.get(entry.id);
@@ -3624,7 +3721,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       });
       const roomTypePreflight = testMode
         ? {
-            roomTypesEnforcedInCurrentPhase: generationPhase === 2,
+            roomTypesEnforcedInCurrentPhase: generationPhase >= 2,
             capacity: getSeedRoomTypeCapacityDiagnostics(
               roomTypeDiagnosticEntries,
               roomPool,
@@ -3638,7 +3735,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
         return [
           roomTypePreflight.roomTypesEnforcedInCurrentPhase
-            ? "Phase 2 room-type seed check only. It uses one lowest-penalty candidate per meeting; it does not try alternate days or times."
+            ? `Phase ${generationPhase} room-type seed check only. It uses one lowest-penalty candidate per meeting; it does not try alternate days or times.`
             : `Phase ${generationPhase} does not enforce room-type matching, so these figures cannot explain its failure. They use one lowest-penalty candidate per meeting and do not try alternate days or times.`,
           ...roomTypePreflight.capacity.map(
             formatSeedRoomTypeCapacityDiagnostic,
@@ -3873,13 +3970,45 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         entries: CpSatSchedulingEntry[],
         solveDeadline?: number,
         solveOverrides?: {
-          phase?: 0 | 1 | 2;
+          phase?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
           maxSolveTimeSeconds?: number;
         },
       ) => {
         const requestPhase = testMode
           ? (solveOverrides?.phase ?? generationPhase)
           : 0;
+        const getBreakPeriodOption = () =>
+          requestPhase >= 4 ? { breakPeriods: cpSatBreakPeriods } : {};
+        const getRoomPreferenceOption = (
+          solveEntries: CpSatSchedulingEntry[],
+        ) => {
+          if (requestPhase !== 5 && requestPhase !== 6) return {};
+
+          return {
+            yearRoomPreferenceIdsByEntry: Object.fromEntries(
+              solveEntries.flatMap((entry) => {
+                const preferredRoomIds = yearRoomPreferenceIdsByEntry[entry.id];
+                return preferredRoomIds?.length
+                  ? [[entry.id, preferredRoomIds] as const]
+                  : [];
+              }),
+            ),
+          };
+        };
+        const getTeacherPreferenceOption = (
+          solveEntries: CpSatSchedulingEntry[],
+        ) => {
+          if (requestPhase !== 6) return {};
+
+          return {
+            teacherPreferencesByEntry: Object.fromEntries(
+              solveEntries.flatMap((entry) => {
+                const preferences = teacherPreferencesByEntry[entry.id];
+                return preferences ? [[entry.id, preferences] as const] : [];
+              }),
+            ),
+          };
+        };
         const requestSearchProgress = testMode && requestPhase > 0;
         const getSolveTimeLimitOption = () => {
           const limits = [
@@ -3944,6 +4073,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
                 overlapOnly: testMode,
                 phase: requestPhase,
                 ...(testMode ? { roomPool } : {}),
+                ...getBreakPeriodOption(),
+                ...getRoomPreferenceOption(entries),
+                ...getTeacherPreferenceOption(entries),
                 ...(requestSearchProgress ? { logSearchProgress: true } : {}),
                 ...getSolveTimeLimitOption(),
               },
@@ -3959,6 +4091,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
                 overlapOnly: testMode,
                 phase: requestPhase,
                 ...(testMode ? { roomPool } : {}),
+                ...getBreakPeriodOption(),
+                ...getRoomPreferenceOption(fixedEntries),
+                ...getTeacherPreferenceOption(fixedEntries),
                 ...(requestSearchProgress ? { logSearchProgress: true } : {}),
                 ...getSolveTimeLimitOption(),
               },
@@ -3980,6 +4115,8 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               overlapOnly: testMode,
               phase: requestPhase,
               ...(testMode ? { roomPool } : {}),
+              ...getBreakPeriodOption(),
+              ...getRoomPreferenceOption(fixedEntries),
               ...(requestSearchProgress ? { logSearchProgress: true } : {}),
               ...getSolveTimeLimitOption(),
             },
@@ -3999,6 +4136,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               overlapOnly: testMode,
               phase: testMode ? (solveOverrides?.phase ?? generationPhase) : 0,
               ...(testMode ? { roomPool } : {}),
+              ...getBreakPeriodOption(),
               ...getSolveTimeLimitOption(),
             },
           );
@@ -4017,6 +4155,20 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       let candidateExpansionAttempted = false;
       const phaseTwoDeadline =
         testMode && generationPhase === 2 ? Date.now() + 240_000 : undefined;
+      const phaseThreeDeadline =
+        testMode && generationPhase === 3 ? Date.now() + 240_000 : undefined;
+      const phaseFourDeadline =
+        testMode && generationPhase === 4 ? Date.now() + 30_000 : undefined;
+      const phaseFiveDeadline =
+        testMode && generationPhase === 5 ? Date.now() + 90_000 : undefined;
+      const phaseSixDeadline =
+        testMode && generationPhase === 6 ? Date.now() + 90_000 : undefined;
+      const solveDeadline =
+        phaseTwoDeadline ??
+        phaseThreeDeadline ??
+        phaseFourDeadline ??
+        phaseFiveDeadline ??
+        phaseSixDeadline;
       let cpSatResult: CpSatSolveResult;
       let phaseTwoSeedTimeEntries: CpSatSchedulingEntry[] | null = null;
       let phaseTwoSeedTimeResult: CpSatSolveResult | undefined;
@@ -4071,15 +4223,15 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           cpSatResult = await solveCandidateSet(cpSatEntries, phaseTwoDeadline);
         }
       } else {
-        cpSatResult = await solveCandidateSet(cpSatEntries);
+        cpSatResult = await solveCandidateSet(cpSatEntries, solveDeadline);
       }
       if (
         cpSatResult.status === "INFEASIBLE" &&
-        (phaseTwoDeadline === undefined || Date.now() < phaseTwoDeadline)
+        (solveDeadline === undefined || Date.now() < solveDeadline)
       ) {
         candidateExpansionAttempted = true;
         cpSatEntries = buildCpSatEntries(maxCandidatesPerDayLimit, 4);
-        cpSatResult = await solveCandidateSet(cpSatEntries, phaseTwoDeadline);
+        cpSatResult = await solveCandidateSet(cpSatEntries, solveDeadline);
       }
       if (
         phaseTwoDeadline !== undefined &&
@@ -4160,6 +4312,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           });
         const baseError =
           cpSatResult.error || "CP-SAT did not return a schedule.";
+        const teacherCapacityShortfallLines =
+          getCpSatTeacherCapacityShortfallLines(
+            baseError,
+            (teacherId) =>
+              teacherInfoMap.get(teacherId)?.full_name ?? undefined,
+          );
         const constraintLabels = {
           "teacher-availability": "teacher availability",
           "section-overlap": "section non-overlap",
@@ -4249,6 +4407,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         }
         const recommendationLines = [
           ...getRoomTypePreflightLines(),
+          ...teacherCapacityShortfallLines,
           ...(diagnosticConflictCountLine ? [diagnosticConflictCountLine] : []),
           ...constraintCheckLines,
           ...(phaseTwoRoomTypeWhatIf
@@ -4326,7 +4485,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         ].join("\n\n");
         console.error("CP-SAT schedule generation failed.", {
           phase: testMode ? generationPhase : null,
-          phaseIsFinal: !testMode || generationPhase === 2,
+          phaseIsFinal: !testMode || generationPhase === 6,
           status: cpSatResult.status ?? "UNKNOWN",
           candidateExpansionAttempted,
           diagnosticConflictingEntryCount:
@@ -4416,7 +4575,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         hasBlockingGeneratedScheduleIssues(cpSatValidation);
       const cpSatFatigueRisk = getFatigueRiskEntries(optimizedEntries);
       if (cpSatFatigueRisk.length > 0) {
-        const isIntermediateTestPhase = testMode && generationPhase < 2;
+        const isIntermediateTestPhase = testMode && generationPhase < 5;
         console.warn(
           isIntermediateTestPhase
             ? `Phase ${generationPhase} seed schedule has teacher fatigue-risk placements; passing it to the next phase.`
@@ -4456,7 +4615,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         };
       }
 
-      const isIntermediateTestPhase = testMode && generationPhase < 2;
+      const isIntermediateTestPhase = testMode && generationPhase < 5;
       console.info(
         isIntermediateTestPhase
           ? `CP-SAT phase ${generationPhase} seed schedule accepted for the next phase`

@@ -22,6 +22,43 @@ export function formatCpSatEntryDiagnostic({
   return `${sectionCode}: ${courseCode} — ${courseName} (${componentType.toLowerCase()}; teacher: ${teacherName}; ${availableCandidates}/${candidateCount} candidate placements available; entry: ${displayEntryId})`;
 }
 
+export function getCpSatTeacherCapacityShortfallLines(
+  error: unknown,
+  getTeacherName: (teacherId: string) => string | undefined,
+): string[] {
+  const message =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : "";
+  const shortfallPattern =
+    /Teacher\s+([^\s:]+):\s*CAPACITY SHORTFALL\s*[—-]\s*(\d+) minutes are required, but the submitted candidates expose only (\d+) resource-minutes across (\d+) reachable half-hour cells/gi;
+  const shortfallLinesByTeacher = new Map<string, string>();
+  const formatMinutes = (minutes: number) =>
+    `${minutes.toLocaleString("en-US")} minutes${minutes % 60 === 0 ? ` (${minutes / 60} hours)` : ""}`;
+
+  for (const match of message.matchAll(shortfallPattern)) {
+    const [
+      ,
+      teacherId,
+      requiredMinutesValue,
+      availableMinutesValue,
+      cellCountValue,
+    ] = match;
+    const teacherName = getTeacherName(teacherId);
+    const requiredMinutes = Number(requiredMinutesValue);
+    const availableMinutes = Number(availableMinutesValue);
+    const cellCount = Number(cellCountValue);
+    shortfallLinesByTeacher.set(
+      teacherId,
+      `Teacher ${teacherName || teacherId} has an availability capacity shortfall: ${formatMinutes(requiredMinutes)} required, but only ${formatMinutes(availableMinutes)} are reachable across ${cellCount} half-hour cells.`,
+    );
+  }
+
+  return [...shortfallLinesByTeacher.values()];
+}
+
 export function getFriendlyScheduleGenerationError(error: unknown): string {
   const message =
     typeof error === "string"
@@ -98,6 +135,13 @@ export function getFriendlyScheduleGenerationError(error: unknown): string {
 
   if (normalizedMessage.includes("generated scheduling model as invalid")) {
     return "The scheduler generated a model that CP-SAT could not validate. Please contact your schedule administrator.";
+  }
+
+  const capacityShortfallMatch = message.match(
+    /CAPACITY SHORTFALL\s*[—-]\s*(\d+) minutes are required, but the submitted candidates expose only (\d+) resource-minutes across (\d+) reachable half-hour cells/i,
+  );
+  if (capacityShortfallMatch) {
+    return "The submitted scheduling candidates cannot meet one or more teachers' availability capacity. See Constraint diagnosis for each affected teacher and their required versus reachable time.";
   }
 
   if (normalizedMessage.includes("did not find a feasible schedule")) {

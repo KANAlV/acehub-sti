@@ -1,6 +1,7 @@
 "use server";
 
 import type {
+  CpSatBreakPeriod,
   CpSatRoomOption,
   CpSatPlacementCandidate,
   CpSatSchedulingEntry,
@@ -20,10 +21,31 @@ export interface CpSatSolveResult {
   status?: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE" | "UNKNOWN" | "MODEL_INVALID";
   assignments?: CpSatScheduleAssignment[];
   objective?: number;
+  yearRoomPreferenceMatches?: number;
+  yearRoomPreferenceMisses?: number;
+  teacherRoomPreferenceMatches?: number;
+  teacherRoomPreferenceMisses?: number;
+  teacherTimePreferenceMatches?: number;
+  teacherTimePreferenceMisses?: number;
+  teacherPreferenceSlotCollisions?: number;
   entryDiagnostics?: CpSatEntryDiagnostics;
   diagnosisContext?: CpSatDiagnosisContext;
   error?: string;
 }
+
+export interface CpSatTeacherPreference {
+  preferredRoomIds: string[];
+  preferredTimeWindows: {
+    day: string;
+    startMinute: number;
+    endMinute: number;
+  }[];
+}
+
+export type CpSatTeacherPreferencesByEntry = Record<
+  string,
+  Record<string, CpSatTeacherPreference>
+>;
 
 export interface CpSatEntryDiagnostic {
   id: string;
@@ -127,7 +149,7 @@ export type CpSatTeacherEmploymentCategories = Record<
   TeacherEmploymentCategory
 >;
 
-const DEFAULT_SOLVER_URL = "http://localhost:3001"; //"https://cp-sat-acehub.vercel.app";
+const DEFAULT_SOLVER_URL = "https://cp-sat-acehub.vercel.app";
 const CP_SAT_REQUEST_TIMEOUT_MS = 300_000;
 const CP_SAT_DIAGNOSIS_TIMEOUT_MS = 60_000;
 const MAX_ENTRIES = 1_000;
@@ -587,8 +609,11 @@ export async function solveScheduleWithCpSat(
     optimizeTeacherAssignments?: boolean;
     teacherEmploymentCategories?: CpSatTeacherEmploymentCategories;
     overlapOnly?: boolean;
-    phase?: 0 | 1 | 2;
+    phase?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
     roomPool?: CpSatRoomOption[];
+    breakPeriods?: CpSatBreakPeriod[];
+    yearRoomPreferenceIdsByEntry?: Record<string, string[]>;
+    teacherPreferencesByEntry?: CpSatTeacherPreferencesByEntry;
     solveTimeLimitSeconds?: number;
     logSearchProgress?: boolean;
   } = {},
@@ -607,8 +632,57 @@ export async function solveScheduleWithCpSat(
   const ids = new Set<string>();
   const teacherIds = new Set<string>();
   const roomPool = options.roomPool;
-  const maxSolveTimeSecondsByPhase = { 0: 60, 1: 90, 2: 240 } as const;
+  const maxSolveTimeSecondsByPhase = {
+    0: 60,
+    1: 90,
+    2: 240,
+    3: 240,
+    4: 30,
+    5: 90,
+    6: 90,
+  } as const;
   const phase = options.phase ?? 0;
+  const breakPeriods = options.breakPeriods;
+  const yearRoomPreferenceIdsByEntry = options.yearRoomPreferenceIdsByEntry;
+  const teacherPreferencesByEntry = options.teacherPreferencesByEntry;
+  const roomIds = new Set(
+    Array.isArray(roomPool) ? roomPool.map((room) => room?.roomId) : [],
+  );
+  if (
+    ((phase === 4 || phase === 5 || phase === 6) &&
+      (!options.overlapOnly || !roomPool || !Array.isArray(breakPeriods))) ||
+    (phase !== 4 && phase !== 5 && phase !== 6 && breakPeriods !== undefined) ||
+    ((phase === 5 || phase === 6) &&
+      (!yearRoomPreferenceIdsByEntry ||
+        typeof yearRoomPreferenceIdsByEntry !== "object" ||
+        Array.isArray(yearRoomPreferenceIdsByEntry))) ||
+    (phase !== 5 && phase !== 6 && yearRoomPreferenceIdsByEntry !== undefined) ||
+    (phase === 6 &&
+      (!teacherPreferencesByEntry ||
+        typeof teacherPreferencesByEntry !== "object" ||
+        Array.isArray(teacherPreferencesByEntry))) ||
+    (phase !== 6 && teacherPreferencesByEntry !== undefined) ||
+    (breakPeriods !== undefined &&
+      (breakPeriods.length > 512 ||
+        !breakPeriods.every(
+          (period) =>
+            period &&
+            Number.isInteger(period.dayOfWeek) &&
+            period.dayOfWeek >= 0 &&
+            period.dayOfWeek <= 7 &&
+            Number.isInteger(period.startMinute) &&
+            period.startMinute >= 0 &&
+            period.startMinute < 24 * 60 &&
+            Number.isInteger(period.endMinute) &&
+            period.endMinute > period.startMinute &&
+            period.endMinute <= 24 * 60,
+        )))
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid break-period data.",
+    };
+  }
   if (
     options.solveTimeLimitSeconds !== undefined &&
     (!Number.isInteger(options.solveTimeLimitSeconds) ||
@@ -670,6 +744,9 @@ export async function solveScheduleWithCpSat(
           !entry.requiredRoomTypeId ||
           entry.requiredRoomTypeId.length > 128)) ||
       (entry.isShs !== undefined && typeof entry.isShs !== "boolean") ||
+      (entry.componentType !== undefined &&
+        entry.componentType !== "LECTURE" &&
+        entry.componentType !== "LABORATORY") ||
       (entry.sectionConflictGroups !== undefined &&
         (!Array.isArray(entry.sectionConflictGroups) ||
           entry.sectionConflictGroups.length > MAX_SECTION_CONFLICT_GROUPS ||
@@ -698,6 +775,13 @@ export async function solveScheduleWithCpSat(
         (candidate) =>
           isValidCandidate(candidate) &&
           candidate.startMinute + entry.durationMinutes <= 22 * 60 &&
+          (options.overlapOnly !== true ||
+            phase < 3 ||
+            !entry.isShs ||
+            (candidate.day !== "Saturday" &&
+              candidate.day !== "Sunday" &&
+              candidate.startMinute >= 7 * 60 &&
+              candidate.startMinute + entry.durationMinutes <= 18 * 60)) &&
           (options.overlapOnly ||
             !entry.isShs ||
             candidate.startMinute + entry.durationMinutes <= 18 * 60) &&
@@ -785,6 +869,86 @@ export async function solveScheduleWithCpSat(
       error: "The CP-SAT request has invalid room type data.",
     };
   }
+  if (
+    yearRoomPreferenceIdsByEntry !== undefined &&
+    Object.entries(yearRoomPreferenceIdsByEntry).some(
+      ([entryId, preferredRoomIds]) =>
+        !ids.has(entryId) ||
+        entries.find((entry) => entry.id === entryId)?.componentType !==
+          "LECTURE" ||
+        !Array.isArray(preferredRoomIds) ||
+        preferredRoomIds.length > 512 ||
+        new Set(preferredRoomIds).size !== preferredRoomIds.length ||
+        preferredRoomIds.some(
+          (roomId) =>
+            typeof roomId !== "string" ||
+            roomId.length === 0 ||
+            roomId.length > 128 ||
+            !roomIds.has(roomId),
+        ),
+    )
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid year room preferences.",
+    };
+  }
+  if (
+    teacherPreferencesByEntry !== undefined &&
+    Object.entries(teacherPreferencesByEntry).some(
+      ([entryId, preferencesByTeacher]) => {
+        const entry = entries.find((item) => item.id === entryId);
+        const allowedTeacherIds = new Set(
+          entry?.teacherOptions ?? (entry?.teacherId ? [entry.teacherId] : []),
+        );
+        return (
+          !entry ||
+          !preferencesByTeacher ||
+          typeof preferencesByTeacher !== "object" ||
+          Array.isArray(preferencesByTeacher) ||
+          Object.keys(preferencesByTeacher).length === 0 ||
+          Object.entries(preferencesByTeacher).some(
+            ([teacherId, preferences]) =>
+              !allowedTeacherIds.has(teacherId) ||
+              !preferences ||
+              typeof preferences !== "object" ||
+              !Array.isArray(preferences.preferredRoomIds) ||
+              preferences.preferredRoomIds.length > 512 ||
+              new Set(preferences.preferredRoomIds).size !==
+                preferences.preferredRoomIds.length ||
+              preferences.preferredRoomIds.some(
+                (roomId) =>
+                  typeof roomId !== "string" ||
+                  roomId.length === 0 ||
+                  roomId.length > 128 ||
+                  !roomIds.has(roomId),
+              ) ||
+              !Array.isArray(preferences.preferredTimeWindows) ||
+              preferences.preferredTimeWindows.length > 128 ||
+              preferences.preferredTimeWindows.some(
+                (window) =>
+                  !window ||
+                  typeof window.day !== "string" ||
+                  !VALID_DAYS.has(window.day) ||
+                  !Number.isInteger(window.startMinute) ||
+                  window.startMinute < 0 ||
+                  window.startMinute >= 24 * 60 ||
+                  !Number.isInteger(window.endMinute) ||
+                  window.endMinute <= window.startMinute ||
+                  window.endMinute > 24 * 60,
+              ) ||
+              (preferences.preferredRoomIds.length === 0 &&
+                preferences.preferredTimeWindows.length === 0),
+          )
+        );
+      },
+    )
+  ) {
+    return {
+      success: false,
+      error: "The CP-SAT request has invalid teacher preferences.",
+    };
+  }
   for (const teacherId of teacherIds) {
     const windows = teacherAvailability[teacherId];
     if (
@@ -855,6 +1019,9 @@ export async function solveScheduleWithCpSat(
       ? { solveTimeLimitSeconds: options.solveTimeLimitSeconds }
       : {}),
     ...(options.logSearchProgress ? { logSearchProgress: true } : {}),
+    ...(phase === 4 || phase === 5 || phase === 6 ? { breakPeriods } : {}),
+    ...(phase === 5 || phase === 6 ? { yearRoomPreferenceIdsByEntry } : {}),
+    ...(phase === 6 ? { teacherPreferencesByEntry } : {}),
     entries,
     ...(roomPool ? { rooms: roomPool } : {}),
     teacherAvailability,

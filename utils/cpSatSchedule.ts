@@ -4,6 +4,44 @@ export interface CpSatRoomOption {
   roomTypeId?: string | null;
 }
 
+export interface CpSatBreakPeriod {
+  dayOfWeek: number;
+  startMinute: number;
+  endMinute: number;
+}
+
+const DAY_OF_WEEK_BY_NAME: Record<string, number> = {
+  Monday: 1,
+  Tuesday: 2,
+  Wednesday: 3,
+  Thursday: 4,
+  Friday: 5,
+  Saturday: 6,
+};
+
+export function isPlacementDuringBreakPeriod(
+  day: string,
+  startMinute: number,
+  durationMinutes: number,
+  breakPeriods: readonly CpSatBreakPeriod[],
+): boolean {
+  const dayOfWeek = DAY_OF_WEEK_BY_NAME[day];
+  if (dayOfWeek === undefined) return false;
+
+  const endMinute = startMinute + durationMinutes;
+  return breakPeriods.some((breakPeriod) => {
+    const appliesToDay =
+      breakPeriod.dayOfWeek === 0 ||
+      breakPeriod.dayOfWeek === dayOfWeek ||
+      (breakPeriod.dayOfWeek === 7 && dayOfWeek <= 5);
+    return (
+      appliesToDay &&
+      startMinute < breakPeriod.endMinute &&
+      endMinute > breakPeriod.startMinute
+    );
+  });
+}
+
 export interface CpSatPlacementCandidate {
   day: string;
   startMinute: number;
@@ -20,6 +58,7 @@ export interface CpSatPlacementCandidate {
 export interface CpSatSchedulingEntry {
   id: string;
   sectionCode: string;
+  componentType?: "LECTURE" | "LABORATORY";
   isShs?: boolean;
   sectionConflictGroups?: string[];
   subjectId: string;
@@ -236,6 +275,7 @@ interface BuildCpSatCandidatesOptions<T extends CpSatEntryLike> {
     endTime: string,
   ) => boolean;
   isBreakTime: (day: string, startTime: string, endTime: string) => boolean;
+  breakPeriods?: readonly CpSatBreakPeriod[];
   getRooms: (entry: T) => readonly CpSatRoomOption[];
   getPreferencePenalty: (entry: T, teacherId: string | null) => number;
   getTeacherOptions?: (entry: T) => readonly string[] | undefined;
@@ -337,8 +377,18 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
           options.overlapOnly ||
           options.isTimeAllowed(entry, day, startTime, endTime);
         if (!timeAllowed) continue;
+        const overlapsConfiguredBreak = Boolean(
+          options.breakPeriods &&
+          isPlacementDuringBreakPeriod(
+            day,
+            startMinute,
+            durationMinutes,
+            options.breakPeriods,
+          ),
+        );
         const breakPenalty =
-          !options.overlapOnly && options.isBreakTime(day, startTime, endTime)
+          overlapsConfiguredBreak ||
+          (!options.overlapOnly && options.isBreakTime(day, startTime, endTime))
             ? OPTIONAL_BREAK_PENALTY
             : 0;
 
@@ -477,22 +527,47 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
       }
 
       const isBreakCandidate = (candidate: CpSatPlacementCandidate) =>
+        (options.breakPeriods !== undefined &&
+          isPlacementDuringBreakPeriod(
+            candidate.day,
+            candidate.startMinute,
+            durationMinutes,
+            options.breakPeriods,
+          )) ||
         options.isBreakTime(
-          day,
+          candidate.day,
           formatTime(candidate.startMinute),
           formatTime(candidate.startMinute + durationMinutes),
         );
-      if (
-        !dayCandidates.some(isBreakCandidate) &&
-        dayCandidates.length < maxCandidatesPerDay
-      ) {
+      if (!dayCandidates.some(isBreakCandidate)) {
         const bestBreakCandidate = timeGroups
           .flat()
           .find(
             (candidate) =>
               isBreakCandidate(candidate) && !dayCandidates.includes(candidate),
           );
-        if (bestBreakCandidate) dayCandidates.push(bestBreakCandidate);
+        if (bestBreakCandidate) {
+          let lastNonBreakIndex = -1;
+          for (
+            let candidateIndex = dayCandidates.length - 1;
+            candidateIndex >= 0;
+            candidateIndex--
+          ) {
+            if (!isBreakCandidate(dayCandidates[candidateIndex])) {
+              lastNonBreakIndex = candidateIndex;
+              break;
+            }
+          }
+          if (
+            dayCandidates.length >= maxCandidatesPerDay &&
+            dayCandidates.length > 1 &&
+            lastNonBreakIndex > 0
+          ) {
+            dayCandidates[lastNonBreakIndex] = bestBreakCandidate;
+          } else {
+            dayCandidates.push(bestBreakCandidate);
+          }
+        }
       }
       dayGroups.push(dayCandidates);
     }
@@ -501,6 +576,10 @@ export function buildCpSatSchedulingEntries<T extends CpSatEntryLike>(
     return {
       id: getComponentKey(entry),
       sectionCode: entry.sectionCode,
+      ...(entry.componentType === "LECTURE" ||
+      entry.componentType === "LABORATORY"
+        ? { componentType: entry.componentType }
+        : {}),
       isShs: options.isShs?.(entry) ?? entry.isShs ?? false,
       subjectId: entry.subjectId,
       teacherId: entry.teacherId,

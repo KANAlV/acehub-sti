@@ -8,6 +8,21 @@ export interface AutoScheduleTeacherPreferences {
 export type TeacherTimePreference =
   string | { day: string; start_time: string; end_time: string };
 
+export interface NormalizedTeacherTimePreference {
+  day: string;
+  startMinute: number;
+  endMinute: number;
+}
+
+const preferenceDays = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
 function parsePreferenceTime(value: string): number | null {
   const match = value.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return null;
@@ -156,6 +171,56 @@ export function matchesSelectedTeacherTimePreference(
       preferenceEnd >= end
     );
   });
+}
+
+export function normalizeTeacherTimePreferences(
+  preferredTimes: readonly TeacherTimePreference[] | undefined,
+): NormalizedTeacherTimePreference[] {
+  const windows = new Map<string, NormalizedTeacherTimePreference>();
+
+  for (const preference of preferredTimes ?? []) {
+    let day: string | undefined;
+    let startTime: string | undefined;
+    let endTime: string | undefined;
+
+    if (typeof preference === "string") {
+      const normalized = normalizeText(preference);
+      day = preferenceDays.find((candidateDay) =>
+        normalized.includes(normalizeText(candidateDay)),
+      );
+      const range = normalized.match(
+        /(\d{1,2}:\d{2})\s*(?:-|–|to)\s*(\d{1,2}:\d{2})/,
+      );
+      startTime = range?.[1];
+      endTime = range?.[2];
+    } else {
+      day = preference.day;
+      startTime = preference.start_time;
+      endTime = preference.end_time;
+    }
+
+    if (!day || !preferenceDays.includes(day) || !startTime || !endTime) {
+      continue;
+    }
+
+    const startMinute = parsePreferenceTime(startTime);
+    const endMinute = parsePreferenceTime(endTime);
+    if (
+      startMinute === null ||
+      endMinute === null ||
+      endMinute <= startMinute
+    ) {
+      continue;
+    }
+
+    windows.set(`${day}|${startMinute}|${endMinute}`, {
+      day,
+      startMinute,
+      endMinute,
+    });
+  }
+
+  return [...windows.values()];
 }
 
 export function findPreferredRoom<
