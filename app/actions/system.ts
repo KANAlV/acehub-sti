@@ -4064,6 +4064,60 @@ export async function updateTeacherPreassignment(
   }
 }
 
+/* ACTIVATE */
+export async function activatePreassignmentTemplate(preassignmentName: string) {
+  try {
+    await sql.begin(async (transaction) => {
+      await transaction`
+        SELECT pg_advisory_xact_lock(0, hashtext('preassignment_template_activation'));
+      `;
+
+      const templates = await transaction<PreassignmentTemplateRecord[]>`
+        SELECT * FROM preassignment_template_read(
+          ${null},
+          ${"preassignment_name"},
+          ${"ASC"},
+          ${0},
+          ${0}
+        );
+      `;
+      if (
+        !templates.some(
+          (template) => template.preassignment_name === preassignmentName,
+        )
+      ) {
+        throw new Error("Teaching assignment period not found.");
+      }
+
+      for (const template of templates) {
+        const config = withDefaultPreassignmentActive(template.config);
+        config.active = template.preassignment_name === preassignmentName;
+        await transaction`
+          SELECT preassignment_template_update_config(
+            ${template.preassignment_name},
+            ${JSON.stringify(config)}::jsonb
+          );
+        `;
+      }
+    });
+
+    await createLog(
+      "",
+      "activate_pre-assignment",
+      `pre-assignment_name: ${preassignmentName}`,
+    );
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to activate preassignment template:", error);
+    return {
+      success: false,
+      error:
+        (error as Error).message ||
+        "Failed to activate teaching assignment period.",
+    };
+  }
+}
+
 /* UPDATE CONFIG */
 export async function updateTeacherPreassignmentConfig(
   preassignment_name: string,

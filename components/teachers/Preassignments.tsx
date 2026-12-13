@@ -44,7 +44,7 @@ import {
   fetchPreassignmentTemplates,
   fetchPreassignmentTemplatesCount,
   createPreassignmentTemplate,
-  updateTeacherPreassignmentConfig,
+  activatePreassignmentTemplate,
   fetchCurricula,
   fetchPrograms,
   CurriculumRecord,
@@ -384,9 +384,8 @@ export default function PreassignmentTemplatesManagement() {
     setActivatingTemplate(template.preassignment_name);
 
     try {
-      const response = await updateTeacherPreassignmentConfig(
+      const response = await activatePreassignmentTemplate(
         template.preassignment_name,
-        { ...template.config, active: true } as PreassignmentTemplateConfig,
       );
 
       if (!response.success) {
