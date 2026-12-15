@@ -173,7 +173,7 @@ function compressRequestPayload(payload: string): ArrayBuffer | undefined {
     return undefined;
   }
 
-  const compressedBytes = gzipSync(payload);
+  const compressedBytes = gzipSync(payload, { level: 9 });
   if (compressedBytes.byteLength > MAX_COMPRESSED_REQUEST_BYTES) {
     return undefined;
   }
