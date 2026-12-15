@@ -92,7 +92,10 @@ import {
   type TeacherOfferingForMatching,
 } from "@/utils/autoScheduleTeacherAssignments";
 import {
+  createCpSatStagingRequest,
+  deleteCpSatStagedEntries,
   getCpSatRecommendations,
+  stageCpSatEntryBatch,
   solveScheduleWithCpSat,
   type CpSatSolveResult,
 } from "@/app/actions/cpSatSolver";
@@ -115,6 +118,7 @@ import {
   resolveSingleUnitMultiplierRecord,
 } from "@/utils/unitMultipliers";
 import { excludeOjtLaboratoryComponents } from "@/utils/ojtScheduleComponents";
+import { createCpSatEntryBatches } from "@/utils/cpSatEntryBatches";
 
 /** --- INTERFACES --- **/
 
@@ -3965,6 +3969,64 @@ export async function generateRoomAndClassSchedulesWithTeachers(
       );
       const hasAlternativeTeachers = (entries: CpSatSchedulingEntry[]) =>
         entries.some((entry) => (entry.teacherOptions?.length ?? 0) > 1);
+      const solveStagedCandidateSet = async (
+        solveEntries: CpSatSchedulingEntry[],
+        availability: typeof teacherAvailability,
+        solveOptions: Parameters<typeof solveScheduleWithCpSat>[3],
+      ): Promise<CpSatSolveResult> => {
+        const batches = createCpSatEntryBatches(solveEntries);
+        if (!batches) {
+          return {
+            success: false,
+            error:
+              "A CP-SAT entry is too large to upload safely. Reduce candidate placements and retry.",
+          };
+        }
+
+        let solverRequestId: string;
+        try {
+          solverRequestId = await createCpSatStagingRequest();
+        } catch (error) {
+          console.error("Failed to start CP-SAT entry staging:", error);
+          return {
+            success: false,
+            error:
+              "Failed to prepare scheduling entries for the CP-SAT service.",
+          };
+        }
+
+        try {
+          for (const batch of batches) {
+            const staged = await stageCpSatEntryBatch(solverRequestId, batch);
+            if (!staged.success) {
+              return {
+                success: false,
+                error:
+                  staged.error ||
+                  "Failed to stage scheduling entries for the CP-SAT service.",
+              };
+            }
+          }
+
+          return await solveScheduleWithCpSat(
+            { solverRequestId },
+            availability,
+            roomTypeByRoomId,
+            solveOptions,
+          );
+        } catch (error) {
+          console.error(
+            "Failed to stage or solve a CP-SAT candidate set:",
+            error,
+          );
+          return {
+            success: false,
+            error: "Failed to stage scheduling entries for the CP-SAT service.",
+          };
+        } finally {
+          await deleteCpSatStagedEntries(solverRequestId);
+        }
+      };
       const solveCandidateSet = async (
         entries: CpSatSchedulingEntry[],
         solveDeadline?: number,
@@ -4059,28 +4121,22 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         const useSectionTeacherSwapping =
           allowSectionTeacherSwapping && hasTeacherAlternatives;
         let result = useSectionTeacherSwapping
-          ? await solveScheduleWithCpSat(
-              entries,
-              teacherAvailability,
-              roomTypeByRoomId,
-              {
-                allowSectionTeacherSwapping: true,
-                teacherEmploymentCategories:
-                  getTeacherEmploymentCategories(entries),
-                overlapOnly: testMode,
-                phase: requestPhase,
-                ...(testMode ? { roomPool } : {}),
-                ...getBreakPeriodOption(),
-                ...getRoomPreferenceOption(entries),
-                ...getTeacherPreferenceOption(entries),
-                ...(requestSearchProgress ? { logSearchProgress: true } : {}),
-                ...getSolveTimeLimitOption(),
-              },
-            )
-          : await solveScheduleWithCpSat(
+          ? await solveStagedCandidateSet(entries, teacherAvailability, {
+              allowSectionTeacherSwapping: true,
+              teacherEmploymentCategories:
+                getTeacherEmploymentCategories(entries),
+              overlapOnly: testMode,
+              phase: requestPhase,
+              ...(testMode ? { roomPool } : {}),
+              ...getBreakPeriodOption(),
+              ...getRoomPreferenceOption(entries),
+              ...getTeacherPreferenceOption(entries),
+              ...(requestSearchProgress ? { logSearchProgress: true } : {}),
+              ...getSolveTimeLimitOption(),
+            })
+          : await solveStagedCandidateSet(
               fixedEntries,
               availableForFixedTeachers,
-              roomTypeByRoomId,
               {
                 allowSectionTeacherSwapping: false,
                 teacherEmploymentCategories:
@@ -4101,10 +4157,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           !result.success &&
           result.status !== "INFEASIBLE"
         ) {
-          result = await solveScheduleWithCpSat(
+          result = await solveStagedCandidateSet(
             fixedEntries,
             availableForFixedTeachers,
-            roomTypeByRoomId,
             {
               allowSectionTeacherSwapping: false,
               teacherEmploymentCategories:
@@ -4122,10 +4177,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         }
 
         if (result.success && useSectionTeacherSwapping && !testMode) {
-          const optimizedTeacherResult = await solveScheduleWithCpSat(
+          const optimizedTeacherResult = await solveStagedCandidateSet(
             entries,
             teacherAvailability,
-            roomTypeByRoomId,
             {
               allowSectionTeacherSwapping: true,
               optimizeTeacherAssignments: true,
