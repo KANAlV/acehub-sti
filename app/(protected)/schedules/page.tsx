@@ -1178,6 +1178,7 @@ export default function ScheduleManagement() {
     let isSuccess = false;
     let errorMessage = "";
     let phaseFiveFallbackMessage: string | null = null;
+    let phaseSixFallbackMessage: string | null = null;
     let entriesPayload: SaveScheduleEntryPayload[] = [];
     const copiedSectionSubjectKeys = new Set(
       copyEntriesToCarry.map(
@@ -1235,7 +1236,7 @@ export default function ScheduleManagement() {
         yearRoomPreferences,
         allowSectionTeacherSwapping,
       );
-      if (testMode && roomScheduleRes.success) {
+      if (roomScheduleRes.success) {
         const phaseZeroSeedEntries = roomScheduleRes.scheduleEntries;
         setGenerationProgress(75);
         setGenerationStatusText("plotting full time teachers");
@@ -1352,6 +1353,36 @@ export default function ScheduleManagement() {
                     error: undefined,
                   };
                 }
+                const phaseSixSeedEntries = roomScheduleRes.scheduleEntries;
+                setGenerationProgress(99);
+                setGenerationStatusText("applying teacher preferences");
+                const phaseSixResult =
+                  await generateRoomAndClassSchedulesWithTeachers(
+                    scheduleName,
+                    curriculumIds,
+                    tertiaryTerm,
+                    teachersForGeneration ?? [],
+                    sectionRes.sections,
+                    allSubjects,
+                    shsTerm,
+                    testMode,
+                    templateAssignments,
+                    yearRoomPreferences,
+                    allowSectionTeacherSwapping,
+                    6,
+                    phaseSixSeedEntries,
+                  );
+                if (phaseSixResult.success) {
+                  roomScheduleRes = phaseSixResult;
+                } else {
+                  phaseSixFallbackMessage =
+                    phaseSixResult.error ||
+                    "Phase 6 could not apply teacher preferences.";
+                  console.warn(
+                    "Phase 6 did not return an improved schedule; retaining the latest valid schedule.",
+                    { error: phaseSixFallbackMessage },
+                  );
+                }
               }
             }
           }
@@ -1447,9 +1478,18 @@ export default function ScheduleManagement() {
         console.log("=== TEACHER PREFERENCE AUDIT (WITH TEACHERS) ===");
         console.table(preferenceAudit);
         console.log(
-          phaseFiveFallbackMessage
-            ? "Phase 5 did not complete; the valid Phase 4 schedule is retained, so year-level room preferences were not applied. The other audit columns are informational for this staged solver run."
-            : "Phase 5 treats selected year-level room preferences as soft goals; the other audit columns are informational for this staged solver run.",
+          phaseFiveFallbackMessage || phaseSixFallbackMessage
+            ? `Some preference phases did not complete; the latest valid schedule is retained. ${[
+                ...(phaseFiveFallbackMessage
+                  ? ["Year-level room preferences were not applied."]
+                  : []),
+                ...(phaseSixFallbackMessage
+                  ? ["Teacher preferences were not fully applied."]
+                  : []),
+              ].join(
+                " ",
+              )} The audit columns are informational for this staged solver run.`
+            : "Phase 5 and 6 treat selected preferences as soft goals; the audit columns are informational for this staged solver run.",
         );
       }
 
@@ -1512,8 +1552,15 @@ export default function ScheduleManagement() {
       if (isSuccess && newScheduleEntries.length > 0) {
         // Teachers are already assigned by generateRoomAndClassSchedulesWithTeachers
         setGenerationStatusText(
-          phaseFiveFallbackMessage
-            ? `Phase 5 could not apply the year-room preferences; retained the valid Phase 4 schedule with ${newScheduleEntries.length} entries.`
+          phaseFiveFallbackMessage || phaseSixFallbackMessage
+            ? `Generated ${newScheduleEntries.length} entries; ${[
+                ...(phaseFiveFallbackMessage
+                  ? ["year-level room preferences were not applied"]
+                  : []),
+                ...(phaseSixFallbackMessage
+                  ? ["teacher preferences were not applied"]
+                  : []),
+              ].join(" and ")}.`
             : `Scheduled ${newScheduleEntries.length} entries with teachers assigned.`,
         );
         setGenerationProgress(80);
@@ -1746,13 +1793,24 @@ export default function ScheduleManagement() {
       }
 
       setToastMessage(
-        phaseFiveFallbackMessage
-          ? "Schedule generated. Phase 5 preferences could not be applied, so the valid Phase 4 schedule was retained."
+        phaseFiveFallbackMessage || phaseSixFallbackMessage
+          ? `Schedule generated. ${[
+              ...(phaseFiveFallbackMessage
+                ? ["Year-level room preferences could not be applied"]
+                : []),
+              ...(phaseSixFallbackMessage
+                ? ["Teacher preferences could not be applied"]
+                : []),
+            ].join("; ")}; the latest valid schedule was retained.`
           : willAssignRooms
             ? "Rooms and class schedules generated successfully!"
             : "Program sections and subject assignments generated successfully!",
       );
-      setToastType(phaseFiveFallbackMessage ? "warning" : "success");
+      setToastType(
+        phaseFiveFallbackMessage || phaseSixFallbackMessage
+          ? "warning"
+          : "success",
+      );
       toastTimer();
       void getScheduleRecords();
     } else {

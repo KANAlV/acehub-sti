@@ -3051,7 +3051,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         -1,
         1,
       );
-      if (testMode && generationPhase >= 4 && !breakPeriodsResult?.success) {
+      if (generationPhase >= 4 && !breakPeriodsResult?.success) {
         throw new Error(
           breakPeriodsResult?.error ||
             `Failed to fetch break periods for Phase ${generationPhase}.`,
@@ -3419,7 +3419,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
         phase: generationPhase,
       });
       const initialCandidatesPerDay =
-        testMode && generationPhase === 1
+        generationPhase === 1
           ? maxCandidatesPerDayLimit
           : Math.min(10, maxCandidatesPerDayLimit);
       const isShsCpSatEntry = (entry: {
@@ -3448,7 +3448,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             testMode && generationPhase < 3 ? () => false : isShsCpSatEntry,
           overlapOnly: testMode,
           isCandidateAllowed:
-            testMode && generationPhase >= 1
+            generationPhase >= 1
               ? (entry, day, startTime, endTime) => {
                   if (
                     generationPhase >= 3 &&
@@ -3550,11 +3550,10 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           isBreakTime: testMode
             ? () => false
             : cpSatPlacementOptions.isBreakTime,
-          breakPeriods:
-            testMode && generationPhase >= 4 ? cpSatBreakPeriods : undefined,
+          breakPeriods: generationPhase >= 4 ? cpSatBreakPeriods : undefined,
           roomPoolMode: testMode,
           getRequiredRoomTypeId: (entry) =>
-            testMode && generationPhase >= 2
+            generationPhase >= 2
               ? entry.componentType === "LECTURE"
                 ? lectureRoomTypeId
                 : (subjectsById.get(entry.subjectId)?.lab_type ?? null)
@@ -3974,9 +3973,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           maxSolveTimeSeconds?: number;
         },
       ) => {
-        const requestPhase = testMode
-          ? (solveOverrides?.phase ?? generationPhase)
-          : 0;
+        const requestPhase = solveOverrides?.phase ?? generationPhase;
         const getBreakPeriodOption = () =>
           requestPhase >= 4 ? { breakPeriods: cpSatBreakPeriods } : {};
         const getRoomPreferenceOption = (
@@ -4009,7 +4006,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
             ),
           };
         };
-        const requestSearchProgress = testMode && requestPhase > 0;
+        const requestSearchProgress = requestPhase > 0;
         const getSolveTimeLimitOption = () => {
           const limits = [
             ...(solveDeadline === undefined
@@ -4117,6 +4114,7 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               ...(testMode ? { roomPool } : {}),
               ...getBreakPeriodOption(),
               ...getRoomPreferenceOption(fixedEntries),
+              ...getTeacherPreferenceOption(fixedEntries),
               ...(requestSearchProgress ? { logSearchProgress: true } : {}),
               ...getSolveTimeLimitOption(),
             },
@@ -4134,9 +4132,12 @@ export async function generateRoomAndClassSchedulesWithTeachers(
               teacherEmploymentCategories:
                 getTeacherEmploymentCategories(entries),
               overlapOnly: testMode,
-              phase: testMode ? (solveOverrides?.phase ?? generationPhase) : 0,
+              phase: requestPhase,
               ...(testMode ? { roomPool } : {}),
               ...getBreakPeriodOption(),
+              ...getRoomPreferenceOption(entries),
+              ...getTeacherPreferenceOption(entries),
+              ...(requestSearchProgress ? { logSearchProgress: true } : {}),
               ...getSolveTimeLimitOption(),
             },
           );
@@ -4154,15 +4155,15 @@ export async function generateRoomAndClassSchedulesWithTeachers(
 
       let candidateExpansionAttempted = false;
       const phaseTwoDeadline =
-        testMode && generationPhase === 2 ? Date.now() + 240_000 : undefined;
+        generationPhase === 2 ? Date.now() + 240_000 : undefined;
       const phaseThreeDeadline =
-        testMode && generationPhase === 3 ? Date.now() + 240_000 : undefined;
+        generationPhase === 3 ? Date.now() + 240_000 : undefined;
       const phaseFourDeadline =
-        testMode && generationPhase === 4 ? Date.now() + 30_000 : undefined;
+        generationPhase === 4 ? Date.now() + 30_000 : undefined;
       const phaseFiveDeadline =
-        testMode && generationPhase === 5 ? Date.now() + 90_000 : undefined;
+        generationPhase === 5 ? Date.now() + 90_000 : undefined;
       const phaseSixDeadline =
-        testMode && generationPhase === 6 ? Date.now() + 90_000 : undefined;
+        generationPhase === 6 ? Date.now() + 120_000 : undefined;
       const solveDeadline =
         phaseTwoDeadline ??
         phaseThreeDeadline ??
@@ -4520,14 +4521,40 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           assignment,
         ]),
       );
-      const missingAssignments = requiredEntries.filter(
-        (entry) =>
-          !assignmentsById.has(
-            `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
-          ),
+      const requiredEntriesById = new Map(
+        requiredEntries.map((entry) => [
+          `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
+          entry,
+        ]),
       );
-      if (missingAssignments.length > 0) {
+      const stagedEntries = cpSatResult.stagedEntries ?? [];
+      const stagedEntriesById = new Map(
+        stagedEntries.map((entry) => [entry.id, entry]),
+      );
+      const missingAssignments = requiredEntries.filter((entry) => {
+        const entryId = `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`;
+        const stagedEntry = stagedEntriesById.get(entryId);
+        const expectedDurationMinutes = Math.ceil((entry.units * 60) / 30) * 30;
+        return (
+          !assignmentsById.has(entryId) ||
+          !stagedEntry ||
+          stagedEntry.sectionCode !== entry.sectionCode ||
+          stagedEntry.subjectId !== entry.subjectId ||
+          stagedEntry.durationMinutes !== expectedDurationMinutes
+        );
+      });
+      const hasUnexpectedStagedEntries = stagedEntries.some(
+        (entry) => !requiredEntriesById.has(entry.id),
+      );
+      if (
+        missingAssignments.length > 0 ||
+        stagedEntries.length !== requiredEntries.length ||
+        hasUnexpectedStagedEntries
+      ) {
         console.error("CP-SAT returned an incomplete schedule.", {
+          stagedEntryCount: stagedEntries.length,
+          requiredEntryCount: requiredEntries.length,
+          hasUnexpectedStagedEntries,
           missingEntryIds: missingAssignments.map(
             (entry) =>
               `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
@@ -4539,10 +4566,9 @@ export async function generateRoomAndClassSchedulesWithTeachers(
           error: "CP-SAT returned an incomplete schedule.",
         };
       }
-      const optimizedEntries = requiredEntries.map((entry) => {
-        const placement = assignmentsById.get(
-          `${entry.sectionCode}|${entry.subjectId}|${entry.componentType}|${entry.meetingIndex ?? 0}`,
-        )!;
+      const optimizedEntries = stagedEntries.map((stagedEntry) => {
+        const entry = requiredEntriesById.get(stagedEntry.id)!;
+        const placement = assignmentsById.get(stagedEntry.id)!;
         return {
           ...entry,
           teacherId: placement.teacherId,

@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type {
   CpSatBreakPeriod,
@@ -17,10 +18,18 @@ export interface CpSatScheduleAssignment extends CpSatPlacementCandidate {
   teacherId: string | null;
 }
 
+export interface CpSatStagedEntrySummary {
+  id: string;
+  sectionCode: string;
+  subjectId: string;
+  durationMinutes: number;
+}
+
 export interface CpSatSolveResult {
   success: boolean;
   status?: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE" | "UNKNOWN" | "MODEL_INVALID";
   assignments?: CpSatScheduleAssignment[];
+  stagedEntries?: CpSatStagedEntrySummary[];
   objective?: number;
   yearRoomPreferenceMatches?: number;
   yearRoomPreferenceMisses?: number;
@@ -167,6 +176,44 @@ const VALID_DAYS = new Set([
   "Friday",
   "Saturday",
 ]);
+
+interface CpSatEntryPersistence {
+  create(
+    solverRequestId: string,
+    entries: CpSatSchedulingEntry[],
+  ): Promise<void>;
+  read(solverRequestId: string): Promise<CpSatSchedulingEntry[]>;
+  delete(solverRequestId: string): Promise<void>;
+}
+
+const databaseCpSatEntryPersistence: CpSatEntryPersistence = {
+  async create(solverRequestId, entries) {
+    const { default: sql } = await import("@/lib/database");
+    await sql`
+      SELECT public.cp_sat_entries_create(
+        ${solverRequestId}::UUID,
+        ${sql.json(entries as unknown as Parameters<typeof sql.json>[0])}::JSONB
+      );
+    `;
+  },
+  async read(solverRequestId) {
+    const { default: sql } = await import("@/lib/database");
+    const result = await sql`
+      SELECT public.cp_sat_entries_read(${solverRequestId}::UUID) AS entries;
+    `;
+    const entries = result[0]?.entries;
+    if (!Array.isArray(entries)) {
+      throw new Error("PostgreSQL returned invalid staged CP-SAT entries.");
+    }
+    return entries as CpSatSchedulingEntry[];
+  },
+  async delete(solverRequestId) {
+    const { default: sql } = await import("@/lib/database");
+    await sql`
+      SELECT public.cp_sat_entries_delete(${solverRequestId}::UUID);
+    `;
+  },
+};
 
 function compressRequestPayload(payload: string): ArrayBuffer | undefined {
   if (Buffer.byteLength(payload, "utf8") > MAX_REQUEST_BYTES) {
@@ -634,6 +681,7 @@ export async function solveScheduleWithCpSat(
     solveTimeLimitSeconds?: number;
     logSearchProgress?: boolean;
   } = {},
+  entryPersistence: CpSatEntryPersistence = databaseCpSatEntryPersistence,
 ): Promise<CpSatSolveResult> {
   if (
     !Array.isArray(entries) ||
@@ -667,13 +715,15 @@ export async function solveScheduleWithCpSat(
   );
   if (
     ((phase === 4 || phase === 5 || phase === 6) &&
-      (!options.overlapOnly || !roomPool || !Array.isArray(breakPeriods))) ||
+      ((options.overlapOnly && !roomPool) || !Array.isArray(breakPeriods))) ||
     (phase !== 4 && phase !== 5 && phase !== 6 && breakPeriods !== undefined) ||
     ((phase === 5 || phase === 6) &&
       (!yearRoomPreferenceIdsByEntry ||
         typeof yearRoomPreferenceIdsByEntry !== "object" ||
         Array.isArray(yearRoomPreferenceIdsByEntry))) ||
-    (phase !== 5 && phase !== 6 && yearRoomPreferenceIdsByEntry !== undefined) ||
+    (phase !== 5 &&
+      phase !== 6 &&
+      yearRoomPreferenceIdsByEntry !== undefined) ||
     (phase === 6 &&
       (!teacherPreferencesByEntry ||
         typeof teacherPreferencesByEntry !== "object" ||
@@ -1029,6 +1079,12 @@ export async function solveScheduleWithCpSat(
     return { success: false, error: "The CP-SAT service URL must use HTTPS." };
   }
 
+  const solverRequestId = randomUUID();
+  const relevantTeacherAvailability = Object.fromEntries(
+    Object.entries(teacherAvailability).filter(([teacherId]) =>
+      teacherIds.has(teacherId),
+    ),
+  );
   const payload = JSON.stringify({
     version: 1,
     phase,
@@ -1039,9 +1095,9 @@ export async function solveScheduleWithCpSat(
     ...(phase === 4 || phase === 5 || phase === 6 ? { breakPeriods } : {}),
     ...(phase === 5 || phase === 6 ? { yearRoomPreferenceIdsByEntry } : {}),
     ...(phase === 6 ? { teacherPreferencesByEntry } : {}),
-    entries,
+    solverRequestId,
     ...(roomPool ? { rooms: roomPool } : {}),
-    teacherAvailability,
+    teacherAvailability: relevantTeacherAvailability,
     teacherEmploymentCategories,
     roomTypeByRoomId,
     allowSectionTeacherSwapping: options.allowSectionTeacherSwapping ?? false,
@@ -1055,6 +1111,16 @@ export async function solveScheduleWithCpSat(
     return {
       success: false,
       error: "The CP-SAT request exceeds the payload limit.",
+    };
+  }
+
+  try {
+    await entryPersistence.create(solverRequestId, entries);
+  } catch (error) {
+    console.error("Failed to stage CP-SAT entries:", error);
+    return {
+      success: false,
+      error: "Failed to stage scheduling entries for the CP-SAT service.",
     };
   }
 
@@ -1160,8 +1226,34 @@ export async function solveScheduleWithCpSat(
       };
     }
 
+    let stagedEntries: CpSatSchedulingEntry[];
+    try {
+      stagedEntries = await entryPersistence.read(solverRequestId);
+    } catch (error) {
+      console.error(
+        "Failed to fetch staged CP-SAT entries after solving:",
+        error,
+      );
+      return {
+        success: false,
+        error: "Failed to fetch the complete schedule entries after solving.",
+      };
+    }
+    const stagedEntryIds = new Set(stagedEntries.map((entry) => entry.id));
+    if (
+      stagedEntries.length !== entries.length ||
+      stagedEntryIds.size !== stagedEntries.length ||
+      entries.some((entry) => !stagedEntryIds.has(entry.id))
+    ) {
+      return {
+        success: false,
+        error:
+          "The database returned an incomplete set of staged schedule entries.",
+      };
+    }
+
     const submittedEntries = new Map(
-      entries.map((entry) => [
+      stagedEntries.map((entry) => [
         entry.id,
         {
           entry,
@@ -1243,6 +1335,14 @@ export async function solveScheduleWithCpSat(
       success: true,
       status: body.status,
       assignments,
+      stagedEntries: stagedEntries.map(
+        ({ id, sectionCode, subjectId, durationMinutes }) => ({
+          id,
+          sectionCode,
+          subjectId,
+          durationMinutes,
+        }),
+      ),
       ...(typeof body.objective === "number" && Number.isFinite(body.objective)
         ? { objective: body.objective }
         : {}),
@@ -1256,6 +1356,12 @@ export async function solveScheduleWithCpSat(
       };
     }
     return { success: false, error: "CP-SAT service is unavailable." };
+  } finally {
+    try {
+      await entryPersistence.delete(solverRequestId);
+    } catch (error) {
+      console.error("Failed to clean up staged CP-SAT entries:", error);
+    }
   }
 }
 
