@@ -230,6 +230,25 @@ function isValidSolverRequestId(value: unknown): value is string {
   );
 }
 
+function getStagedEntriesReadErrorMessage(
+  error: unknown,
+  fallbackMessage: string,
+): string {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? error.code
+      : undefined;
+
+  if (code === "42501") {
+    return "The app database role cannot execute public.cp_sat_entries_read(UUID). Grant EXECUTE on this function to the role used by the app's DATABASE_URL.";
+  }
+  if (code === "42883") {
+    return "The PostgreSQL function public.cp_sat_entries_read(UUID) is missing. Apply the CP-SAT entries SQL setup.";
+  }
+
+  return fallbackMessage;
+}
+
 export async function createCpSatStagingRequest(): Promise<string> {
   return randomUUID();
 }
@@ -777,7 +796,10 @@ export async function solveScheduleWithCpSat(
       );
       return {
         success: false,
-        error: "Failed to load staged schedule entries.",
+        error: getStagedEntriesReadErrorMessage(
+          error,
+          "Failed to load staged schedule entries.",
+        ),
       };
     }
   }
@@ -803,7 +825,7 @@ export async function solveScheduleWithCpSat(
     3: 240,
     4: 30,
     5: 90,
-    6: 90,
+    6: 120,
   } as const;
   const phase = options.phase ?? 0;
   const breakPeriods = options.breakPeriods;
@@ -1336,7 +1358,10 @@ export async function solveScheduleWithCpSat(
       );
       return {
         success: false,
-        error: "Failed to fetch the complete schedule entries after solving.",
+        error: getStagedEntriesReadErrorMessage(
+          error,
+          "Failed to fetch the complete schedule entries after solving.",
+        ),
       };
     }
     const stagedEntryIds = new Set(stagedEntries.map((entry) => entry.id));
